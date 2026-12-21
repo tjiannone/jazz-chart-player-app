@@ -1,4 +1,4 @@
-import { barTimeline } from "./chart";
+import { barTimeline, chartToText, parseChartText } from "./chart";
 import type { ParsedKey } from "./key";
 import { parsePitch, snapBeats } from "./melody";
 import type { Bar, Chart, MelodyNote } from "./types";
@@ -198,4 +198,18 @@ export function editMelody(chart: Chart, ref: NoteRef, edit: NoteEdit, key?: Par
   });
 
   return { chart: { ...chart, sections }, select };
+}
+
+const OWN_HEADERS = new Set(["title", "composer", "key", "time", "pickup"]);
+
+/**
+ * Chart text for an edited chart. The text is written afresh, but keeps what the
+ * old text had beyond the chart itself: its comment lines (notes left by the
+ * reader) and extra headers such as tempo and feel.
+ */
+export function chartTextAfterEdit(oldText: string, chart: Chart): string {
+  const comments = oldText.split("\n").filter((line) => /^(#\s|#$|\/\/)/.test(line.trim()));
+  const { meta } = parseChartText(oldText);
+  const extra = Object.fromEntries(Object.entries(meta).filter(([k]) => !OWN_HEADERS.has(k)));
+  return (comments.length ? comments.join("\n") + "\n" : "") + chartToText(chart, extra);
 }

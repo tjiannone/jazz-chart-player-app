@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   barFill,
+  chartTextAfterEdit,
   chartToText,
   editMelody,
   neighbourNote,
@@ -157,5 +158,21 @@ describe("neighbourNote", () => {
     expect(neighbourNote(c, { bar: 3, note: 0 }, 1)).toEqual({ bar: 4, note: 0 });
     expect(neighbourNote(c, { bar: 4, note: 0 }, 1)).toBeNull();
     expect(neighbourNote(c, { bar: 0, note: 0 }, -1)).toBeNull();
+  });
+});
+
+describe("chartTextAfterEdit", () => {
+  it("keeps the reader's notes and the tempo and feel headers", () => {
+    const text = `# Check bar 3: the last note was unclear\ntitle: Test\nkey: F\ntempo: 132\nfeel: bossa\n\n| F7 | Bb7 |\nm| C5 A4 C5 D5 | D5:4 |\n`;
+    const c = parseChartText(text).chart;
+    const out = chartTextAfterEdit(text, editMelody(c, { bar: 0, note: 1 }, { type: "step", by: 1 }, F).chart);
+    expect(out.startsWith("# Check bar 3: the last note was unclear\n")).toBe(true);
+    const again = parseChartText(out);
+    expect(again.meta.tempo).toBe("132");
+    expect(again.meta.feel).toBe("bossa");
+    expect(again.chart.title).toBe("Test");
+    expect(melody(again.chart, 0)).toBe("C5:1 Bb4:1 C5:1 D5:1");
+    // Writing it again changes nothing more.
+    expect(chartTextAfterEdit(out, again.chart)).toBe(out);
   });
 });

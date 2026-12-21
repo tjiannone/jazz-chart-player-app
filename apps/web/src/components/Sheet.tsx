@@ -13,7 +13,7 @@ import {
   Tuplet,
   Voice,
 } from "vexflow";
-import { barTimeline, melodyNoteId, parseKey, parsePitch, type Bar, type Chart, type MelodyNote, type NoteRole } from "@jcp/core";
+import { barTimeline, melodyNoteId, parseKey, parsePitch, type Bar, type Chart, type MelodyNote, type NoteRef, type NoteRole } from "@jcp/core";
 import { prettySymbol } from "./ChartView";
 
 export interface NoteContext {
@@ -34,6 +34,10 @@ interface Props {
   zoom?: number;
   /** Called after every redraw, so highlights can be re-applied to the new elements. */
   onDraw?: () => void;
+  /** The note being edited, marked on the sheet and kept in view. */
+  selected?: NoteRef | null;
+  /** A tap on (or near) a note or rest. */
+  onNoteTap?: (ref: NoteRef) => void;
 }
 
 /** Note lengths we can draw directly, longest first: [beats, vexflow duration, dots]. */
@@ -113,10 +117,11 @@ const PAGE_WIDTH_NARROW = 700;
  * ("vf-n<bar>-<note>-<piece>") so `useSheetHighlight` can light them up while
  * playing without redrawing.
  */
-export const Sheet = memo(function Sheet({ chart, contextFor, showDegrees, layout, zoom = 1, onDraw }: Props) {
+export const Sheet = memo(function Sheet({ chart, contextFor, showDegrees, layout, zoom = 1, onDraw, selected, onNoteTap }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const inner = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState({ width: 0 });
+  const [drawn, setDrawn] = useState(0);
 
   // Track the space we have: our own width, and the height left in the scrolling area.
   useLayoutEffect(() => {
@@ -222,7 +227,10 @@ export const Sheet = memo(function Sheet({ chart, contextFor, showDegrees, layou
 
         if (melody.length === 0) {
           if (!bar.pickup) {
-            notes.push(new StaveNote({ keys: ["b/4"], duration: "wr", align_center: true }));
+            // An empty bar's rest can be tapped like any note, to write something there.
+            const rest = new StaveNote({ keys: ["b/4"], duration: "wr", align_center: true });
+            rest.setAttribute("id", `n${melodyNoteId(barIndex, 0)}-0`);
+            notes.push(rest);
             starts.push(0);
           }
           prevLast = null;
@@ -341,10 +349,54 @@ export const Sheet = memo(function Sheet({ chart, contextFor, showDegrees, layou
       for (const p of ["width", "height", "transform", "marginRight", "marginBottom"] as const) el.style[p] = "";
     }
     onDraw?.();
+    setDrawn((n) => n + 1);
   }, [chart, box, showDegrees, contextFor, layout, zoom, onDraw]);
 
+  // Mark the note being edited and bring it into view.
+  const selectedId = selected ? melodyNoteId(selected.bar, selected.note) : null;
+  useEffect(() => {
+    const el = inner.current;
+    if (!el) return;
+    el.querySelectorAll("g.selected").forEach((g) => g.classList.remove("selected"));
+    if (!selectedId) return;
+    const marks = el.querySelectorAll(`g[id^="vf-n${selectedId}-"]`);
+    marks.forEach((g) => g.classList.add("selected"));
+    const first = marks[0];
+    if (!first) return;
+    const r = first.getBoundingClientRect();
+    const scroller = host.current?.closest<HTMLElement>(".scroll");
+    if (scroller) {
+      const c = scroller.getBoundingClientRect();
+      if (r.top < c.top + 24 || r.bottom > c.bottom - 24) {
+        scroller.scrollTo({ top: Math.max(0, scroller.scrollTop + (r.top - c.top) - c.height / 2), behavior: "smooth" });
+      }
+    }
+    const page = host.current;
+    if (page && page.scrollWidth > page.clientWidth + 2) {
+      const c = page.getBoundingClientRect();
+      if (r.left < c.left + 16 || r.right > c.right - 16) {
+        page.scrollTo({ left: Math.max(0, page.scrollLeft + (r.left - c.left) - c.width / 2), behavior: "smooth" });
+      }
+    }
+  }, [selectedId, drawn]);
+
+  // A tap picks the nearest note, so small notes on a phone don't need a precise finger.
+  const onClick = (e: React.MouseEvent) => {
+    const el = inner.current;
+    if (!onNoteTap || !el) return;
+    let best: { distance: number; id: string } | null = null;
+    for (const g of el.querySelectorAll<SVGGElement>('g.vf-stavenote[id^="vf-n"]')) {
+      const r = (g.querySelector(".vf-notehead") ?? g).getBoundingClientRect();
+      // Sideways distance counts in full, up-and-down only half: a tap on a stem still means that note.
+      const distance = Math.hypot(e.clientX - (r.left + r.width / 2), (e.clientY - (r.top + r.height / 2)) / 2);
+      if (!best || distance < best.distance) best = { distance, id: g.id };
+    }
+    const m = best && best.distance <= 30 ? /^vf-n(\d+)-(\d+)-/.exec(best.id) : null;
+    if (m) onNoteTap({ bar: Number(m[1]), note: Number(m[2]) });
+  };
+
   return (
-    <div className={`notation ${layout}`} ref={host}>
+    <div className={`notation ${layout} ${onNoteTap ? "tappable" : ""}`} ref={host} onClick={onClick}>
       <div className="notation-inner" ref={inner} />
     </div>
   );

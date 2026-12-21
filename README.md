@@ -16,9 +16,11 @@ You can:
 
    Tap the scale name to pick your own scale for a chord, for every chord with that symbol or for just one bar. The picker suggests scales for the chord first and lets you preview them. It can also build a scale on another root (for example, B♭ melodic minor over A7alt). Choose a **Piano** view (other keys locked or dimmed) or a **Pads** view that shows only the notes you can play, as big buttons for small screens.
 
-4. **Spectate the melody.** In **Spectate** mode the lead sheet is the main view, drawn as real notation with chord symbols above the staff. While the tune plays, the melody note lights up karaoke-style, earlier notes fade, and the page scrolls along. The chord-aware keyboard underneath marks the melody key (♪) and shows what the note is against the current chord, for example "E♭5 · b7 · chord tone". You can show colour-coded degrees under every note, mute the melody to follow silently, and pick the melody's sound (sax, flute, vibes, electric piano, muted trumpet, organ…). Your own keyboard sound is selectable too.
+4. **Spectate the melody.** In **Spectate** mode the lead sheet is the main view, drawn as real notation with chord symbols above the staff. While the tune plays, the melody note lights up karaoke-style, earlier notes fade, and the page scrolls along. The chord-aware keyboard underneath marks the melody key (♪) and shows what the note is against the current chord, for example "E♭5 · b7 · chord tone". You can show colour-coded degrees under every note, mute the melody to follow silently, and pick the melody's sound (sax, flute, vibes, electric piano, muted trumpet, organ…). Your own keyboard sound is selectable too. **Tap any note on the sheet to correct it**: the keyboard gives way to a small editor with step up/down (following the key signature), sharp/flat, octave, length, rest, tie, add, delete and undo, and each change is heard and drawn at once. An empty bar can be tapped to write a note there.
 
    Spectate has two views: **Follow** (large notation that scrolls with the music) and **Full page** (the whole sheet scaled to fit the screen, like looking at the page itself).
+
+5. **Keep your tunes.** The **Tunes** button lists saved charts. A tune read from a screenshot is saved by itself; any other chart can be saved with one tap, and changes to an open tune (notes, text, tempo, feel) are saved as you make them. Tunes are kept in the browser's storage; when the app runs as a claude.ai artifact they are also kept in the artifact's private per-person storage, so they follow you between devices.
 
 ## Layout
 
@@ -33,6 +35,7 @@ packages/core   Pure TypeScript music engine (no DOM, fully unit-tested)
   key.ts          Keys: parsing, key signatures, in-key scale choice
   leadSheet.ts    Fallback reader: instructions + clean-up for whole-page reading
   systemRead.ts   Line-by-line reader: pairs Claude's reading with measured noteheads
+  edit.ts         Corrections to one melody note (step, semitone, length, rest, add, delete)
 apps/web        React + Vite PWA, Tone.js audio
   audio/engine.ts   Schedules arrangements, loops choruses, hosts the lead synth
   audio/kits.ts     The backing band for each vibe (default, chiptune, lo-fi)

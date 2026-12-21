@@ -217,7 +217,7 @@ class Library {
     let ok = true;
     try {
       if (want === "delete" || !tune) await collection.doc(id).delete();
-      else await collection.doc(id).set({ ...tune });
+      else await collection.doc(id).set(JSON.parse(JSON.stringify(tune)) as Record<string, unknown>); // plain JSON, no undefined
       if (this.state.problem) this.update({ problem: null });
     } catch (e) {
       ok = false;

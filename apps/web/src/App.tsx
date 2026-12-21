@@ -2,19 +2,27 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   arrange,
   barTimeline,
+  chartTextAfterEdit,
   chordSlots,
+  editMelody,
   EXAMPLE_CHARTS,
   FEELS,
+  melodyOf,
+  neighbourNote,
   noteGuide,
   parseKey,
   parseChartText,
   parseChord,
+  parsePitch,
   resolveChoice,
   slotAtBeat,
   slotKey,
+  type Chart,
   type DrumStyle,
   type FeelId,
   type HarmonyMode,
+  type NoteEdit,
+  type NoteRef,
   type ScaleChoice,
   type ScaleOverrides,
   type Track,
@@ -22,14 +30,25 @@ import {
 import { engine, type BackingState, type MelodyNow, type Part } from "./audio/engine";
 import { SOUNDS, VIBES, type SoundId, type Vibe } from "./audio/sounds";
 import { ChartInput } from "./components/ChartInput";
-import { ChartView } from "./components/ChartView";
+import { ChartView, prettySymbol } from "./components/ChartView";
 import { ImprovPanel, type ImprovSettings, type MelodyReadout } from "./components/ImprovPanel";
 import { Sheet, useSheetHighlight, type NoteContext, type SheetLayout } from "./components/Sheet";
 import { ScalePicker, type OverrideScope } from "./components/ScalePicker";
+import { NoteEditor } from "./components/NoteEditor";
 import { Transport } from "./components/Transport";
+import { TunesSheet } from "./components/TunesSheet";
+import { library, newTuneId, useLibrary, type Tune } from "./lib/library";
 import { usePersistentState } from "./lib/usePersistentState";
 
 const EMPTY_OVERRIDES: ScaleOverrides = { bySlot: {}, bySymbol: {} };
+const NEW_TUNE = "title: New tune\nkey: C\ntime: 4/4\n\n| C | % | % | % |\n";
+
+/** The note (or rest) at a position, seeing an empty bar as one bar-long rest. */
+function noteAt(chart: Chart, ref: NoteRef) {
+  const { bars, timing } = barTimeline(chart);
+  const bar = bars[ref.bar];
+  return bar ? melodyOf(bar, timing[ref.bar]!.beats)[ref.note] : undefined;
+}
 
 type Mode = "practice" | "spectate";
 
@@ -77,6 +96,19 @@ export default function App() {
   const [countIn, setCountIn] = usePersistentState("countIn", 1);
   const [mute, setMute] = usePersistentState<Record<Track, boolean>>("mute", { bass: false, piano: false, drums: false, melody: false });
   const [showEditor, setShowEditor] = useState(false);
+
+  // --- saved tunes, and the note being corrected ---
+  const lib = useLibrary();
+  const [currentId, setCurrentId] = usePersistentState<string | null>("currentTune", null);
+  const [showTunes, setShowTunes] = useState(false);
+  const [noteSelRaw, setNoteSel] = useState<NoteRef | null>(null);
+  const undoStack = useRef<string[]>([]);
+  const [undoCount, setUndoCount] = useState(0);
+  const closeNoteEditor = () => {
+    setNoteSel(null);
+    undoStack.current = [];
+    setUndoCount(0);
+  };
 
   // --- improv settings ---
   const [improv, setImprov] = usePersistentState<ImprovSettings>("improv", {
@@ -132,8 +164,10 @@ export default function App() {
     setPlaying(false);
   };
 
-  /** Load a chart and apply the tempo/feel written in its header. */
+  /** Load a chart and apply the tempo/feel written in its header. It starts out unsaved. */
   const loadChart = (t: string) => {
+    setCurrentId(null);
+    closeNoteEditor();
     setText(t);
     const { meta } = parseChartText(t);
     const bpm = Number(meta.tempo);
@@ -153,11 +187,110 @@ export default function App() {
       if (stage === "melody" && textRef.current !== importedText.current) return false; // edited meanwhile
       importedText.current = t;
       setText(t);
-      if (stage === "chords") setSelected({ bar: 0, slot: 0 });
+      if (stage === "chords") {
+        setSelected({ bar: 0, slot: 0 });
+        setNoteSel(null);
+        // A tune read from a sheet goes straight into the library, so it never has to be read twice.
+        const id = newTuneId();
+        library.save({ id, title: parseChartText(t).chart.title ?? "Untitled chart", text: t, updated: Date.now() });
+        setCurrentId(id);
+      }
       return true;
     },
-    [setText],
+    [setText, setCurrentId],
   );
+
+  // --- saved tunes ---
+  const title = chart.title ?? "Untitled chart";
+  // Keep the saved copy of the open tune up to date with every change.
+  useEffect(() => {
+    const stored = library.get(currentId);
+    if (!stored || (stored.text === text && stored.tempo === tempo && stored.feel === feel)) return;
+    library.save({ id: stored.id, title, text, tempo, feel, updated: Date.now() });
+  }, [text, tempo, feel, currentId, title]);
+  // The open tune changed on another device (or was deleted there): follow it.
+  useEffect(() => {
+    if (!currentId) return;
+    const stored = library.get(currentId);
+    if (!stored) {
+      if (lib.status === "account") setCurrentId(null);
+      return;
+    }
+    if (stored.text === textRef.current) return;
+    setText(stored.text);
+    if (stored.tempo) setTempo(stored.tempo);
+    const f = FEELS.find((x) => x.id === stored.feel);
+    if (f) setFeel(f.id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lib.tunes]);
+
+  const openTune = (tune: Tune) => {
+    stop();
+    closeNoteEditor();
+    setText(tune.text);
+    if (tune.tempo) setTempo(tune.tempo);
+    const f = FEELS.find((x) => x.id === tune.feel);
+    if (f) setFeel(f.id);
+    setCurrentId(tune.id);
+    setSelected({ bar: 0, slot: 0 });
+    setShowEditor(false);
+    setShowTunes(false);
+  };
+  const saveCurrent = () => {
+    const id = newTuneId();
+    library.save({ id, title, text, tempo, feel, updated: Date.now() });
+    setCurrentId(id);
+  };
+  const deleteTune = (id: string) => {
+    library.remove(id);
+    if (id === currentId) setCurrentId(null);
+  };
+
+  // --- correcting notes on the sheet ---
+  const noteSel = useMemo(() => {
+    if (!noteSelRaw) return null;
+    const { bars, timing } = barTimeline(chart);
+    const bar = bars[noteSelRaw.bar];
+    if (!bar) return null;
+    return { bar: noteSelRaw.bar, note: Math.min(noteSelRaw.note, melodyOf(bar, timing[noteSelRaw.bar]!.beats).length - 1) };
+  }, [noteSelRaw, chart]);
+  /** Sound a note briefly, so a correction can be checked by ear (not over the tune while it plays). */
+  const blip = useCallback(
+    (pitch: string | null | undefined) => {
+      const p = pitch ? parsePitch(pitch) : null;
+      if (!p || playing) return;
+      void engine.init().then(() => {
+        engine.leadOn(p.midi, 0.7);
+        setTimeout(() => engine.leadOff(p.midi), 320);
+      });
+    },
+    [playing],
+  );
+  const selectNote = useCallback(
+    (ref: NoteRef) => {
+      setNoteSel(ref);
+      blip(noteAt(chart, ref)?.pitch);
+    },
+    [chart, blip],
+  );
+  const editNote = (edit: NoteEdit) => {
+    if (!noteSel) return;
+    const result = editMelody(chart, noteSel, edit, musicKey);
+    undoStack.current.push(text);
+    setUndoCount(undoStack.current.length);
+    setText(chartTextAfterEdit(text, result.chart));
+    setNoteSel(result.select);
+    if (edit.type !== "length" && edit.type !== "tie" && edit.type !== "delete" && edit.type !== "fit") blip(noteAt(result.chart, result.select)?.pitch);
+  };
+  const undoEdit = () => {
+    const previous = undoStack.current.pop();
+    setUndoCount(undoStack.current.length);
+    if (previous !== undefined) setText(previous);
+  };
+  const moveNote = (dir: 1 | -1) => {
+    const next = noteSel && neighbourNote(chart, noteSel, dir);
+    if (next) selectNote(next);
+  };
 
   // --- which chord the keyboard follows ---
   const playingSlot = playing && beat >= 0 ? slotAtBeat(slots, beat % Math.max(1, arrangement.totalBeats)) : undefined;
@@ -193,6 +326,19 @@ export default function App() {
     },
     [timing, slots, overrides, musicKey],
   );
+
+  /** What the selected note is against its chord, e.g. "b7 of C7". */
+  const noteSelContext = useMemo(() => {
+    const note = noteSel ? noteAt(chart, noteSel) : undefined;
+    const pitch = note?.pitch ? parsePitch(note.pitch) : null;
+    const t = noteSel ? timing[noteSel.bar] : undefined;
+    if (!noteSel || !pitch || !t) return null;
+    const { bars } = barTimeline(chart);
+    const at = melodyOf(bars[noteSel.bar]!, t.beats).slice(0, noteSel.note).reduce((a, n) => a + n.beats, 0);
+    const c = contextFor(noteSel.bar, at, pitch.midi);
+    const slot = slotAtBeat(slots, t.startBeat + at);
+    return c && slot ? `${c.degree} of ${prettySymbol(slot.symbol)}` : null;
+  }, [noteSel, chart, timing, slots, contextFor]);
 
   const melodyReadout: MelodyReadout | null = useMemo(() => {
     const id = melodyNow?.ids[0];
@@ -269,12 +415,15 @@ export default function App() {
               .join(" · ")}
           </div>
         </div>
-        <button className="btn" onClick={() => setShowEditor((v) => !v)}>
-          {showEditor ? "Done" : "Edit"}
-        </button>
+        <div className="top-actions">
+          <button className="btn" onClick={() => setShowTunes(true)}>Tunes</button>
+          <button className="btn" onClick={() => (closeNoteEditor(), setShowEditor((v) => !v))}>
+            {showEditor ? "Done" : "Edit"}
+          </button>
+        </div>
       </header>
       <div className="segmented mode-switch">
-        <button className={mode === "practice" ? "on" : ""} onClick={() => setMode("practice")}>Practice</button>
+        <button className={mode === "practice" ? "on" : ""} onClick={() => (closeNoteEditor(), setMode("practice"))}>Practice</button>
         <button className={mode === "spectate" ? "on" : ""} onClick={() => setMode("spectate")}>Spectate</button>
       </div>
 
@@ -340,7 +489,17 @@ export default function App() {
               </span>
             </p>
           )}
-          <Sheet chart={chart} contextFor={contextFor} showDegrees={showDegrees} layout={sheetLayout} zoom={sheetZoom} onDraw={onSheetDraw} />
+          <Sheet
+            chart={chart}
+            contextFor={contextFor}
+            showDegrees={showDegrees}
+            layout={sheetLayout}
+            zoom={sheetZoom}
+            onDraw={onSheetDraw}
+            selected={noteSel}
+            onNoteTap={selectNote}
+          />
+          {hasMelody && !noteSel && <p className="hint sheet-tip">Tap a note to correct it.</p>}
         </main>
         </>
       )}
@@ -377,7 +536,19 @@ export default function App() {
           levels={levels}
           setLevels={setLevels}
         />
-        {!showEditor && <ImprovPanel
+        {!showEditor && noteSel && mode === "spectate" && (
+          <NoteEditor
+            chart={chart}
+            selected={noteSel}
+            context={noteSelContext}
+            onEdit={editNote}
+            onMove={moveNote}
+            canUndo={undoCount > 0}
+            onUndo={undoEdit}
+            onDone={closeNoteEditor}
+          />
+        )}
+        {!showEditor && !(noteSel && mode === "spectate") && <ImprovPanel
           settings={improv}
           setSettings={setImprov}
           guide={guide}
@@ -394,6 +565,24 @@ export default function App() {
           hideKeyboard={mode === "spectate" && sheetLayout === "page" && !pageKeys}
         />}
       </div>
+
+      {showTunes && (
+        <TunesSheet
+          library={lib}
+          currentId={currentId}
+          currentTitle={title}
+          onOpen={openTune}
+          onSaveCurrent={saveCurrent}
+          onNew={() => {
+            stop();
+            loadChart(NEW_TUNE);
+            setShowEditor(true);
+            setShowTunes(false);
+          }}
+          onDelete={deleteTune}
+          onClose={() => setShowTunes(false)}
+        />
+      )}
 
       {pickerSlot && pickerChord && (
         <ScalePicker

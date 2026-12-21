@@ -461,3 +461,35 @@ input[type="range"] { accent-color: var(--accent); }
 .vibe .warble { flex-basis: 100%; white-space: nowrap; }
 .vibe .warble .hint { width: 4em; }
 .vibe .warble input { flex: 1; min-width: 0; }
+
+/* --- correcting notes on the sheet --- */
+.notation.tappable { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.notation g.selected path, .notation g.selected rect { fill: #1c7ed6; stroke: #1c7ed6; }
+.notation g.selected { filter: drop-shadow(0 0 4px #1c7ed6cc); }
+.sheet-tip { margin: 0; text-align: center; font-size: 0.78rem; }
+.note-editor { display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--line); padding-top: 8px; }
+.note-editor-head { display: flex; align-items: center; gap: 8px; }
+.note-now { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; }
+.note-now strong { font-size: 1.3rem; color: #74c0fc; white-space: nowrap; }
+.note-now .hint { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.note-editor-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.note-editor-row .row-label { width: 3.4em; flex: none; font-size: 0.8rem; color: var(--muted); }
+.note-editor-row .btn { flex: 1; min-width: 0; padding: 9px 4px; white-space: nowrap; }
+.note-editor-row .btn.small { padding: 7px 4px; }
+.note-editor-row select { flex: 1; min-width: 0; background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 7px 6px; color: var(--text); }
+.note-editor-row .chip { flex: none; }
+.note-editor-row .chip:disabled { opacity: 0.4; }
+.note-warn { font-size: 0.82rem; color: #ffd08a; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+
+/* --- my tunes --- */
+.top-actions { display: flex; gap: 6px; flex: none; }
+.tunes-body { display: flex; flex-direction: column; gap: 10px; padding-bottom: 14px; overscroll-behavior: contain; }
+.tune-unsaved { display: flex; align-items: center; justify-content: space-between; gap: 10px; background: var(--panel-2); border-radius: var(--radius); padding: 8px 10px; font-size: 0.9rem; }
+.tune-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.tune-row { display: flex; align-items: center; gap: 6px; }
+.tune-main { flex: 1; min-width: 0; text-align: left; background: var(--panel-2); border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 10px; display: flex; flex-direction: column; gap: 2px; }
+.tune-row.current .tune-main { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
+.tune-title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tune-details { color: var(--muted); font-size: 0.78rem; }
+.btn.danger { background: var(--avoid); color: #2a0e0e; border-color: transparent; font-weight: 600; }
+.tunes-status { margin: 0; font-size: 0.78rem; }

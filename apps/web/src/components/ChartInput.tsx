@@ -157,7 +157,7 @@ function PhotoTab({ onImport }: { onImport: Props["onImport"] }) {
         setNotes(allNotes);
         onImport(asComments(allNotes) + chartToText(res.chart), "chords");
         setMessage({
-          text: `Loaded ${barCount} bars${res.barsWithMelody ? `, melody in ${res.barsWithMelody}` : ""}. Compare with your sheet in Spectate; the notes below list what to double-check.`,
+          text: `Loaded ${barCount} bars${res.barsWithMelody ? `, melody in ${res.barsWithMelody}` : ""}. It is saved in Tunes. Compare it with your sheet in Spectate, where you can tap any note to correct it; the notes below list what to double-check.`,
           kind: "ok",
         });
       } catch (err) {
@@ -183,7 +183,7 @@ function PhotoTab({ onImport }: { onImport: Props["onImport"] }) {
       onImport(asComments(chordNotes) + chartToText(res.chart), "chords");
 
       if (!wantMelody || res.melodyIncluded) {
-        setMessage({ text: `Loaded ${barCount} bars. Check them against your sheet, then tap Done.`, kind: "ok" });
+        setMessage({ text: `Loaded ${barCount} bars and saved them in Tunes. Check them against your sheet, then tap Done.`, kind: "ok" });
         return;
       }
 
@@ -197,7 +197,7 @@ function PhotoTab({ onImport }: { onImport: Props["onImport"] }) {
           setMessage({ text: `Loaded ${barCount} bars of chords. No melody could be read from this image.`, kind: "ok" });
         } else if (onImport(asComments(allNotes) + chartToText(mel.chart), "melody")) {
           setMessage({
-            text: `Loaded ${barCount} bars with melody in ${mel.barsWithMelody}. Melody reading is a first draft: check the notes in Spectate.`,
+            text: `Loaded ${barCount} bars with melody in ${mel.barsWithMelody}. It is saved in Tunes. Melody reading is a first draft: check it in Spectate, where you can tap any note to correct it.`,
             kind: "ok",
           });
         } else {
