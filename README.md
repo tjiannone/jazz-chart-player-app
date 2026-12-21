@@ -126,8 +126,12 @@ m| G4 A4 Bb4 C5 | D5:3 r | Eb5:1.5 D5:0.5 C5:2~ | C5 r:1 A4 F#4 |
 - Tempo ramp ("speed trainer")
 - Look-ahead on the keyboard: show the next chord's tones in the last beat before a change
 - Record and play back your improvisation; MIDI keyboard input (Web MIDI)
-- Offline PWA (service worker) and saved chart library
+- Offline PWA (service worker)
 
 ## Credits
 
 Recorded piano and double bass samples are from [VSCO-2 Community Edition](https://github.com/sgossner/VSCO-2-CE) by Versilian Studios (CC0); the upright piano was sampled by Simon Dalzell of Ivy Audio. See `apps/web/public/samples/README.md`. Notation is drawn with [VexFlow](https://www.vexflow.com/), audio runs on [Tone.js](https://tonejs.github.io/).
+
+## License
+
+[MIT](LICENSE). The tune used by the reader tests (`packages/core/test/fixtures`) was written for this project.

@@ -124,6 +124,10 @@ export function tidyChordSymbol(raw: string): string {
     .replace(/♭/g, "b")
     .replace(/♯/g, "#")
     .replace(/[–—−]/g, "-")
+    // A reader copying the printed sign may use any of the triangle or circle look-alikes.
+    .replace(/[∆△▵▲]/g, "Δ")
+    .replace(/[º˚○]/g, "°")
+    .replace(/[∅⌀]/g, "ø")
     .replace(/\s+/g, "")
     .replace(/^([A-G][#b]?)-/, "$1m")
     .replace(/^([A-G][#b]?)mi(?!n)/, "$1m")

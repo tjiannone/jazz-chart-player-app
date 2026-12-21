@@ -59,6 +59,10 @@ function normalize(q: string): string {
     .replace(/♭/g, "b")
     .replace(/♯/g, "#")
     .replace(/[–−]/g, "-")
+    // The maj7 triangle comes in several look-alike characters; so do the dim and half-dim circles.
+    .replace(/[∆△▵▲]/g, "Δ")
+    .replace(/[º˚○]/g, "°")
+    .replace(/[∅⌀]/g, "ø")
     .replace(/[\s]/g, "")
     .replace(/[\[\]]/g, (c) => (c === "[" ? "(" : ")"));
 }
