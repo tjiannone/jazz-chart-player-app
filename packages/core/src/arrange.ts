@@ -1,0 +1,385 @@
+import { barTimeline } from "./chart";
+import { isNoChord, parseChord } from "./chord";
+import { mod12, nearestWithPc } from "./notes";
+import type { BarTiming, Chart, DrumEvent, DrumVoice, NoteEvent, ParsedChord, PerformanceEvent } from "./types";
+import { BASS_HIGH, BASS_LOW, voiceChord } from "./voicing";
+
+export type FeelId = "swing" | "two-feel" | "ballad" | "bossa" | "even8";
+
+export interface FeelInfo {
+  id: FeelId;
+  label: string;
+  description: string;
+  defaultTempo: number;
+  /** Position of the off-beat 8th within the beat: 0.5 = straight, 0.667 = triplet swing. */
+  defaultSwing: number;
+}
+
+export const FEELS: FeelInfo[] = [
+  { id: "swing", label: "Swing (walking 4)", description: "Walking bass, ride cymbal, comping piano", defaultTempo: 160, defaultSwing: 0.64 },
+  { id: "two-feel", label: "Two feel", description: "Bass in half notes, light swing", defaultTempo: 130, defaultSwing: 0.64 },
+  { id: "ballad", label: "Ballad", description: "Sustained chords, brushes, half-note bass", defaultTempo: 66, defaultSwing: 0.62 },
+  { id: "bossa", label: "Bossa nova", description: "Straight 8ths, clave rim, root-fifth bass", defaultTempo: 140, defaultSwing: 0.5 },
+  { id: "even8", label: "Even 8ths", description: "Straight-eighth groove, backbeat", defaultTempo: 110, defaultSwing: 0.5 },
+];
+
+export function getFeel(id: FeelId): FeelInfo {
+  return FEELS.find((f) => f.id === id) ?? FEELS[0]!;
+}
+
+export interface ArrangeOptions {
+  feel: FeelId;
+  /** Override the swing ratio (0.5 straight .. 0.75 hard swing). */
+  swing?: number;
+  /** Bars of count-in clicks before the tune. */
+  countInBars?: number;
+  /** Seed for the comping/walking choices, so a chorus is reproducible. */
+  seed?: number;
+}
+
+export interface Arrangement {
+  /** Events for one chorus, times in beats from the top of the chorus. */
+  events: PerformanceEvent[];
+  /** Count-in clicks, times in beats from the start of the count-in. */
+  countIn: DrumEvent[];
+  countInBeats: number;
+  timing: BarTiming[];
+  totalBeats: number;
+  beatsPerBar: number;
+}
+
+interface BeatInfo {
+  chord: ParsedChord | null;
+  /** A new chord starts on this beat. */
+  isChange: boolean;
+  bar: number;
+  beatInBar: number;
+}
+
+/** Turn a chart into concrete bass/piano/drum events for the chosen feel. */
+export function arrange(chart: Chart, options: ArrangeOptions): Arrangement {
+  const feel = getFeel(options.feel);
+  const swing = clamp(options.swing ?? feel.defaultSwing, 0.5, 0.75);
+  const rng = mulberry32(options.seed ?? 1);
+  const beatsPerBar = chart.timeSignature.beats;
+  const { bars, timing, totalBeats } = barTimeline(chart);
+
+  // Expand to a per-beat grid.
+  const grid: BeatInfo[] = [];
+  bars.forEach((bar, barIndex) => {
+    let beatInBar = 0;
+    for (const slot of bar.chords) {
+      const chord = isNoChord(slot.symbol) ? null : parseChord(slot.symbol);
+      for (let i = 0; i < slot.beats; i++) {
+        grid.push({ chord, isChange: i === 0, bar: barIndex, beatInBar: beatInBar++ });
+      }
+    }
+  });
+
+  const ctx: Ctx = { grid, timing, beatsPerBar, swing, rng, totalBeats };
+  const events: PerformanceEvent[] = [];
+  if (grid.length > 0) {
+    events.push(...bassLine(ctx, feel.id));
+    events.push(...pianoComp(ctx, feel.id));
+    events.push(...drums(ctx, feel.id));
+  }
+  events.sort((a, b) => a.time - b.time);
+
+  const countInBars = options.countInBars ?? 1;
+  const countIn: DrumEvent[] = [];
+  for (let bar = 0; bar < countInBars; bar++) {
+    for (let b = 0; b < beatsPerBar; b++) {
+      // Two-bar count-ins go "1 . 2 . | 1 2 3 4".
+      if (countInBars > 1 && bar === 0 && b % 2 === 1) continue;
+      countIn.push({ track: "drums", voice: "stick", time: bar * beatsPerBar + b, velocity: b === 0 ? 0.9 : 0.7 });
+    }
+  }
+
+  return { events, countIn, countInBeats: countInBars * beatsPerBar, timing, totalBeats, beatsPerBar };
+}
+
+// ---------------------------------------------------------------------------
+
+interface Ctx {
+  grid: BeatInfo[];
+  timing: BarTiming[];
+  beatsPerBar: number;
+  swing: number;
+  rng: () => number;
+  totalBeats: number;
+}
+
+function sw(ctx: Ctx, t: number): number {
+  const whole = Math.floor(t + 1e-9);
+  const frac = t - whole;
+  return Math.abs(frac - 0.5) < 1e-6 ? whole + ctx.swing : t;
+}
+
+function beatAt(ctx: Ctx, beat: number): BeatInfo {
+  const n = ctx.grid.length;
+  return ctx.grid[((Math.floor(beat) % n) + n) % n]!;
+}
+
+function fitBass(n: number): number {
+  while (n < BASS_LOW) n += 12;
+  while (n > BASS_HIGH) n -= 12;
+  return n;
+}
+
+function pickOne<T>(rng: () => number, items: T[]): T {
+  return items[Math.floor(rng() * items.length)]!;
+}
+
+// --- Bass ---------------------------------------------------------------
+
+function bassLine(ctx: Ctx, feel: FeelId): NoteEvent[] {
+  if (feel === "swing") return walkingBass(ctx);
+  if (feel === "bossa" || feel === "even8") return rootFifthBass(ctx, feel === "bossa" ? 0.7 : 0.8);
+  return halfNoteBass(ctx, feel === "ballad" ? 0.55 : 0.7);
+}
+
+function chordTones(chord: ParsedChord): number[] {
+  return chord.intervals.filter((i) => i < 12).map((i) => mod12(chord.root + i));
+}
+
+function walkingBass(ctx: Ctx): NoteEvent[] {
+  const out: NoteEvent[] = [];
+  let prev = 40; // E2
+  for (let b = 0; b < ctx.grid.length; b++) {
+    const here = ctx.grid[b]!;
+    const chord = here.chord;
+    if (!chord) continue;
+    const nextBeat = beatAt(ctx, b + 1);
+    let note: number;
+
+    if (here.isChange || b === 0) {
+      note = fitBass(nearestWithPc(chord.bass, prev));
+    } else if (nextBeat.isChange && nextBeat.chord) {
+      // Approach the next chord's bass note: chromatic from above/below, or its fifth.
+      const target = fitBass(nearestWithPc(nextBeat.chord.bass, prev));
+      const r = ctx.rng();
+      if (r < 0.4) note = target - 1;
+      else if (r < 0.75) note = target + 1;
+      else note = fitBass(nearestWithPc(mod12(nextBeat.chord.bass + 7), target));
+      if (note === prev) note = target + (prev > target ? 1 : -1) * 2;
+    } else {
+      const tones = chordTones(chord);
+      const candidates: number[] = [];
+      for (const pc of tones) {
+        for (const oct of [-12, 0, 12]) {
+          const n = nearestWithPc(pc, prev) + oct;
+          const dist = Math.abs(n - prev);
+          if (dist > 0 && dist <= 7 && n >= BASS_LOW && n <= BASS_HIGH) candidates.push(n);
+        }
+      }
+      // Favour stepwise-ish motion: closer notes are more likely.
+      candidates.sort((a, b2) => Math.abs(a - prev) - Math.abs(b2 - prev));
+      note = candidates.length ? candidates[Math.floor(ctx.rng() * Math.min(3, candidates.length))]! : prev;
+    }
+    note = fitBass(note);
+    out.push({ track: "bass", time: b, duration: 0.9, midi: [note], velocity: here.isChange ? 0.85 : 0.75 });
+    prev = note;
+  }
+  return out;
+}
+
+function halfNoteBass(ctx: Ctx, velocity: number): NoteEvent[] {
+  const out: NoteEvent[] = [];
+  let prev = 38;
+  for (let b = 0; b < ctx.grid.length; b++) {
+    const here = ctx.grid[b]!;
+    if (!here.chord) continue;
+    const onHalf = here.beatInBar % 2 === 0;
+    if (!here.isChange && !onHalf) continue;
+    // Length: until the next half-note slot or chord change.
+    let len = 1;
+    while (b + len < ctx.grid.length && len < 2) {
+      const nb = ctx.grid[b + len]!;
+      if (nb.isChange || nb.beatInBar % 2 === 0) break;
+      len++;
+    }
+    const pc = here.isChange ? here.chord.bass : mod12(here.chord.root + 7);
+    const note = fitBass(nearestWithPc(pc, prev));
+    out.push({ track: "bass", time: b, duration: len - 0.1, midi: [note], velocity });
+    prev = note;
+  }
+  return out;
+}
+
+function rootFifthBass(ctx: Ctx, velocity: number): NoteEvent[] {
+  const out: NoteEvent[] = [];
+  let prev = 38;
+  const unitNote = (b: number): number | null => {
+    const info = beatAt(ctx, b);
+    if (!info.chord) return null;
+    const pc = info.isChange ? info.chord.bass : mod12(info.chord.root + 7);
+    return fitBass(nearestWithPc(pc, prev));
+  };
+  if (ctx.beatsPerBar % 2 !== 0) {
+    // Odd meters: one dotted note per bar on the root.
+    for (const t of ctx.timing) {
+      const n = unitNote(t.startBeat);
+      if (n !== null) out.push({ track: "bass", time: t.startBeat, duration: t.beats - 0.1, midi: [n], velocity });
+    }
+    return out;
+  }
+  for (let b = 0; b < ctx.grid.length; b += 2) {
+    const main = unitNote(b);
+    if (main === null) continue;
+    out.push({ track: "bass", time: b, duration: 1.4, midi: [main], velocity });
+    prev = main;
+    const pickup = unitNote(b + 2);
+    if (pickup !== null) out.push({ track: "bass", time: b + 1.5, duration: 0.45, midi: [pickup], velocity: velocity - 0.1 });
+  }
+  return out;
+}
+
+// --- Piano --------------------------------------------------------------
+
+type Cell = [position: number, duration: number][];
+
+const SWING_CELLS_4: Cell[] = [
+  [[0, 0.9], [1.5, 0.4]], // Charleston
+  [[1.5, 0.4], [3, 0.9]],
+  [[1, 0.4], [2.5, 1.2]],
+  [[0, 1.8], [2.5, 0.4]],
+  [[1.5, 1.2], [3.5, 0.4]],
+  [[1, 0.4], [3, 0.4]],
+  [[0.5, 0.4], [2, 0.9]],
+];
+const SWING_CELLS_3: Cell[] = [[[0, 0.9]], [[1, 0.4], [2, 0.4]], [[0, 0.4], [1.5, 1]], [[1.5, 0.4]]];
+const TWO_FEEL_CELLS_4: Cell[] = [[[0, 1.8]], [[1.5, 0.4]], [[0, 0.9], [2.5, 1]], [[3.5, 0.4]]];
+const BOSSA_CELLS: Cell[] = [
+  [[0, 0.45], [1.5, 0.45], [3, 0.45]],
+  [[1, 0.45], [2.5, 0.95]],
+];
+const EVEN8_CELLS: Cell[] = [[[0, 0.9], [1.5, 0.4], [2.5, 0.9]], [[0, 0.4], [1, 0.4], [2.5, 1]]];
+
+function pianoComp(ctx: Ctx, feel: FeelId): NoteEvent[] {
+  const out: NoteEvent[] = [];
+  let prevVoicing: number[] | null = null;
+  const four = ctx.beatsPerBar === 4;
+  const three = ctx.beatsPerBar === 3;
+
+  ctx.timing.forEach((bar, barIdx) => {
+    let cell: Cell;
+    if (feel === "ballad") {
+      cell = []; // filled below: one sustained hit per chord
+    } else if (feel === "swing") {
+      cell = four ? pickOne(ctx.rng, SWING_CELLS_4) : three ? pickOne(ctx.rng, SWING_CELLS_3) : [];
+    } else if (feel === "two-feel") {
+      cell = four ? pickOne(ctx.rng, TWO_FEEL_CELLS_4) : three ? pickOne(ctx.rng, SWING_CELLS_3) : [];
+    } else if (feel === "bossa") {
+      cell = four ? BOSSA_CELLS[barIdx % 2]! : [];
+    } else {
+      cell = four ? pickOne(ctx.rng, EVEN8_CELLS) : [];
+    }
+    cell = cell.filter(([p]) => p < bar.beats);
+
+    // Make sure each chord in the bar is heard at least once.
+    const hits: [number, number][] = [...cell];
+    for (let i = 0; i < bar.beats; i++) {
+      const info = beatAt(ctx, bar.startBeat + i);
+      if (!info.isChange) continue;
+      let span = 1;
+      while (i + span < bar.beats && !beatAt(ctx, bar.startBeat + i + span).isChange) span++;
+      const covered = hits.some(([p]) => p >= i - 0.5 && p < i + span - 0.5);
+      if (!covered) hits.push([i, feel === "ballad" ? span - 0.05 : Math.min(span, 2) - 0.1]);
+    }
+    hits.sort((a, b) => a[0] - b[0]);
+
+    for (const [pos, dur] of hits) {
+      const abs = bar.startBeat + pos;
+      // Off-beat hits just before a chord change anticipate the new chord.
+      const ahead = beatAt(ctx, abs + 0.5);
+      const isPush = pos % 1 !== 0 && ahead.isChange;
+      const info = isPush ? ahead : beatAt(ctx, abs);
+      if (!info.chord) continue;
+      const voicing = voiceChord(info.chord, prevVoicing, {
+        maxNotes: feel === "ballad" ? 5 : 4,
+        low: feel === "ballad" ? 48 : 50,
+      });
+      prevVoicing = voicing;
+      const base = feel === "ballad" ? 0.45 : 0.6;
+      out.push({
+        track: "piano",
+        time: sw(ctx, abs),
+        duration: dur,
+        midi: voicing,
+        velocity: clamp(base + (ctx.rng() - 0.5) * 0.15 + (isPush ? 0.08 : 0), 0.2, 1),
+      });
+    }
+  });
+  return out;
+}
+
+// --- Drums --------------------------------------------------------------
+
+function drums(ctx: Ctx, feel: FeelId): DrumEvent[] {
+  const out: DrumEvent[] = [];
+  const hit = (time: number, voice: DrumVoice, velocity: number) =>
+    out.push({ track: "drums", time: sw(ctx, time), voice, velocity: clamp(velocity, 0, 1) });
+  const bpb = ctx.beatsPerBar;
+
+  ctx.timing.forEach((bar, barIdx) => {
+    for (let i = 0; i < bar.beats; i++) {
+      const t = bar.startBeat + i;
+      const backbeat = bpb === 3 ? i > 0 : i % 2 === 1;
+      switch (feel) {
+        case "swing":
+        case "two-feel": {
+          hit(t, "ride", backbeat ? 0.6 : 0.5);
+          if (backbeat) hit(t + 0.5, "ride", 0.35);
+          if (backbeat) hit(t, "hihat", 0.45);
+          if (feel === "swing") hit(t, "kick", 0.15);
+          else if (!backbeat) hit(t, "kick", 0.3);
+          if (ctx.rng() < 0.08) hit(t + 0.5, "snare", 0.25);
+          break;
+        }
+        case "ballad": {
+          hit(t, "brush", 0.3);
+          if (backbeat) hit(t, "hihat", 0.25);
+          break;
+        }
+        case "bossa": {
+          hit(t, "hihat", 0.35);
+          hit(t + 0.5, "hihat", 0.22);
+          if (i === 0 || i === 2) hit(t, "kick", 0.4);
+          if (i === 1 || i === 3) hit(t + 0.5, "kick", 0.3);
+          break;
+        }
+        case "even8": {
+          hit(t, "hihat", 0.4);
+          hit(t + 0.5, "hihat", 0.25);
+          if (backbeat) hit(t, "snare", 0.55);
+          else hit(t, "kick", 0.6);
+          break;
+        }
+      }
+    }
+    if (feel === "bossa" && bpb === 4) {
+      // 3-2 bossa clave on the rim, across two bars.
+      const pattern = barIdx % 2 === 0 ? [0, 1.5, 3] : [1, 2.5];
+      for (const p of pattern) hit(bar.startBeat + p, "rim", 0.5);
+    }
+  });
+  return out;
+}
+
+// --- utils --------------------------------------------------------------
+
+function clamp(n: number, lo: number, hi: number) {
+  return Math.min(hi, Math.max(lo, n));
+}
+
+/** Small deterministic PRNG. */
+export function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}

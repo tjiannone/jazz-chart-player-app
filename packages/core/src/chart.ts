@@ -1,0 +1,215 @@
+import { isNoChord, parseChord } from "./chord";
+import type { Bar, BarTiming, Chart, ChordSlot, Section, TimeSignature } from "./types";
+
+export interface ChartParseResult {
+  chart: Chart;
+  /** Optional settings found in the header (tempo, feel), passed through for the UI. */
+  meta: Record<string, string>;
+  warnings: string[];
+}
+
+/**
+ * Parse the plain-text chord chart format.
+ *
+ *   title: Autumn Leaves
+ *   time: 4/4
+ *   tempo: 140
+ *   feel: swing
+ *
+ *   [A]
+ *   | Cm7 F7 | Bbmaj7 | Ebmaj7 | Am7b5 D7 |
+ *   | Gm6 | % | Am7b5 D7 | Gm6 |
+ *
+ * Rules:
+ *   - "key: value" lines set metadata (title, composer, key, time, plus anything else).
+ *   - "[Label]" starts a new section (can share a line with bars).
+ *   - "|" separates bars. Repeat signs and double bars (||, |:, :|) are treated as barlines.
+ *   - Chords in a bar share its beats evenly; extra beats go to the earlier chords.
+ *     Use "/" to hold the previous chord for one beat, e.g. "C7 / / F7".
+ *   - "%" repeats the previous bar, "N.C." is no chord.
+ *   - A line with no "|" at all is read as one chord per bar (quick to type on a phone).
+ */
+export function parseChartText(text: string): ChartParseResult {
+  const meta: Record<string, string> = {};
+  const warnings: string[] = [];
+  const sections: Section[] = [];
+  let timeSignature: TimeSignature = { beats: 4, unit: 4 };
+  let current: Section | null = null;
+  let lastBar: Bar | null = null;
+
+  const ensureSection = (label?: string): Section => {
+    if (label !== undefined || !current) {
+      current = { label, bars: [] };
+      sections.push(current);
+    }
+    return current;
+  };
+
+  const lines = text.split(/\r?\n/);
+  lines.forEach((rawLine, lineNo) => {
+    let line = rawLine.trim();
+    // Comment lines: "# note" or "// note" (a bare "#" inside a chord like F#7 is fine).
+    if (!line || /^(#\s|#$|\/\/)/.test(line)) return;
+
+    const kv = /^([a-zA-Z][\w ]*?)\s*:\s*(.+)$/.exec(line);
+    if (kv && !line.includes("|")) {
+      const key = kv[1]!.toLowerCase();
+      const value = kv[2]!.trim();
+      meta[key] = value;
+      if (key === "time") {
+        const ts = /^(\d+)\s*\/\s*(\d+)$/.exec(value);
+        if (ts) timeSignature = { beats: Number(ts[1]), unit: Number(ts[2]) };
+        else warnings.push(`Line ${lineNo + 1}: couldn't read time signature "${value}"`);
+      }
+      return;
+    }
+
+    // Section labels, possibly several on a line: "[A] | C | F |"
+    line = line.replace(/\[([^\]]+)\]/g, (_, label: string) => {
+      ensureSection(label.trim());
+      return " ";
+    });
+    line = line.trim();
+    if (!line) return;
+
+    const section = ensureSection();
+    const hasBarlines = line.includes("|");
+    const barTexts = hasBarlines
+      ? line
+          .replace(/:?\|\|?:?/g, "|")
+          .split("|")
+          .map((s) => s.trim())
+          .filter((s) => s.length > 0)
+      : line.split(/\s+/);
+
+    for (const barText of barTexts) {
+      if (barText === "%") {
+        if (!lastBar) {
+          warnings.push(`Line ${lineNo + 1}: "%" with no previous bar`);
+          continue;
+        }
+        const copy: Bar = { chords: lastBar.chords.map((c) => ({ ...c })) };
+        section.bars.push(copy);
+        lastBar = copy;
+        continue;
+      }
+      const bar = parseBar(barText, timeSignature.beats, lastBar, (msg) =>
+        warnings.push(`Line ${lineNo + 1}: ${msg}`),
+      );
+      section.bars.push(bar);
+      lastBar = bar;
+    }
+  });
+
+  const chart: Chart = {
+    title: meta.title,
+    composer: meta.composer,
+    key: meta.key,
+    timeSignature,
+    sections: sections.filter((s) => s.bars.length > 0),
+  };
+  return { chart, meta, warnings };
+}
+
+function parseBar(
+  text: string,
+  beatsPerBar: number,
+  previousBar: Bar | null,
+  warn: (msg: string) => void,
+): Bar {
+  const tokens = text.split(/\s+/).filter(Boolean);
+  const usesSlashBeats = tokens.includes("/") || tokens.includes(".");
+
+  for (const t of tokens) {
+    if (t === "/" || t === "." || isNoChord(t)) continue;
+    if (!parseChord(t)) warn(`didn't recognise chord "${t}"`);
+  }
+
+  if (usesSlashBeats) {
+    const chords: ChordSlot[] = [];
+    for (const t of tokens) {
+      if (t === "/" || t === ".") {
+        const last = chords[chords.length - 1];
+        if (last) last.beats += 1;
+        else {
+          // Bar starts with "/": continue the chord from the previous bar.
+          const carried = previousBar?.chords[previousBar.chords.length - 1]?.symbol ?? "N.C.";
+          chords.push({ symbol: carried, beats: 1 });
+        }
+      } else chords.push({ symbol: normalizeNoChord(t), beats: 1 });
+    }
+    const used = chords.reduce((a, c) => a + c.beats, 0);
+    if (used < beatsPerBar && chords.length) chords[chords.length - 1]!.beats += beatsPerBar - used;
+    if (used > beatsPerBar) warn(`bar "${text}" has ${used} beats, expected ${beatsPerBar}`);
+    return { chords };
+  }
+
+  return { chords: distribute(tokens.map(normalizeNoChord), beatsPerBar) };
+}
+
+function normalizeNoChord(t: string): string {
+  return isNoChord(t) ? "N.C." : t;
+}
+
+/** Split `beats` across chords as evenly as possible, extra beats to the earlier chords. */
+export function distribute(symbols: string[], beats: number): ChordSlot[] {
+  if (symbols.length === 0) return [{ symbol: "N.C.", beats }];
+  const n = Math.min(symbols.length, beats);
+  const base = Math.floor(beats / n);
+  let extra = beats - base * n;
+  return symbols.slice(0, n).map((symbol) => {
+    const b = base + (extra > 0 ? 1 : 0);
+    if (extra > 0) extra--;
+    return { symbol, beats: b };
+  });
+}
+
+/** Serialize a chart back to the text format (used after reading a screenshot, so it can be edited). */
+export function chartToText(chart: Chart, extraMeta: Record<string, string | number> = {}): string {
+  const out: string[] = [];
+  if (chart.title) out.push(`title: ${chart.title}`);
+  if (chart.composer) out.push(`composer: ${chart.composer}`);
+  if (chart.key) out.push(`key: ${chart.key}`);
+  out.push(`time: ${chart.timeSignature.beats}/${chart.timeSignature.unit}`);
+  for (const [k, v] of Object.entries(extraMeta)) out.push(`${k}: ${v}`);
+  const beats = chart.timeSignature.beats;
+
+  for (const section of chart.sections) {
+    out.push("");
+    if (section.label) out.push(`[${section.label}]`);
+    for (let i = 0; i < section.bars.length; i += 4) {
+      const row = section.bars.slice(i, i + 4).map((bar) => barToText(bar, beats));
+      out.push(`| ${row.join(" | ")} |`);
+    }
+  }
+  return out.join("\n") + "\n";
+}
+
+function barToText(bar: Bar, beatsPerBar: number): string {
+  const symbols = bar.chords.map((c) => c.symbol);
+  const even = distribute(symbols, beatsPerBar);
+  const isEven = even.length === bar.chords.length && even.every((c, i) => c.beats === bar.chords[i]!.beats);
+  if (isEven) return symbols.join(" ");
+  return bar.chords.map((c) => [c.symbol, ...Array(Math.max(0, c.beats - 1)).fill("/")].join(" ")).join(" ");
+}
+
+/** Flatten sections into a list of bars with their start beats. */
+export function barTimeline(chart: Chart): { bars: Bar[]; timing: BarTiming[]; totalBeats: number } {
+  const bars: Bar[] = [];
+  const timing: BarTiming[] = [];
+  let beat = 0;
+  for (const section of chart.sections) {
+    section.bars.forEach((bar, i) => {
+      const beats = bar.chords.reduce((a, c) => a + c.beats, 0) || chart.timeSignature.beats;
+      timing.push({
+        index: bars.length,
+        sectionLabel: i === 0 ? section.label : undefined,
+        startBeat: beat,
+        beats,
+      });
+      bars.push(bar);
+      beat += beats;
+    });
+  }
+  return { bars, timing, totalBeats: beat };
+}

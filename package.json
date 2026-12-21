@@ -1,0 +1,17 @@
+{
+  "name": "jazz-chart-player",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace @jcp/server & npm run dev --workspace @jcp/web",
+    "build": "npm run build --workspace @jcp/core && npm run build --workspace @jcp/web && npm run build --workspace @jcp/server",
+    "start": "npm run start --workspace @jcp/server",
+    "test": "npm run test --workspace @jcp/core",
+    "typecheck": "npm run typecheck --workspaces --if-present"
+  }
+}
