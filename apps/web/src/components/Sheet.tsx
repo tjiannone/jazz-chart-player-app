@@ -30,6 +30,8 @@ interface Props {
   contextFor: (barIndex: number, beatInBar: number, midi: number) => NoteContext | null;
   showDegrees: boolean;
   layout: SheetLayout;
+  /** Page view only: 1 fits the page to the screen's width; larger zooms in (and scrolls sideways). */
+  zoom?: number;
   /** Called after every redraw, so highlights can be re-applied to the new elements. */
   onDraw?: () => void;
 }
@@ -103,49 +105,43 @@ const ROLE_INK: Record<NoteRole, string> = {
 const SVG_NS = "http://www.w3.org/2000/svg";
 /** Width the page view is drawn at before being scaled to fit the screen. */
 const PAGE_WIDTH = 880;
+/** On phones the page is drawn narrower (bars closer together) so notes end up larger on screen. */
+const PAGE_WIDTH_NARROW = 700;
 
 /**
  * Lead-sheet notation of the melody, drawn with VexFlow. Notes get DOM ids
  * ("vf-n<bar>-<note>-<piece>") so `useSheetHighlight` can light them up while
  * playing without redrawing.
  */
-export const Sheet = memo(function Sheet({ chart, contextFor, showDegrees, layout, onDraw }: Props) {
+export const Sheet = memo(function Sheet({ chart, contextFor, showDegrees, layout, zoom = 1, onDraw }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const inner = useRef<HTMLDivElement>(null);
-  const [box, setBox] = useState({ width: 0, height: 0 });
+  const [box, setBox] = useState({ width: 0 });
 
   // Track the space we have: our own width, and the height left in the scrolling area.
   useLayoutEffect(() => {
     const el = host.current!;
-    const scroller = el.closest<HTMLElement>(".scroll");
     const measure = () => {
       const width = Math.floor(el.clientWidth);
-      let height = 0;
-      // Only the page view depends on the height; ignoring it elsewhere avoids needless redraws.
-      if (scroller && layout === "page") {
-        const top = el.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
-        height = Math.floor(scroller.clientHeight - top - 4);
-      }
-      setBox((b) => (b.width === width && b.height === height ? b : { width, height }));
+      setBox((b) => (b.width === width ? b : { width }));
     };
     const ro = new ResizeObserver(measure);
     ro.observe(el);
-    if (scroller) ro.observe(scroller);
     measure();
     return () => ro.disconnect();
-  }, [layout]);
+  }, []);
 
   useEffect(() => {
     const el = inner.current;
-    const outer = host.current;
-    if (!el || !outer || box.width < 100) return;
+    if (!el || box.width < 100) return;
     el.innerHTML = "";
     const page = layout === "page";
-    const width = page ? PAGE_WIDTH : box.width - 8;
+    const width = page ? (box.width < 560 ? PAGE_WIDTH_NARROW : PAGE_WIDTH) : box.width - 8;
     const { bars, timing } = barTimeline(chart);
     const perRow = page ? 4 : width < 560 ? 2 : 4;
     const beatsPerBar = chart.timeSignature.beats;
-    const rowHeight = showDegrees ? 150 : 132;
+    // The page view packs rows a little tighter, like a printed sheet.
+    const rowHeight = page ? (showDegrees ? 140 : 120) : showDegrees ? 150 : 132;
     const key = parseKey(chart.key);
     const keySpec = key?.signature ?? "C";
     const keyExtra = key ? Math.abs(key.accidentals) * 11 : 0;
@@ -264,7 +260,11 @@ export const Sheet = memo(function Sheet({ chart, contextFor, showDegrees, layou
               notes.push(sn);
               starts.push(piecePos);
               piecePos += inTriplet ? n.beats : (DURATIONS.find(([, d, dd]) => d === dur && dd === dots)?.[0] ?? 0.25);
-              if (inTriplet) groupNotes.set(groups[i]!, [...(groupNotes.get(groups[i]!) ?? []), sn]);
+              if (inTriplet) {
+                // Stems up, so the beam and the "3" sit above and the degree labels stay clear below.
+                sn.setStemDirection(1);
+                groupNotes.set(groups[i]!, [...(groupNotes.get(groups[i]!) ?? []), sn]);
+              }
             });
             // Tie from the previous written note (including across the bar line).
             if (prevTie && prevLast && pitch && firstPiece) ties.push([prevLast, firstPiece]);
@@ -280,7 +280,14 @@ export const Sheet = memo(function Sheet({ chart, contextFor, showDegrees, layou
           voice.addTickables(notes);
           // Accidentals follow the key signature: only notes outside the key (and naturals) are marked.
           Accidental.applyAccidentals([voice], keySpec);
-          const beams = Beam.generateBeams(notes.filter((n) => !n.isRest()), { beam_rests: false });
+          const inTuplet = new Set(tuplets.flatMap((t) => t.getNotes()));
+          const beams = [
+            ...Beam.generateBeams(notes.filter((n) => !n.isRest() && !inTuplet.has(n)), { beam_rests: false }),
+            ...tuplets.flatMap((t) => {
+              const group = (t.getNotes() as StaveNote[]).filter((n) => !n.isRest());
+              return group.length > 1 ? Beam.generateBeams(group, { maintain_stem_directions: true }) : [];
+            }),
+          ];
           new Formatter().joinVoices([voice]).formatToStave([voice], stave);
           voice.draw(ctx, stave);
           beams.forEach((b) => b.setContext(ctx).draw());
@@ -299,7 +306,7 @@ export const Sheet = memo(function Sheet({ chart, contextFor, showDegrees, layou
           if (melody.length && idx >= 0) cx = notes[idx]!.getAbsoluteX() - 4;
           const t = document.createElementNS(SVG_NS, "text");
           t.setAttribute("x", String(cx));
-          t.setAttribute("y", "26");
+          t.setAttribute("y", "46"); // just above its own staff, clear of the row above
           t.setAttribute("class", "sheet-chord");
           t.textContent = prettySymbol(c.symbol);
           svg.appendChild(t);
@@ -310,7 +317,7 @@ export const Sheet = memo(function Sheet({ chart, contextFor, showDegrees, layou
         if (label) {
           const t = document.createElementNS(SVG_NS, "text");
           t.setAttribute("x", String(x + 2));
-          t.setAttribute("y", "12");
+          t.setAttribute("y", "28");
           t.setAttribute("class", "sheet-section");
           t.textContent = label;
           svg.appendChild(t);
@@ -319,25 +326,22 @@ export const Sheet = memo(function Sheet({ chart, contextFor, showDegrees, layou
       });
     });
 
-    // Page view: scale the whole sheet to fit the space, like looking at the page itself.
+    // Page view: the page fills the screen's width (times the reader's zoom) and scrolls.
     const totalHeight = rows.length * rowHeight;
     if (page) {
-      const fitW = (box.width - 8) / width;
-      const fitH = box.height > 120 ? (box.height - 20) / totalHeight : fitW;
-      const scale = Math.max(0.28, Math.min(fitW, fitH, 1.6));
+      const scale = ((box.width - 8) / width) * zoom;
       el.style.width = `${width}px`;
+      el.style.height = `${totalHeight}px`;
       el.style.transform = `scale(${scale})`;
       el.style.transformOrigin = "0 0";
-      el.style.marginLeft = `${Math.max(0, (box.width - 8 - width * scale) / 2)}px`;
-      outer.style.height = `${Math.ceil(totalHeight * scale) + 20}px`;
+      // The scaled page still occupies its unscaled box in layout; trim the excess.
+      el.style.marginRight = `${Math.round(width * scale - width)}px`;
+      el.style.marginBottom = `${Math.round(totalHeight * scale - totalHeight)}px`;
     } else {
-      el.style.width = "";
-      el.style.transform = "";
-      el.style.marginLeft = "";
-      outer.style.height = "";
+      for (const p of ["width", "height", "transform", "marginRight", "marginBottom"] as const) el.style[p] = "";
     }
     onDraw?.();
-  }, [chart, box, showDegrees, contextFor, layout, onDraw]);
+  }, [chart, box, showDegrees, contextFor, layout, zoom, onDraw]);
 
   return (
     <div className={`notation ${layout}`} ref={host}>
@@ -373,6 +377,16 @@ export function useSheetHighlight(
       const c = root.getBoundingClientRect();
       const top = root.scrollTop + (r.top - c.top) - Math.max(0, (c.height - r.height) / 2);
       root.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
+    }
+    // Zoomed-in page: keep the playing bar in view sideways too.
+    const barEl = bar >= 0 ? root.querySelector(`#sheet-bar-${bar}`) : null;
+    const page = barEl?.closest<HTMLElement>(".notation.page");
+    if (follow && barEl && page && page.scrollWidth > page.clientWidth + 2) {
+      const r = barEl.getBoundingClientRect();
+      const c = page.getBoundingClientRect();
+      if (r.left < c.left + 4 || r.right > c.right - 4) {
+        page.scrollTo({ left: Math.max(0, page.scrollLeft + (r.left - c.left) - 24), behavior: "smooth" });
+      }
     }
     lastRow.current = row;
   }, [container, bar, follow, drawn]);

@@ -44,6 +44,8 @@ export default function App() {
   const [mode, setMode] = usePersistentState<Mode>("mode", "practice");
   const [sheetLayout, setSheetLayout] = usePersistentState<SheetLayout>("sheetLayout", "follow");
   const [pageKeys, setPageKeys] = usePersistentState("pageKeys", false);
+  const [sheetZoom, setSheetZoom] = usePersistentState("sheetZoom", 1);
+  const zoomBy = (f: number) => setSheetZoom(Math.min(3, Math.max(1, Math.round(sheetZoom * f * 100) / 100)));
   const [backing, setBacking] = usePersistentState<"real" | "synth">("backing", "real");
   const [backingState, setBackingState] = useState<BackingState>("synth");
   const [showDegrees, setShowDegrees] = usePersistentState("showDegrees", true);
@@ -199,7 +201,7 @@ export default function App() {
     sheetScroll,
     melodyNow?.ids ?? null,
     playing ? (playingSlot?.barIndex ?? -1) : -1,
-    mode === "spectate" && sheetLayout === "follow",
+    mode === "spectate",
     sheetDrawn,
   );
 
@@ -234,7 +236,7 @@ export default function App() {
   const pickerChord = pickerSlot ? parseChord(pickerSlot.symbol) : null;
 
   return (
-    <div className={`app ${mode === "spectate" && !showEditor ? "spectating" : ""}`}>
+    <div className={`app ${mode === "spectate" && !showEditor ? `spectating ${sheetLayout === "page" ? "page-view" : ""}` : ""}`}>
       <header className="top">
         <div className="title">
           <h1>{chart.title ?? "Untitled chart"}</h1>
@@ -266,21 +268,27 @@ export default function App() {
       />
       </main>
       ) : (
-        <main className="scroll sheet-scroll" ref={sheetScroll}>
+        <>
           <div className="sheet-tools">
             <div className="segmented small" role="group" aria-label="Sheet view">
               <button className={sheetLayout === "follow" ? "on" : ""} onClick={() => setSheetLayout("follow")}>Follow</button>
               <button className={sheetLayout === "page" ? "on" : ""} onClick={() => setSheetLayout("page")}>Full page</button>
             </div>
             {sheetLayout === "page" && (
-              <label className="toggle">
-                <input type="checkbox" checked={pageKeys} onChange={(e) => setPageKeys(e.target.checked)} />
-                Piano
-              </label>
+              <>
+                <div className="zoom" role="group" aria-label="Sheet size">
+                  <button className="icon-btn" onClick={() => zoomBy(1 / 1.25)} disabled={sheetZoom <= 1} aria-label="Smaller">−</button>
+                  <button className="icon-btn" onClick={() => zoomBy(1.25)} disabled={sheetZoom >= 3} aria-label="Larger">+</button>
+                </div>
+                <label className="toggle">
+                  <input type="checkbox" checked={pageKeys} onChange={(e) => setPageKeys(e.target.checked)} />
+                  Piano
+                </label>
+              </>
             )}
             <label className="toggle">
               <input type="checkbox" checked={showDegrees} onChange={(e) => setShowDegrees(e.target.checked)} />
-              Degrees under notes
+              Degrees
             </label>
             {hasMelody && (
               <>
@@ -295,6 +303,7 @@ export default function App() {
               </>
             )}
           </div>
+        <main className="scroll sheet-scroll" ref={sheetScroll}>
           {!hasMelody && (
             <p className="hint sheet-empty">
               This chart has no melody yet. Add <code>m|</code> lines under the chords (tap Edit), or read a lead-sheet screenshot that
@@ -308,8 +317,9 @@ export default function App() {
               </span>
             </p>
           )}
-          <Sheet chart={chart} contextFor={contextFor} showDegrees={showDegrees} layout={sheetLayout} onDraw={onSheetDraw} />
+          <Sheet chart={chart} contextFor={contextFor} showDegrees={showDegrees} layout={sheetLayout} zoom={sheetZoom} onDraw={onSheetDraw} />
         </main>
+        </>
       )}
 
       <div className="dock">

@@ -402,9 +402,24 @@ input[type="range"] { accent-color: var(--accent); }
 .bar.pickup { grid-column: 1 / -1; width: 25%; border-left: none; opacity: 0.9; }
 .bar.pickup .bar-num { font-style: italic; }
 .bar.pickup .chord { color: var(--muted); font-size: 0.8rem; }
-.notation.page { overflow: hidden; padding: 10px 4px; }
+.notation.page { overflow-x: auto; overflow-y: hidden; padding: 8px 4px; -webkit-overflow-scrolling: touch; }
 .notation.page .notation-inner { will-change: transform; }
 .sheet-tools .segmented { flex: none; }
 .segmented button { white-space: nowrap; }
 /* Keep the chord / melody-note line a steady height so the sheet above doesn't jump. */
 .improv-head { min-height: 46px; }
+
+/* Spectate tools: one compact row that scrolls sideways instead of wrapping. */
+.sheet-tools { flex: none; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; }
+.sheet-tools::-webkit-scrollbar { display: none; }
+.sheet-tools > * { flex: none; }
+.sheet-tools .toggle, .sheet-tools .chip { white-space: nowrap; }
+.zoom { display: flex; gap: 4px; }
+.zoom .icon-btn { width: 32px; height: 32px; }
+.icon-btn:disabled { opacity: 0.4; }
+/* Full-page view: give the sheet the screen. */
+.page-view .top h1 { font-size: 1.05rem; }
+.page-view .subtitle { display: none; }
+.page-view .mode-switch button { padding: 4px 10px; }
+.page-view .improv.compact .keys { height: clamp(76px, 12dvh, 120px); }
+.page-view .improv.compact .key-degree { font-size: 0.6rem; }
