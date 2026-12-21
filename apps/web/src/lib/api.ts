@@ -1,78 +1,165 @@
-import { LEAD_SHEET_INSTRUCTIONS, LEAD_SHEET_JSON_SHAPE, normalizeLeadSheet, type LeadSheetReadResult } from "@jcp/core";
-
-export type ReadChartResponse = LeadSheetReadResult;
+import {
+  applyMelodyReply,
+  leadSheetChordPrompt,
+  leadSheetMelodyPrompt,
+  normalizeLeadSheet,
+  type Chart,
+  type LeadSheetReadResult,
+} from "@jcp/core";
+import type { PreparedImage } from "./image";
 
 /**
  * Minimal view of the claude.ai artifact runtime's `sample` capability (ask Claude).
  * Present only when the app runs as a published claude.ai artifact.
  */
+interface SampleOptions {
+  images?: Blob[];
+  modelTier?: "quick" | "default" | "complex";
+  signal?: AbortSignal;
+  onText?: (u: { text: string }) => void;
+  cache?: boolean;
+}
 interface SampleFn {
-  json: (input: string, opts?: { images?: Blob[]; modelTier?: "quick" | "default" | "complex" }) => Promise<unknown>;
-  limits: () => Promise<{ images?: boolean } | undefined>;
+  json: (input: string, opts?: SampleOptions) => Promise<unknown>;
+  limits: () => Promise<{ images?: { maxCount: number } } | undefined>;
 }
 type ClaudeRuntime = { use: (name: string) => Promise<unknown> };
 
-let samplePromise: Promise<SampleFn | null> | null = null;
+export interface Reader {
+  kind: "claude" | "server";
+  /** Most images one request may carry (overview + strips). */
+  maxImages: number;
+  sample?: SampleFn;
+}
 
-/** Claude-in-the-page, if this build is running as a claude.ai artifact with image support. */
-function getSample(): Promise<SampleFn | null> {
-  const runtime = (window as unknown as { claude?: ClaudeRuntime }).claude;
-  if (!runtime?.use) return Promise.resolve(null);
-  samplePromise ??= (async () => {
-    try {
-      const sample = (await runtime.use("sample")) as SampleFn | null;
-      if (!sample) return null;
-      const limits = await sample.limits();
-      return limits?.images ? sample : null;
-    } catch {
-      return null;
+let readerPromise: Promise<Reader> | null = null;
+
+/** How this build can read images: Claude in the page (claude.ai artifact) or our own server. */
+export function getReader(): Promise<Reader> {
+  readerPromise ??= (async (): Promise<Reader> => {
+    const runtime = (window as unknown as { claude?: ClaudeRuntime }).claude;
+    if (runtime?.use) {
+      try {
+        const sample = (await runtime.use("sample")) as SampleFn | null;
+        const limits = sample ? await sample.limits() : undefined;
+        if (sample && limits?.images) return { kind: "claude", maxImages: Math.max(1, limits.images.maxCount), sample };
+      } catch {
+        /* fall through to the server */
+      }
     }
+    return { kind: "server", maxImages: 6 };
   })();
-  return samplePromise;
+  return readerPromise;
 }
 
-/** Start resolving the in-page reader early so the first tap is fast. */
-export function warmUpReader(): void {
-  void getSample();
+export interface ReadOptions {
+  signal?: AbortSignal;
+  /** Called while the answer streams, with how many chords / melody bars have arrived so far. */
+  onProgress?: (count: number) => void;
 }
 
-function base64ToBlob(base64: string, mediaType: string): Blob {
-  const bin = atob(base64);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  return new Blob([bytes], { type: mediaType });
+export class ReadFailure extends Error {
+  constructor(
+    message: string,
+    public cancelled = false,
+  ) {
+    super(message);
+  }
 }
 
-export async function readChartFromImage(base64: string, mediaType: string): Promise<ReadChartResponse> {
-  // 1) Running on claude.ai: ask Claude directly with the viewer's own access.
-  const sample = await getSample();
-  if (sample) {
+function explain(err: unknown): ReadFailure {
+  const e = err as { code?: string; message?: string };
+  switch (e.code) {
+    case "cancelled":
+      return new ReadFailure("Stopped.", true);
+    case "not_granted":
+      return new ReadFailure("Claude wasn't allowed to read the image. Reload the page and choose Allow when asked.");
+    case "rate_limited":
+      return new ReadFailure("You've hit a Claude usage limit for now. Try again in a little while.");
+    case "refused":
+      return new ReadFailure("Claude declined to read this image. Try a different screenshot.");
+    case "image_rejected":
+      return new ReadFailure("That image couldn't be used. Try a PNG or JPEG screenshot.");
+    case "invalid_json":
+    case "empty_completion":
+      return new ReadFailure("Claude's answer came back garbled. Tap the button to try again.");
+    case "session_expired":
+      return new ReadFailure("Your Claude session expired. Reload the page and sign in again.");
+    case "images_unavailable":
+    case "sampling_disabled":
+    case "capability_disabled":
+      return new ReadFailure("Reading images isn't available in this view of the app.");
+    default:
+      return new ReadFailure(`Couldn't read the image${e.code ? ` (${e.code})` : ""}. ${e.message ?? "Try again."}`);
+  }
+}
+
+const count = (text: string, re: RegExp) => (text.match(re) ?? []).length;
+
+/** Pass 1: chords and form. On the server path the melody comes back in the same request. */
+export async function readChords(
+  img: PreparedImage,
+  opts: ReadOptions = {},
+): Promise<LeadSheetReadResult & { melodyIncluded: boolean }> {
+  const reader = await getReader();
+  if (reader.kind === "claude") {
     try {
-      const value = await sample.json(
-        `${LEAD_SHEET_INSTRUCTIONS}\n\n${LEAD_SHEET_JSON_SHAPE}\n\nTranscribe the chord changes of the attached lead sheet.`,
-        { images: [base64ToBlob(base64, mediaType)], modelTier: "complex" },
-      );
-      return normalizeLeadSheet(value);
+      const value = await reader.sample!.json(leadSheetChordPrompt(img.stripCount), {
+        images: img.images,
+        modelTier: "complex",
+        signal: opts.signal,
+        onText: ({ text }) => opts.onProgress?.(count(text, /"symbol"/g)),
+      });
+      return { ...normalizeLeadSheet(value), melodyIncluded: false };
     } catch (err) {
-      const e = err as { code?: string; message?: string };
-      if (e.code === "not_granted") throw new Error("Allow Claude access when asked, so it can read the chart.");
-      if (e.code === "rate_limited") throw new Error("Claude is busy right now. Try again in a minute.");
-      throw new Error(e.message ?? "Couldn't read that image.");
+      throw explain(err);
     }
   }
 
-  // 2) Self-hosted: our own server with an API key.
+  // Self-hosted: our own server with an API key does both passes' work in one request.
   let res: Response;
   try {
     res = await fetch("/api/read-chart", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ image: base64, mediaType }),
+      body: JSON.stringify({ images: await Promise.all(img.images.map(toBase64)), mediaType: "image/jpeg" }),
+      signal: opts.signal,
     });
-  } catch {
-    throw new Error("Screenshot reading isn't available here. Type or tap the chords in instead.");
+  } catch (err) {
+    if ((err as { name?: string }).name === "AbortError") throw new ReadFailure("Stopped.", true);
+    throw new ReadFailure("Screenshot reading isn't available here. Type or tap the chords in instead.");
   }
   const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(body.error ?? `Request failed (${res.status})`);
-  return body as ReadChartResponse;
+  if (!res.ok) throw new ReadFailure(body.error ?? `Request failed (${res.status})`);
+  return { ...(body as LeadSheetReadResult), melodyIncluded: true };
+}
+
+/** Pass 2: the melody for an already-read chart. */
+export async function readMelody(
+  img: PreparedImage,
+  chart: Chart,
+  opts: ReadOptions = {},
+): Promise<{ chart: Chart; uncertainties: string[]; barsWithMelody: number }> {
+  const reader = await getReader();
+  if (reader.kind !== "claude") return { chart, uncertainties: [], barsWithMelody: 0 };
+  try {
+    const value = await reader.sample!.json(leadSheetMelodyPrompt(img.stripCount, chart), {
+      images: img.images,
+      modelTier: "complex",
+      signal: opts.signal,
+      onText: ({ text }) => opts.onProgress?.(count(text, /"bar"\s*:/g)),
+    });
+    return applyMelodyReply(chart, value);
+  } catch (err) {
+    throw explain(err);
+  }
+}
+
+function toBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result).replace(/^data:[^,]+,/, ""));
+    r.onerror = () => reject(new Error("Couldn't read the image."));
+    r.readAsDataURL(blob);
+  });
 }

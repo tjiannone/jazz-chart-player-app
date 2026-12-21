@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { chartToText, EXAMPLE_CHARTS, parseChord, pcToName } from "@jcp/core";
-import { readChartFromImage, warmUpReader } from "../lib/api";
-import { imageFromClipboard, imageFromPasteEvent, prepareImage } from "../lib/image";
+import { getReader, readChords, readMelody, type ReadFailure } from "../lib/api";
+import { imageFromClipboard, imageFromPasteEvent, prepareImage, type PreparedImage } from "../lib/image";
 
 type Tab = "type" | "photo" | "tap";
 
@@ -11,9 +11,12 @@ interface Props {
   warnings: string[];
   /** Load a chart and apply its header settings (tempo/feel). */
   onLoad: (text: string) => void;
+  /** A chart read from an image. "melody" is the second pass for the same image;
+   *  returns false if it was not applied because the chart changed in between. */
+  onImport: (text: string, stage: "chords" | "melody") => boolean;
 }
 
-export function ChartInput({ text, setText, warnings, onLoad }: Props) {
+export function ChartInput({ text, setText, warnings, onLoad, onImport }: Props) {
   const [tab, setTab] = useState<Tab>("type");
   return (
     <div className="chart-input">
@@ -22,8 +25,9 @@ export function ChartInput({ text, setText, warnings, onLoad }: Props) {
         <button className={tab === "photo" ? "on" : ""} onClick={() => setTab("photo")}>Screenshot</button>
         <button className={tab === "tap" ? "on" : ""} onClick={() => setTab("tap")}>Tap in</button>
       </div>
-      {tab === "type" && <TypeTab text={text} setText={setText} warnings={warnings} onLoad={onLoad} />}
-      {tab === "photo" && <PhotoTab onLoad={(t) => { onLoad(t); setTab("type"); }} />}
+      {tab === "type" && <TypeTab text={text} setText={setText} warnings={warnings} onLoad={onLoad} onImport={onImport} />}
+      {/* Kept mounted so a read in progress survives switching tabs. */}
+      <div hidden={tab !== "photo"}><PhotoTab onImport={onImport} /></div>
       {tab === "tap" && <TapTab append={(line) => setText(text.replace(/\s*$/, "\n") + line + "\n")} />}
     </div>
   );
@@ -64,21 +68,35 @@ function TypeTab({ text, setText, warnings, onLoad }: Props) {
   );
 }
 
-function PhotoTab({ onLoad }: { onLoad: (text: string) => void }) {
-  const [preview, setPreview] = useState<{ dataUrl: string; base64: string; mediaType: string } | null>(null);
-  const [status, setStatus] = useState<"idle" | "reading" | "error">("idle");
-  const [message, setMessage] = useState<string>("");
+type ReadStage = "idle" | "preparing" | "chords" | "melody";
+
+function PhotoTab({ onImport }: { onImport: Props["onImport"] }) {
+  const [image, setImage] = useState<PreparedImage | null>(null);
+  const [stage, setStage] = useState<ReadStage>("idle");
+  const [progress, setProgress] = useState(0);
+  const [seconds, setSeconds] = useState(0);
+  const [wantMelody, setWantMelody] = useState(true);
+  const [message, setMessage] = useState<{ text: string; kind: "info" | "error" | "ok" } | null>(null);
   const [notes, setNotes] = useState<string[]>([]);
   const fileRef = useRef<HTMLInputElement>(null);
+  const abort = useRef<AbortController | null>(null);
+  const busy = stage === "chords" || stage === "melody";
 
   const accept = async (blob: Blob) => {
     setNotes([]);
-    setMessage("");
-    setStatus("idle");
-    setPreview(await prepareImage(blob));
+    setMessage(null);
+    setStage("preparing");
+    try {
+      const reader = await getReader();
+      setImage(await prepareImage(blob, reader.maxImages));
+    } catch {
+      setMessage({ text: "That file couldn't be opened as an image.", kind: "error" });
+    }
+    setStage("idle");
   };
 
-  useEffect(() => warmUpReader(), []);
+  useEffect(() => void getReader(), []);
+  useEffect(() => () => abort.current?.abort(), []); // stop if the editor is closed mid-read
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
       const file = imageFromPasteEvent(e);
@@ -90,45 +108,101 @@ function PhotoTab({ onLoad }: { onLoad: (text: string) => void }) {
     window.addEventListener("paste", onPaste);
     return () => window.removeEventListener("paste", onPaste);
   }, []);
+  useEffect(() => {
+    if (!busy) return;
+    setSeconds(0);
+    const t = setInterval(() => setSeconds((s) => s + 1), 1000);
+    return () => clearInterval(t);
+  }, [stage, busy]);
 
   const pasteButton = async () => {
     try {
       const blob = await imageFromClipboard();
       if (blob) await accept(blob);
-      else setMessage("No image on the clipboard. Copy a screenshot first, or choose a photo.");
+      else setMessage({ text: "No image on the clipboard. Copy a screenshot first, or choose a photo.", kind: "info" });
     } catch {
-      setMessage("This browser blocked the Paste button. Long-press the box below and choose Paste, or pick the screenshot from your photos.");
+      setMessage({
+        text: "This browser blocked the Paste button. Long-press the box below and choose Paste, or pick the screenshot from your photos.",
+        kind: "info",
+      });
     }
   };
 
+  const asComments = (lines: string[]) => (lines.length ? lines.map((n) => `# ${n}`).join("\n") + "\n" : "");
+
   const read = async () => {
-    if (!preview) return;
-    setStatus("reading");
-    setMessage("");
+    if (!image) return;
+    const ctl = new AbortController();
+    abort.current = ctl;
+    setMessage(null);
+    setNotes([]);
+    setProgress(0);
+    setStage("chords");
     try {
-      const res = await readChartFromImage(preview.base64, preview.mediaType);
-      if (res.chart.sections.length === 0) {
-        setStatus("error");
-        setMessage("No chord chart found in that image.");
+      const res = await readChords(image, { signal: ctl.signal, onProgress: setProgress });
+      const barCount = res.chart.sections.reduce((a, s) => a + s.bars.length, 0);
+      if (barCount === 0) {
+        setMessage({ text: "No chord chart found in that image.", kind: "error" });
         setNotes(res.uncertainties);
         return;
       }
-      const extra = [...res.uncertainties, ...res.unknownSymbols.map((s) => `Check chord "${s}": the player didn't recognise it.`)];
-      setNotes(extra);
-      setStatus("idle");
-      const header = extra.length ? extra.map((n) => `# ${n}`).join("\n") + "\n" : "";
-      onLoad(header + chartToText(res.chart));
+      const chordNotes = [...res.uncertainties, ...res.unknownSymbols.map((s) => `Check chord "${s}": the player didn't recognise it.`)];
+      setNotes(chordNotes);
+      onImport(asComments(chordNotes) + chartToText(res.chart), "chords");
+
+      if (!wantMelody || res.melodyIncluded) {
+        setMessage({ text: `Loaded ${barCount} bars. Check them against your sheet, then tap Done.`, kind: "ok" });
+        return;
+      }
+
+      setProgress(0);
+      setStage("melody");
+      try {
+        const mel = await readMelody(image, res.chart, { signal: ctl.signal, onProgress: setProgress });
+        const allNotes = [...chordNotes, ...mel.uncertainties];
+        setNotes(allNotes);
+        if (mel.barsWithMelody === 0) {
+          setMessage({ text: `Loaded ${barCount} bars of chords. No melody could be read from this image.`, kind: "ok" });
+        } else if (onImport(asComments(allNotes) + chartToText(mel.chart), "melody")) {
+          setMessage({
+            text: `Loaded ${barCount} bars with melody in ${mel.barsWithMelody}. Melody reading is a first draft: check the notes in Spectate.`,
+            kind: "ok",
+          });
+        } else {
+          setMessage({ text: "The chords were loaded. The melody wasn't added because the chart was edited meanwhile.", kind: "info" });
+        }
+      } catch (err) {
+        const f = err as ReadFailure;
+        setMessage({
+          text: f.cancelled ? `Loaded ${barCount} bars of chords (melody skipped).` : `The chords were loaded, but the melody failed: ${f.message}`,
+          kind: f.cancelled ? "ok" : "error",
+        });
+      }
     } catch (err) {
-      setStatus("error");
-      setMessage(err instanceof Error ? err.message : String(err));
+      const f = err as ReadFailure;
+      setMessage({ text: f.message ?? String(err), kind: f.cancelled ? "info" : "error" });
+    } finally {
+      setStage("idle");
+      abort.current = null;
     }
   };
+
+  const statusLine =
+    stage === "chords"
+      ? progress > 0
+        ? `Reading chords… ${progress} so far`
+        : "Looking at the page… (this can take up to a minute)"
+      : stage === "melody"
+        ? progress > 0
+          ? `Chords loaded. Reading melody… bar ${progress}`
+          : "Chords loaded. Reading the melody…"
+        : "";
 
   return (
     <div className="photo-tab">
       <div className="photo-actions">
-        <button className="btn" onClick={pasteButton}>Paste screenshot</button>
-        <button className="btn" onClick={() => fileRef.current?.click()}>Choose / take photo</button>
+        <button className="btn" onClick={pasteButton} disabled={busy}>Paste screenshot</button>
+        <button className="btn" onClick={() => fileRef.current?.click()} disabled={busy}>Choose / take photo</button>
         <input
           ref={fileRef}
           type="file"
@@ -141,22 +215,41 @@ function PhotoTab({ onLoad }: { onLoad: (text: string) => void }) {
           }}
         />
       </div>
-      {!preview && (
-        <div className="paste-target" contentEditable suppressContentEditableWarning inputMode="none" aria-label="Paste a screenshot here">
-          Long-press here and choose Paste
-        </div>
-      )}
-      {preview ? (
+      {!image && stage !== "preparing" && (
         <>
-          <img className="photo-preview" src={preview.dataUrl} alt="Lead sheet to read" />
-          <button className="btn primary wide" onClick={read} disabled={status === "reading"}>
-            {status === "reading" ? "Reading chords…" : "Read chords from image"}
-          </button>
+          <div className="paste-target" contentEditable suppressContentEditableWarning inputMode="none" aria-label="Paste a screenshot here">
+            Long-press here and choose Paste
+          </div>
+          <p className="hint">
+            Use a sharp, straight-on screenshot or photo of one page. The chords are transcribed into an editable chart; reading the
+            melody as well takes longer.
+          </p>
         </>
-      ) : (
-        <p className="hint">Paste a screenshot of a lead sheet (or pick one from your photos) and the chords will be transcribed into an editable chart.</p>
       )}
-      {message && <p className={status === "error" ? "error" : "hint"}>{message}</p>}
+      {stage === "preparing" && <p className="hint">Preparing image…</p>}
+      {image && (
+        <>
+          <img className="photo-preview" src={image.dataUrl} alt="Lead sheet to read" />
+          <label className="toggle">
+            <input type="checkbox" checked={wantMelody} onChange={(e) => setWantMelody(e.target.checked)} disabled={busy} />
+            Also read the melody (slower)
+          </label>
+          {busy ? (
+            <div className="read-status" role="status">
+              <span className="spinner" aria-hidden />
+              <span className="read-status-text">
+                {statusLine} <span className="hint">{seconds}s</span>
+              </span>
+              <button className="btn small" onClick={() => abort.current?.abort()}>Stop</button>
+            </div>
+          ) : (
+            <button className="btn primary wide" onClick={read}>
+              {message?.kind === "ok" ? "Read again" : "Read from image"}
+            </button>
+          )}
+        </>
+      )}
+      {message && <p className={message.kind === "error" ? "error" : message.kind === "ok" ? "ok" : "hint"}>{message.text}</p>}
       {notes.length > 0 && (
         <ul className="warnings">
           {notes.map((n, i) => <li key={i}>{n}</li>)}

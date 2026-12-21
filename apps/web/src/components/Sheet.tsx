@@ -235,7 +235,7 @@ export const Sheet = memo(function Sheet({ chart, contextFor, showDegrees }: Pro
     }
   }, [chart, width, showDegrees, contextFor]);
 
-  return <div className="sheet" ref={host} />;
+  return <div className="notation" ref={host} />;
 });
 
 /**
@@ -253,7 +253,11 @@ export function useSheetHighlight(container: React.RefObject<HTMLElement | null>
 
     const row = bar >= 0 ? root.querySelector(`#sheet-bar-${bar}`)?.closest(".sheet-row") ?? null : null;
     if (follow && row && row !== lastRow.current) {
-      row.scrollIntoView({ block: "center", behavior: "smooth" });
+      // Scroll only our own container (scrollIntoView could also move the page hosting the app).
+      const r = row.getBoundingClientRect();
+      const c = root.getBoundingClientRect();
+      const top = root.scrollTop + (r.top - c.top) - Math.max(0, (c.height - r.height) / 2);
+      root.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
     }
     lastRow.current = row;
   }, [container, bar, follow]);

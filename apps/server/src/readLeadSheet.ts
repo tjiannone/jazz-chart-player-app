@@ -31,21 +31,25 @@ export type ImageMediaType = "image/jpeg" | "image/png" | "image/webp" | "image/
 
 const client = new Anthropic();
 
-export async function readLeadSheet(imageBase64: string, mediaType: ImageMediaType): Promise<ReadResult> {
+/** `images`: one picture, or [overview, strip 1, strip 2, ...] (see the web app's lib/image.ts). */
+export async function readLeadSheet(images: string[], mediaType: ImageMediaType): Promise<ReadResult> {
   const response = await client.beta.messages.parse({
     model: "claude-opus-5-5",
-    max_tokens: 16000,
+    max_tokens: 20000, // above ~21k the SDK requires streaming
     // If a safety classifier declines, the API retries on a fallback model in the same call.
     betas: ["server-side-fallback-2026-07-01"],
     fallbacks: "default",
-    output_config: { effort: "medium", format: betaZodOutputFormat(ChartSchema) },
+    output_config: { effort: "high", format: betaZodOutputFormat(ChartSchema) },
     system: LEAD_SHEET_INSTRUCTIONS,
     messages: [
       {
         role: "user",
         content: [
-          { type: "image", source: { type: "base64", media_type: mediaType, data: imageBase64 } },
-          { type: "text", text: "Transcribe the chord changes of this lead sheet." },
+          ...images.map((data) => ({
+            type: "image" as const,
+            source: { type: "base64" as const, media_type: mediaType, data },
+          })),
+          { type: "text", text: "Transcribe the chord changes and melody of this lead sheet." },
         ],
       },
     ],

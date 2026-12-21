@@ -10,7 +10,7 @@ const rootEnv = path.resolve(here, "../../../.env");
 if (existsSync(rootEnv)) process.loadEnvFile(rootEnv);
 
 const app = express();
-app.use(express.json({ limit: "12mb" }));
+app.use(express.json({ limit: "25mb" }));
 
 const MEDIA_TYPES: ImageMediaType[] = ["image/jpeg", "image/png", "image/webp", "image/gif"];
 
@@ -19,9 +19,13 @@ app.get("/api/health", (_req, res) => {
 });
 
 app.post("/api/read-chart", async (req, res) => {
-  const { image, mediaType } = (req.body ?? {}) as { image?: string; mediaType?: string };
-  if (typeof image !== "string" || image.length === 0) {
-    res.status(400).json({ error: "Send { image: <base64>, mediaType }" });
+  const body = (req.body ?? {}) as { image?: string; images?: string[]; mediaType?: string };
+  const mediaType = body.mediaType;
+  const images = (Array.isArray(body.images) ? body.images : [body.image])
+    .filter((i): i is string => typeof i === "string" && i.length > 0)
+    .map((i) => i.replace(/^data:[^,]+,/, ""));
+  if (images.length === 0 || images.length > 8) {
+    res.status(400).json({ error: "Send { images: [<base64>, ...] (1-8), mediaType }" });
     return;
   }
   if (!MEDIA_TYPES.includes(mediaType as ImageMediaType)) {
@@ -29,7 +33,7 @@ app.post("/api/read-chart", async (req, res) => {
     return;
   }
   try {
-    const result = await readLeadSheet(image.replace(/^data:[^,]+,/, ""), mediaType as ImageMediaType);
+    const result = await readLeadSheet(images, mediaType as ImageMediaType);
     res.json(result);
   } catch (err) {
     if (err instanceof ReadError) {

@@ -100,12 +100,10 @@ export function ImprovPanel({
         ))}
       </div>
 
-      {compact && (
-        <button className="link-btn tools-toggle" onClick={() => setShowTools((v) => !v)}>
-          {showTools ? "Hide keyboard settings" : "Keyboard settings"}
-        </button>
-      )}
-      {(!compact || showTools) && <div className="improv-tools">
+      <button className="link-btn tools-toggle" onClick={() => setShowTools((v) => !v)} aria-expanded={showTools}>
+        {showTools ? "Hide keyboard settings" : "Keyboard settings (view, octave, sound)"}
+      </button>
+      {showTools && <div className="improv-tools">
         <div className="segmented small">
           <button className={settings.view === "keys" ? "on" : ""} onClick={() => set({ view: "keys" })}>Piano</button>
           <button className={settings.view === "pads" ? "on" : ""} onClick={() => set({ view: "pads" })}>Pads</button>
@@ -144,7 +142,7 @@ export function ImprovPanel({
         onNoteOff={onNoteOff}
       />
 
-      {!compact && <div className="legend">
+      {showTools && <div className="legend">
         <span className="role-root">root</span>
         <span className="role-chord">chord tone</span>
         <span className="role-tension">extension</span>

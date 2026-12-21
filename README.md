@@ -44,6 +44,12 @@ The `Chart` type in `packages/core/src/types.ts` is the contract between everyth
 
 The web app also runs as a private claude.ai artifact. There, screenshot reading uses the viewer's own Claude access (the artifact `sample` capability), so no server or API key is needed. Build with `npm run build --workspace @jcp/web` and upload `apps/web/dist`. `apps/web/src/lib/api.ts` uses Claude in the page when it's available and falls back to the `/api` server otherwise.
 
+### How screenshot reading works
+
+- **Strips, not one picture.** Images sent to Claude are downsized (to about 1.2 megapixels in artifacts), which makes a full page unreadable. `lib/image.ts` sends a small overview plus the page cut into full-resolution strips, cutting in the blank gaps between staff lines where it can.
+- **Two passes.** Chords and form are read first and loaded straight away. The melody is read in a second request against the numbered bar list from the first, then merged in. A failed or stopped melody pass leaves the chords intact.
+- **Clean-up.** `packages/core/src/leadSheet.ts` holds the prompts and tidies the replies: chord spellings (`C-7` becomes `Cm7`), bar lengths, and melody rhythms that don't add up (flagged in the notes at the top of the chart).
+
 ## Running it
 
 Requires Node 22+.

@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { barTimeline, slotKey, type Chart, type ScaleOverrides } from "@jcp/core";
 
 interface Props {
@@ -12,13 +13,27 @@ interface Props {
 
 /** The chord chart, four bars per row, with the current bar lit up. */
 export function ChartView({ chart, playingBar, focusKey, overrides, onSelect }: Props) {
+  const root = useRef<HTMLDivElement>(null);
+  // Keep the playing bar's row in view inside the scrolling chart area.
+  useEffect(() => {
+    if (playingBar < 0) return;
+    const bar = root.current?.querySelector<HTMLElement>(`[data-bar="${playingBar}"]`);
+    const scroller = root.current?.closest<HTMLElement>(".scroll");
+    if (!bar || !scroller) return;
+    const r = bar.getBoundingClientRect();
+    const c = scroller.getBoundingClientRect();
+    if (r.top < c.top + 4 || r.bottom > c.bottom - 4) {
+      scroller.scrollTo({ top: Math.max(0, scroller.scrollTop + (r.top - c.top) - 28), behavior: "smooth" });
+    }
+  }, [playingBar]);
+
   if (chart.sections.length === 0) {
     return <div className="empty">No chords yet. Type some, paste a screenshot, or tap them in below.</div>;
   }
   const { timing } = barTimeline(chart);
   let barIndex = 0;
   return (
-    <div className="chart">
+    <div className="chart" ref={root}>
       {chart.sections.map((section, si) => (
         <div key={si} className="section">
           {section.label && <div className="section-label">{section.label}</div>}
@@ -26,7 +41,7 @@ export function ChartView({ chart, playingBar, focusKey, overrides, onSelect }: 
             {section.bars.map((bar) => {
               const index = barIndex++;
               return (
-                <div key={index} className={`bar ${index === playingBar ? "playing" : ""}`}>
+                <div key={index} data-bar={index} className={`bar ${index === playingBar ? "playing" : ""} ${bar.chords.length === 2 ? "multi" : bar.chords.length > 2 ? "multi multi3" : ""}`}>
                   <span className="bar-num">{index + 1}</span>
                   {bar.chords.map((c, ci) => {
                     const key = slotKey(index, ci);

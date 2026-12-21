@@ -55,7 +55,7 @@ export function parseMelodyBar(text: string, beatsPerBar: number, warn: (msg: st
     return n;
   });
   const total = notes.reduce((a, n) => a + n.beats, 0);
-  if (Math.abs(total - beatsPerBar) > 1e-6) warn(`melody bar "${text}" has ${fmtBeats(total)} beats, expected ${beatsPerBar}`);
+  if (Math.abs(total - beatsPerBar) > 0.02) warn(`melody bar "${text}" has ${fmtBeats(total)} beats, expected ${beatsPerBar}`);
   return notes;
 }
 

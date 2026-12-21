@@ -1,4 +1,4 @@
-import { distribute } from "./chart";
+import { barTimeline, distribute } from "./chart";
 import { isNoChord, parseChord } from "./chord";
 import { parsePitch } from "./melody";
 import type { Bar, Chart, MelodyNote } from "./types";
@@ -7,29 +7,96 @@ import type { Bar, Chart, MelodyNote } from "./types";
  * Shared pieces for reading a lead-sheet image with Claude. The server (API key)
  * and the claude.ai artifact build (viewer's own Claude access) both use these,
  * so the transcription rules live in one place.
+ *
+ * Reading is split in two passes because they fail differently: chord symbols
+ * are text and read reliably; melody is dense notation and needs the chord/bar
+ * grid from pass one as a scaffold. A bad melody pass never spoils the chords.
  */
-export const LEAD_SHEET_INSTRUCTIONS = `You read jazz lead sheets (fake-book / Real Book style charts, handwritten or printed, or app screenshots) and transcribe the chord changes.
 
-Output the harmonic form exactly as it is played once through (one chorus):
-- Expand repeat signs, 1st/2nd endings, D.S./D.C. al Coda and "simile" marks into a linear list of bars. Do not include an intro or ending tag unless it is clearly part of the form.
-- Keep the chart's section letters/rehearsal marks (A, B, C, Bridge, ...) as section labels. A repeated A section appears again as its own section.
+const CHORD_RULES = `Rules for the chords:
+- Give the harmonic form exactly as it is played once through (one chorus). Expand repeat signs, 1st/2nd endings, D.S./D.C. al Coda and "simile" marks into a linear list of bars. Do not include an intro or ending tag unless it is clearly part of the form.
+- A bar with no chord symbol written above it continues the previous chord: repeat that chord for the whole bar. A bar repeat sign (%) means the same chords as the previous bar: write them out.
+- Keep the chart's section letters/rehearsal marks (A, B, C, Bridge, ...) as section labels. A repeated A section appears again as its own section. If there are no marks, use one section with a null label.
 - Every bar lists its chords in order with the number of beats each one lasts. The beats in a bar add up to the time signature's top number. Two chords in a 4/4 bar get 2 beats each unless the chart shows otherwise.
-- A bar repeat sign (%) means the same chords as the previous bar: write them out.
-- Spell chord symbols in this plain ASCII style: C, Cmaj7, C6, C69, Cm7, Cm6, Cm(maj7), C7, C9, C13, C7b9, C7#9, C7#11, C7b13, C7alt, C7sus4, Cm7b5, Cdim7, Caug, C7#5, and slash chords like C7/E. Use "b" and "#" for flats and sharps. Triangle means maj7, minus means minor, circle-slash means m7b5, circle means dim7. Write "N.C." for no chord.
-- Also transcribe the written melody, bar by bar, as notes with a spelled pitch and a length in beats (quarter note = 1, eighth = 0.5, dotted quarter = 1.5, half = 2, whole = 4; a triplet eighth = 0.333). Pitches use scientific names as written on the staff in treble clef: middle C is "C4", so the first line of the treble staff is "E4" and the top line is "F5". Apply the key signature and accidentals to spell each pitch (e.g. "Bb4", "F#5"). A rest has pitch null. Set "tie": true on a note tied to the next one. A bar's melody lengths add up to the bar's beats. If there is no melody staff, or it can't be read, leave "melody" empty for those bars and say so in "uncertainties".
+- Spell chord symbols in this plain ASCII style: C, Cmaj7, C6, C69, Cm7, Cm6, Cm(maj7), C7, C9, C13, C7b9, C7#9, C7#11, C7b13, C7alt, C7sus4, Cm7b5, Cdim7, Caug, C7#5, and slash chords like C7/E. Use "b" and "#" for flats and sharps. A triangle means maj7, a minus sign means minor (C-7 is Cm7, E-7b5 is Em7b5), a circle with a slash means m7b5, a plain circle means dim7. Write "N.C." for no chord.
+- Read each symbol carefully, character by character: the root letter, its accidental, the quality, and every alteration. Do not guess from what progression would be typical; write what is on the page.
 - Ignore lyrics and any text that is not a chord, title, composer or key.
 - If something is unreadable or ambiguous, make your best guess and add a short note to "uncertainties" that names the bar (e.g. "Bar 14: could be Ebm7 or Ebmaj7"). If the image does not contain a chord chart, return no sections and explain in "uncertainties".`;
 
-/** JSON shape, spelled out for callers that can't pass a schema (e.g. artifact `sample.json`). */
-export const LEAD_SHEET_JSON_SHAPE = `Reply with only a JSON object of this shape:
+const MELODY_RULES = `Rules for the melody:
+- Each note has a spelled pitch and a length in beats (quarter note = 1, eighth = 0.5, dotted quarter = 1.5, half = 2, dotted half = 3, whole = 4, sixteenth = 0.25, triplet eighth = 0.333).
+- Pitches use scientific names for treble clef: middle C (first ledger line below the staff) is "C4"; the staff lines from the bottom are E4 G4 B4 D5 F5 and the spaces are F4 A4 C5 E5. Work out each note from its line or space, then apply the key signature and any accidentals in the bar (e.g. "Bb4", "F#5").
+- A rest has pitch null. Set "tie": true on a note that is tied to the next note.
+- The lengths in each bar add up to that bar's beats.`;
+
+function imagesNote(stripCount: number): string {
+  if (stripCount <= 1) return "The image is a lead sheet (a fake-book / Real Book style chart, handwritten or printed, or an app screenshot).";
+  return `The images show one lead sheet (a fake-book / Real Book style chart, handwritten or printed, or an app screenshot). The first image is the whole page, small: use it only for the overall layout, title and form. The other ${stripCount} images are the same page cut into strips from top to bottom at full resolution: read every symbol from the strips. Neighbouring strips overlap a little, so a staff line that is at the bottom of one strip and at the top of the next is the same line: transcribe it once.`;
+}
+
+/** Pass 1: chords and form. `stripCount` is the number of full-resolution strips sent after the overview. */
+export function leadSheetChordPrompt(stripCount: number): string {
+  return `${imagesNote(stripCount)}
+
+Transcribe its chord changes.
+
+${CHORD_RULES}
+
+Work in this order, and reply with only a JSON object with these fields in this order:
 {
+  "staff_lines": string[],   // first, read the page: one entry per staff line, top to bottom, bars separated by "|", each bar's chord symbols exactly as written (or "-" if none is written above that bar). Include repeat marks and endings as text, e.g. "|: Cm7 | F7 :|", "[1. Bbmaj7 | - ]".
   "title": string | null,
   "composer": string | null,
   "key": string | null,
   "time_signature": { "beats": number, "unit": number },
-  "sections": [ { "label": string | null, "bars": [ { "chords": [ { "symbol": string, "beats": number } ], "melody": [ { "pitch": string | null, "beats": number, "tie": boolean } ] } ] } ],
+  "sections": [ { "label": string | null, "bars": [ { "chords": [ { "symbol": string, "beats": number } ] } ] } ],   // built from staff_lines using the rules above
   "uncertainties": string[]
 }`;
+}
+
+/** The chart's bars as a numbered list, for the melody pass. */
+export function barListForPrompt(chart: Chart): string {
+  const lines: string[] = [];
+  let n = 0;
+  for (const s of chart.sections) {
+    if (s.label) lines.push(`[${s.label}]`);
+    for (const bar of s.bars) {
+      n++;
+      lines.push(`${n}: ${bar.chords.map((c) => (c.beats === chart.timeSignature.beats ? c.symbol : `${c.symbol} (${c.beats})`)).join("  ")}`);
+    }
+  }
+  return lines.join("\n");
+}
+
+/** Pass 2: the melody, bar by bar, against the chord grid found in pass 1. */
+export function leadSheetMelodyPrompt(stripCount: number, chart: Chart): string {
+  return `${imagesNote(stripCount)}
+
+The chords have already been transcribed. This is the form as played once through (repeats and endings written out), ${chart.timeSignature.beats}/${chart.timeSignature.unit} time, one line per bar with its number:
+
+${barListForPrompt(chart)}
+
+Now transcribe the written melody for each of those bars. Where the form repeats a passage, give its melody again for those bar numbers.
+
+${MELODY_RULES}
+- If a bar's melody can't be read, leave its "melody" empty and say so in "uncertainties".
+
+Reply with only a JSON object with these fields in this order:
+{
+  "key_signature": string,   // first: what the key signature shows, e.g. "1 flat: Bb" or "none"
+  "bars": [ { "bar": number, "melody": [ { "pitch": string | null, "beats": number, "tie": boolean } ] } ],
+  "uncertainties": string[]
+}`;
+}
+
+/** Single-pass instructions (chords + melody) for callers with a schema, e.g. the API server. */
+export const LEAD_SHEET_INSTRUCTIONS = `You read jazz lead sheets (fake-book / Real Book style charts, handwritten or printed, or app screenshots) and transcribe them. When several images are given, the first is the whole page and the rest are the same page cut into overlapping strips from top to bottom at full resolution: read from the strips and transcribe each staff line once.
+
+${CHORD_RULES}
+
+Also transcribe the written melody into each bar's "melody". If there is no melody staff, or a bar can't be read, leave that bar's "melody" empty and say so in "uncertainties".
+
+${MELODY_RULES}`;
 
 export interface LeadSheetReadResult {
   chart: Chart;
@@ -41,6 +108,53 @@ export interface LeadSheetReadResult {
 const str = (v: unknown): string | undefined => (typeof v === "string" && v.trim() ? v.trim() : undefined);
 const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === "object" ? (v as Record<string, unknown>) : {});
+
+/** Models write chords many ways; fold the common variants into what our parser reads. */
+export function tidyChordSymbol(raw: string): string {
+  return raw
+    .trim()
+    .replace(/♭/g, "b")
+    .replace(/♯/g, "#")
+    .replace(/[–—−]/g, "-")
+    .replace(/\s+/g, "")
+    .replace(/^([A-G][#b]?)-/, "$1m")
+    .replace(/^([A-G][#b]?)mi(?!n)/, "$1m")
+    .replace(/^([A-G][#b]?)min/, "$1m")
+    .replace(/^([A-G][#b]?)(?:M7|Maj7|MA7|ma7|Δ7?|\^7?)/, "$1maj7");
+}
+
+/** Clean one bar of raw melody notes: valid pitches, snapped lengths, exact bar total. */
+function tidyMelody(raw: unknown, barBeats: number): { melody: MelodyNote[]; adjusted: boolean } {
+  const notes = arr(raw)
+    .map((n) => {
+      const no = obj(n);
+      const pitch = str(no.pitch);
+      const len = Math.round(Number(no.beats) * 12) / 12; // snap to the triplet/sixteenth grid
+      if (!(len > 0)) return null;
+      const note: MelodyNote = { pitch: pitch && parsePitch(pitch) ? pitch : null, beats: Math.round(len * 1000) / 1000 };
+      if (no.tie === true && note.pitch) note.tie = true;
+      return note;
+    })
+    .filter((n): n is MelodyNote => n !== null);
+  if (!notes.some((n) => n.pitch)) return { melody: [], adjusted: false };
+
+  let total = notes.reduce((a, n) => a + n.beats, 0);
+  if (Math.abs(total - barBeats) < 0.02) return { melody: notes, adjusted: false };
+  // Too long: trim from the end. Too short: pad with a rest.
+  while (total > barBeats + 0.02 && notes.length) {
+    const last = notes[notes.length - 1]!;
+    const over = total - barBeats;
+    if (last.beats > over + 0.02) {
+      last.beats = Math.round((last.beats - over) * 1000) / 1000;
+      total = barBeats;
+    } else {
+      total -= last.beats;
+      notes.pop();
+    }
+  }
+  if (total < barBeats - 0.02) notes.push({ pitch: null, beats: Math.round((barBeats - total) * 1000) / 1000 });
+  return { melody: notes, adjusted: true };
+}
 
 /**
  * Turn whatever the model returned into a playable Chart: tolerate missing
@@ -54,6 +168,8 @@ export function normalizeLeadSheet(raw: unknown): LeadSheetReadResult {
   const beats = tb > 0 && tb <= 12 ? Math.round(tb) : 4;
   const unit = [2, 4, 8].includes(tu) ? tu : 4;
   const unknown = new Set<string>();
+  const adjustedBars: number[] = [];
+  let barNo = 0;
 
   const sections = arr(r.sections)
     .map((s) => {
@@ -61,32 +177,28 @@ export function normalizeLeadSheet(raw: unknown): LeadSheetReadResult {
       return {
         label: str(so.label),
         bars: arr(so.bars).map((b) => {
+          barNo++;
           const chords = arr(obj(b).chords)
             .map((c) => {
               const co = obj(c);
-              return { symbol: str(co.symbol) ?? "", beats: Math.max(1, Math.round(Number(co.beats) || 1)) };
+              const symbol = tidyChordSymbol(str(co.symbol) ?? "");
+              return { symbol: isNoChord(symbol) ? "N.C." : symbol, beats: Math.max(1, Math.round(Number(co.beats) || 1)) };
             })
             .filter((c) => c.symbol.length > 0);
           for (const c of chords) if (!isNoChord(c.symbol) && !parseChord(c.symbol)) unknown.add(c.symbol);
           const total = chords.reduce((a, c) => a + c.beats, 0);
-          const melody = arr(obj(b).melody)
-            .map((n) => {
-              const no = obj(n);
-              const pitch = str(no.pitch);
-              const len = Number(no.beats);
-              if (!(len > 0)) return null;
-              const note: MelodyNote = { pitch: pitch && parsePitch(pitch) ? pitch : null, beats: Math.round(len * 1000) / 1000 };
-              if (no.tie === true) note.tie = true;
-              return note;
-            })
-            .filter((n): n is MelodyNote => n !== null);
           const bar: Bar = { chords: total === beats ? chords : distribute(chords.map((c) => c.symbol), beats) };
-          if (melody.some((n) => n.pitch)) bar.melody = melody;
+          const { melody, adjusted } = tidyMelody(obj(b).melody, beats);
+          if (melody.length) bar.melody = melody;
+          if (adjusted) adjustedBars.push(barNo);
           return bar;
         }),
       };
     })
     .filter((s) => s.bars.length > 0);
+
+  const uncertainties = arr(r.uncertainties).filter((u): u is string => typeof u === "string");
+  if (adjustedBars.length) uncertainties.push(rhythmNote(adjustedBars));
 
   return {
     chart: {
@@ -96,7 +208,43 @@ export function normalizeLeadSheet(raw: unknown): LeadSheetReadResult {
       timeSignature: { beats, unit },
       sections,
     },
-    uncertainties: arr(r.uncertainties).filter((u): u is string => typeof u === "string"),
+    uncertainties,
     unknownSymbols: [...unknown],
   };
+}
+
+function rhythmNote(bars: number[]): string {
+  return `Melody rhythm didn't add up in bar${bars.length > 1 ? "s" : ""} ${bars.join(", ")}; lengths were adjusted, so check ${bars.length > 1 ? "them" : "it"}.`;
+}
+
+/** Merge a melody-pass reply into a chart (returns a new chart). */
+export function applyMelodyReply(chart: Chart, raw: unknown): { chart: Chart; uncertainties: string[]; barsWithMelody: number } {
+  const r = obj(raw);
+  const byBar = new Map<number, unknown>();
+  for (const b of arr(r.bars)) {
+    const bo = obj(b);
+    const n = Math.round(Number(bo.bar));
+    if (n >= 1) byBar.set(n, bo.melody);
+  }
+  const { timing } = barTimeline(chart);
+  const adjustedBars: number[] = [];
+  let n = 0;
+  let barsWithMelody = 0;
+  const sections = chart.sections.map((s) => ({
+    ...s,
+    bars: s.bars.map((bar) => {
+      n++;
+      const next: Bar = { chords: bar.chords };
+      const { melody, adjusted } = tidyMelody(byBar.get(n), timing[n - 1]!.beats);
+      if (melody.length) {
+        next.melody = melody;
+        barsWithMelody++;
+      }
+      if (adjusted) adjustedBars.push(n);
+      return next;
+    }),
+  }));
+  const uncertainties = arr(r.uncertainties).filter((u): u is string => typeof u === "string");
+  if (adjustedBars.length) uncertainties.push(rhythmNote(adjustedBars));
+  return { chart: { ...chart, sections }, uncertainties, barsWithMelody };
 }

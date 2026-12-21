@@ -111,6 +111,21 @@ export default function App() {
     setShowEditor(false);
   };
 
+  /** Charts read from an image arrive in two steps: chords first, then the same chart with melody. */
+  const importedText = useRef<string | null>(null);
+  const textRef = useRef(text);
+  textRef.current = text;
+  const importChart = useCallback(
+    (t: string, stage: "chords" | "melody"): boolean => {
+      if (stage === "melody" && textRef.current !== importedText.current) return false; // edited meanwhile
+      importedText.current = t;
+      setText(t);
+      if (stage === "chords") setSelected({ bar: 0, slot: 0 });
+      return true;
+    },
+    [setText],
+  );
+
   // --- which chord the keyboard follows ---
   const playingSlot = playing && beat >= 0 ? slotAtBeat(slots, beat % Math.max(1, arrangement.totalBeats)) : undefined;
   const focusSlot =
@@ -224,7 +239,7 @@ export default function App() {
 
       {mode === "practice" || showEditor ? (
       <main className="scroll">
-      {showEditor && <ChartInput text={text} setText={setText} warnings={parsed.warnings} onLoad={loadChart} />}
+      {showEditor && <ChartInput text={text} setText={setText} warnings={parsed.warnings} onLoad={loadChart} onImport={importChart} />}
 
       <ChartView
         chart={chart}

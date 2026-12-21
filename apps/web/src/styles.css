@@ -44,7 +44,10 @@ button { cursor: pointer; }
   height: 100dvh;
   overflow: hidden;
 }
-.scroll { flex: 1 1 auto; min-height: 90px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; -webkit-overflow-scrolling: touch; }
+/* Children keep their natural height and the area scrolls; without this, flexbox
+   squeezes tall content (the sheet, the chart) and it spills out of its box. */
+.scroll > * { flex-shrink: 0; }
+.scroll { flex: 1 1 auto; min-height: 90px; overflow-y: auto; overflow-x: hidden; display: flex; flex-direction: column; gap: 10px; -webkit-overflow-scrolling: touch; }
 
 /* --- header --- */
 .top { display: flex; align-items: center; gap: 12px; }
@@ -111,7 +114,7 @@ input[type="range"] { accent-color: var(--accent); }
 .help code { color: var(--text); background: var(--panel-2); padding: 0 4px; border-radius: 4px; }
 .examples { display: flex; flex-wrap: wrap; gap: 6px; }
 .photo-actions, .tap-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.photo-preview { max-width: 100%; max-height: 50vh; object-fit: contain; border-radius: 8px; background: #fff; }
+.photo-preview { max-width: 100%; max-height: 34vh; object-fit: contain; border-radius: 8px; background: #fff; }
 .grid-12 { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
 .tap-preview { display: flex; flex-wrap: wrap; gap: 4px; font-family: ui-monospace, monospace; }
 .tap-bar { border-left: 2px solid var(--line); padding: 2px 8px; }
@@ -126,7 +129,7 @@ input[type="range"] { accent-color: var(--accent); }
   font-weight: 700; font-size: 0.8rem;
   padding: 1px 8px; border-radius: 6px; margin-bottom: 4px;
 }
-.bars { display: grid; grid-template-columns: repeat(4, 1fr); border-left: 2px solid var(--line); }
+.bars { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-left: 2px solid var(--line); }
 .bar {
   position: relative;
   display: flex;
@@ -144,13 +147,17 @@ input[type="range"] { accent-color: var(--accent); }
   border: none;
   font-size: clamp(0.85rem, 3.6vw, 1.15rem);
   font-weight: 600;
-  padding: 14px 4px 8px;
+  padding: 14px 2px 8px;
   position: relative;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .chord.focus { color: var(--chord); }
+/* Bars with several chords: smaller type so all four bars still fit a phone. */
+.bar.multi .chord { font-size: clamp(0.68rem, 2.9vw, 1.05rem); letter-spacing: -0.02em; padding-left: 0; padding-right: 0; text-overflow: clip; }
+.bar.multi .chord { flex-basis: auto; }
+.bar.multi3 .chord { font-size: clamp(0.5rem, 2.1vw, 0.95rem); letter-spacing: -0.04em; }
 .custom-dot { position: absolute; top: 6px; right: 6px; width: 6px; height: 6px; border-radius: 50%; background: var(--tension); }
 .chart-foot { color: var(--muted); font-size: 0.75rem; text-align: right; }
 
@@ -179,7 +186,7 @@ input[type="range"] { accent-color: var(--accent); }
 .play-btn.on { background: var(--avoid); }
 .tempo { display: flex; align-items: center; gap: 4px; }
 .tempo-value { display: flex; align-items: baseline; gap: 4px; }
-.tempo-value input { width: 56px; background: none; border: none; font-size: 1.4rem; font-weight: 700; text-align: right; }
+.tempo-value input { width: 3.3ch; padding: 0; margin: 0; background: none; border: none; border-radius: 0; -webkit-appearance: none; appearance: textfield; -moz-appearance: textfield; font-size: 1.4rem; font-weight: 700; text-align: right; }
 .tempo-value span { color: var(--muted); font-size: 0.8rem; }
 .tempo-slider { flex: 1; }
 .feel-select { flex: 1; min-width: 0; background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 6px; }
@@ -302,6 +309,7 @@ input[type="range"] { accent-color: var(--accent); }
 
 @media (min-width: 720px) {
   .chord { font-size: 1.2rem; }
+  .bar.multi .chord { font-size: 1.05rem; }
 }
 .paste-target {
   border: 2px dashed var(--line);
@@ -324,7 +332,8 @@ input[type="range"] { accent-color: var(--accent); }
 .sheet-tools select { background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 4px 6px; }
 .sheet-empty .examples { margin-top: 8px; }
 .sheet-empty code { color: var(--text); background: var(--panel-2); padding: 0 4px; border-radius: 4px; }
-.sheet {
+/* Named "notation", not "sheet": .sheet is the scale picker's pop-up panel. */
+.notation {
   background: #fbfaf6;
   color: #1b1b1b;
   border-radius: var(--radius);
@@ -337,9 +346,9 @@ input[type="range"] { accent-color: var(--accent); }
 .sheet-bar { fill: transparent; stroke: none; transition: fill 0.12s; }
 .sheet-bar.playing { fill: #f2c14e33; }
 /* Karaoke: the sounding note glows, earlier notes in the row fade back. */
-.sheet g.now path, .sheet g.now rect { fill: #e8590c; stroke: #e8590c; }
-.sheet g.now { filter: drop-shadow(0 0 5px #e8590caa); }
-.sheet g.past { opacity: 0.4; }
+.notation g.now path, .notation g.now rect { fill: #e8590c; stroke: #e8590c; }
+.notation g.now { filter: drop-shadow(0 0 5px #e8590caa); }
+.notation g.past { opacity: 0.4; }
 
 /* melody marker on the keyboard */
 .key.melody-now { box-shadow: inset 0 0 0 3px #e8590c, 0 0 14px #e8590c99; z-index: 3; }
@@ -377,4 +386,14 @@ input[type="range"] { accent-color: var(--accent); }
 .improv.compact .pads { min-height: 0; }
 .improv.compact .now-symbol { font-size: 1.2rem; }
 .improv.compact .scale-btn { padding: 4px 8px; }
-.tools-toggle { align-self: flex-start; font-size: 0.8rem; padding: 0; }
+.tools-toggle { align-self: flex-start; font-size: 0.8rem; padding: 2px 0; }
+.scroll { min-height: 30dvh; }
+
+/* --- reading progress --- */
+.ok { color: var(--chord); margin: 0; }
+.error, .photo-tab .hint { margin: 0; }
+.read-status { display: flex; align-items: center; gap: 10px; background: var(--panel-2); border-radius: var(--radius); padding: 10px 12px; }
+.read-status-text { flex: 1; min-width: 0; }
+.spinner { width: 18px; height: 18px; border-radius: 50%; border: 3px solid var(--line); border-top-color: var(--accent); animation: spin 0.9s linear infinite; flex: none; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 3s; } }
