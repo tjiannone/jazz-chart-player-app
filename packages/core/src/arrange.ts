@@ -1,5 +1,7 @@
 import { barTimeline } from "./chart";
 import { isNoChord, parseChord } from "./chord";
+import { defaultScaleFor, getScale } from "./improv";
+import type { ParsedKey } from "./key";
 import { mod12, nearestWithPc } from "./notes";
 import { melodyNoteId, parsePitch } from "./melody";
 import type { Bar, BarTiming, Chart, DrumEvent, DrumVoice, MelodyEvent, NoteEvent, ParsedChord, PerformanceEvent } from "./types";
@@ -28,8 +30,31 @@ export function getFeel(id: FeelId): FeelInfo {
   return FEELS.find((f) => f.id === id) ?? FEELS[0]!;
 }
 
+/** Which drum pattern to play. "auto" follows the feel. */
+export type DrumStyle = "auto" | "ride" | "brushes" | "hihat" | "bossa" | "backbeat" | "click" | "off";
+
+export const DRUM_STYLES: { id: DrumStyle; label: string }[] = [
+  { id: "auto", label: "Auto (follows the feel)" },
+  { id: "ride", label: "Swing ride cymbal" },
+  { id: "brushes", label: "Brushes" },
+  { id: "hihat", label: "Hi-hat on 2 & 4 only" },
+  { id: "bossa", label: "Bossa (rim clave)" },
+  { id: "backbeat", label: "Backbeat (kick & snare)" },
+  { id: "click", label: "Metronome click" },
+  { id: "off", label: "No drums" },
+];
+
+/** How the piano comps. "quartal": stacked fourths over open fifths, in the manner of McCoy Tyner. */
+export type HarmonyMode = "standard" | "quartal";
+
 export interface ArrangeOptions {
   feel: FeelId;
+  /** Drum pattern; defaults to the feel's own. */
+  drums?: DrumStyle;
+  /** Piano comping approach. */
+  harmony?: HarmonyMode;
+  /** The tune's key, used to choose the mode quartal voicings move through. */
+  key?: ParsedKey | null;
   /** Override the swing ratio (0.5 straight .. 0.75 hard swing). */
   swing?: number;
   /** Bars of count-in clicks before the tune. */
@@ -89,8 +114,8 @@ export function arrange(chart: Chart, options: ArrangeOptions): Arrangement {
   const events: PerformanceEvent[] = [];
   if (grid.length > 0) {
     events.push(...bassLine(ctx, feel.id));
-    events.push(...pianoComp(ctx, feel.id));
-    events.push(...drums(ctx, feel.id));
+    events.push(...(options.harmony === "quartal" ? quartalComp(ctx, options.key) : pianoComp(ctx, feel.id)));
+    events.push(...drums(ctx, drumPattern(options.drums ?? "auto", feel.id)));
     for (const e of events) e.time += pickupBeats;
   }
   events.push(...melodyEvents(ctx, bars, timing, pickupBeats));
@@ -324,6 +349,121 @@ function pianoComp(ctx: Ctx, feel: FeelId): NoteEvent[] {
   return out;
 }
 
+// --- Quartal piano --------------------------------------------------------
+
+/** Hammered rhythms for quartal comping: [position, duration] in beats. */
+const QUARTAL_CELLS_4: Cell[] = [
+  [[0, 1.4], [1.5, 1.4], [3, 0.9]],
+  [[0, 2.4], [2.5, 1.4]],
+  [[0, 0.9], [1, 1.4], [2.5, 0.9], [3.5, 0.5]],
+  [[0, 1.4], [1.5, 0.9], [2.5, 1.4]],
+  [[0.5, 0.9], [1.5, 1.9], [3.5, 0.5]],
+];
+const QUARTAL_CELLS_3: Cell[] = [[[0, 1.4], [1.5, 1.4]], [[0, 0.9], [1, 0.9], [2, 0.9]], [[0, 2.9]]];
+
+/** The notes of a scale across the keyboard, ascending. */
+function scaleLadder(root: number, intervals: number[], low: number, high: number): number[] {
+  const out: number[] = [];
+  for (let m = low; m <= high; m++) if (intervals.includes(mod12(m - root))) out.push(m);
+  return out;
+}
+
+/** Stack `count` notes upward from `start` in fourths, staying inside the scale
+ *  (a perfect fourth where the scale has one, otherwise the nearest it offers). */
+function stackFourths(ladder: number[], start: number, count: number): number[] {
+  const notes = [start];
+  while (notes.length < count) {
+    const from = notes[notes.length - 1]!;
+    const next = [5, 6, 4, 7].map((d) => from + d).find((n) => ladder.includes(n));
+    if (next === undefined) break;
+    notes.push(next);
+  }
+  return notes;
+}
+
+/**
+ * Quartal comping: the left hand strikes heavy open fifths low in the bass and
+ * lets them ring like a pedal; the right hand hammers three- and four-note
+ * stacks of fourths that slide in parallel up and down the chord's mode.
+ * The effect is open and modal rather than spelling out each change.
+ */
+function quartalComp(ctx: Ctx, key: ParsedKey | null | undefined): NoteEvent[] {
+  const out: NoteEvent[] = [];
+  let ladderIndex = -1; // where the right hand is on the current mode's ladder
+  let direction = 1;
+  let lastChordSymbol = "";
+
+  ctx.timing.forEach((bar) => {
+    // Left hand: root, fifth and octave, struck hard on the bar and on each new chord.
+    for (let i = 0; i < bar.beats; i++) {
+      const info = beatAt(ctx, bar.startBeat + i);
+      if (!info.chord || !(i === 0 || info.isChange)) continue;
+      let span = 1;
+      while (i + span < bar.beats && !beatAt(ctx, bar.startBeat + i + span).isChange) span++;
+      let low = 36 + mod12(info.chord.bass); // C2..B2
+      if (low > 43) low -= 12; // keep it down in the growl register
+      const fifth = info.chord.intervals.includes(6) && !info.chord.intervals.includes(7) ? 6 : info.chord.intervals.includes(8) && !info.chord.intervals.includes(7) ? 8 : 7;
+      out.push({
+        track: "piano",
+        time: bar.startBeat + i,
+        duration: span - 0.05,
+        midi: [low, low + fifth, low + 12],
+        velocity: clamp(0.88 + (ctx.rng() - 0.5) * 0.1, 0.2, 1),
+      });
+    }
+
+    // Right hand: fourths planing through the mode.
+    const cells = ctx.beatsPerBar === 4 ? QUARTAL_CELLS_4 : ctx.beatsPerBar === 3 ? QUARTAL_CELLS_3 : [[[0, bar.beats - 0.1]] as Cell[number][]];
+    const cell = pickOne(ctx.rng, cells as Cell[]).filter(([p]) => p < bar.beats);
+    for (const [pos, dur] of cell) {
+      const abs = bar.startBeat + pos;
+      const ahead = beatAt(ctx, abs + 0.5);
+      const isPush = pos % 1 !== 0 && ahead.isChange;
+      const info = isPush ? ahead : beatAt(ctx, abs);
+      if (!info.chord) continue;
+      const scale = getScale(defaultScaleFor(info.chord, key));
+      const ladder = scaleLadder(info.chord.root, scale.intervals, 53, 84); // F3..C6
+      if (ladder.length < 4) continue;
+      // Starting notes that leave room for the stack and sit mid-keyboard.
+      const starts = ladder.map((n, k) => ({ n, k })).filter(({ n }) => n >= 55 && n <= 67);
+      if (starts.length === 0) continue;
+      if (info.chord.symbol !== lastChordSymbol || ladderIndex < 0) {
+        // New chord: land on the stack built from the root, 4th or 5th nearest to where the hand is.
+        const anchors = starts.filter(({ n }) => [0, 5, 7].includes(mod12(n - info.chord!.root)));
+        const pool = anchors.length ? anchors : starts;
+        const here = ladderIndex >= 0 && ladder[ladderIndex] !== undefined ? ladder[ladderIndex]! : 60;
+        ladderIndex = pool.reduce((a, b) => (Math.abs(b.n - here) < Math.abs(a.n - here) ? b : a)).k;
+        lastChordSymbol = info.chord.symbol;
+      } else {
+        // Same chord: slide the whole shape a step or two along the mode.
+        if (ctx.rng() < 0.25) direction = -direction;
+        ladderIndex += direction * (ctx.rng() < 0.3 ? 2 : 1);
+        const min = starts[0]!.k;
+        const max = starts[starts.length - 1]!.k;
+        if (ladderIndex > max) {
+          ladderIndex = max - 1;
+          direction = -1;
+        }
+        if (ladderIndex < min) {
+          ladderIndex = min + 1;
+          direction = 1;
+        }
+        ladderIndex = clamp(ladderIndex, min, max);
+      }
+      const voicing = stackFourths(ladder, ladder[ladderIndex]!, ctx.rng() < 0.6 ? 4 : 3);
+      if (voicing.length < 3) continue;
+      out.push({
+        track: "piano",
+        time: sw(ctx, abs),
+        duration: dur,
+        midi: voicing,
+        velocity: clamp(0.8 + (ctx.rng() - 0.5) * 0.16 + (pos === 0 ? 0.06 : 0), 0.2, 1),
+      });
+    }
+  });
+  return out;
+}
+
 // --- Melody -------------------------------------------------------------
 
 /** Melody notes as played: swing applied to off-beat 8ths, tied notes merged. */
@@ -378,8 +518,16 @@ function melodyEvents(ctx: Ctx, bars: Bar[], timing: BarTiming[], pickupBeats: n
 
 // --- Drums --------------------------------------------------------------
 
-function drums(ctx: Ctx, feel: FeelId): DrumEvent[] {
+type DrumPattern = "ride" | "ride-two" | "brushes" | "hihat" | "bossa" | "backbeat" | "click" | "off";
+
+function drumPattern(style: DrumStyle, feel: FeelId): DrumPattern {
+  if (style !== "auto") return style;
+  return ({ swing: "ride", "two-feel": "ride-two", ballad: "brushes", bossa: "bossa", even8: "backbeat" } as const)[feel];
+}
+
+function drums(ctx: Ctx, pattern: DrumPattern): DrumEvent[] {
   const out: DrumEvent[] = [];
+  if (pattern === "off") return out;
   const hit = (time: number, voice: DrumVoice, velocity: number) =>
     out.push({ track: "drums", time: sw(ctx, time), voice, velocity: clamp(velocity, 0, 1) });
   const bpb = ctx.beatsPerBar;
@@ -388,20 +536,29 @@ function drums(ctx: Ctx, feel: FeelId): DrumEvent[] {
     for (let i = 0; i < bar.beats; i++) {
       const t = bar.startBeat + i;
       const backbeat = bpb === 3 ? i > 0 : i % 2 === 1;
-      switch (feel) {
-        case "swing":
-        case "two-feel": {
+      switch (pattern) {
+        case "ride":
+        case "ride-two": {
           hit(t, "ride", backbeat ? 0.6 : 0.5);
           if (backbeat) hit(t + 0.5, "ride", 0.35);
           if (backbeat) hit(t, "hihat", 0.45);
-          if (feel === "swing") hit(t, "kick", 0.15);
+          if (pattern === "ride") hit(t, "kick", 0.15);
           else if (!backbeat) hit(t, "kick", 0.3);
           if (ctx.rng() < 0.08) hit(t + 0.5, "snare", 0.25);
           break;
         }
-        case "ballad": {
-          hit(t, "brush", 0.3);
+        case "brushes": {
+          hit(t, "brush", 0.32);
+          hit(t + 0.5, "brush", 0.14);
           if (backbeat) hit(t, "hihat", 0.25);
+          break;
+        }
+        case "hihat": {
+          if (backbeat) hit(t, "hihat", 0.6);
+          break;
+        }
+        case "click": {
+          hit(t, "stick", i === 0 ? 0.9 : 0.55);
           break;
         }
         case "bossa": {
@@ -411,7 +568,7 @@ function drums(ctx: Ctx, feel: FeelId): DrumEvent[] {
           if (i === 1 || i === 3) hit(t + 0.5, "kick", 0.3);
           break;
         }
-        case "even8": {
+        case "backbeat": {
           hit(t, "hihat", 0.4);
           hit(t + 0.5, "hihat", 0.25);
           if (backbeat) hit(t, "snare", 0.55);
@@ -420,10 +577,10 @@ function drums(ctx: Ctx, feel: FeelId): DrumEvent[] {
         }
       }
     }
-    if (feel === "bossa" && bpb === 4) {
+    if (pattern === "bossa" && bpb === 4) {
       // 3-2 bossa clave on the rim, across two bars.
-      const pattern = barIdx % 2 === 0 ? [0, 1.5, 3] : [1, 2.5];
-      for (const p of pattern) hit(bar.startBeat + p, "rim", 0.5);
+      const clave = barIdx % 2 === 0 ? [0, 1.5, 3] : [1, 2.5];
+      for (const p of clave) hit(bar.startBeat + p, "rim", 0.5);
     }
   });
   return out;

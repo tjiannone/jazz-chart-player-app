@@ -42,6 +42,7 @@ export class Engine {
     // (Tone's default is 100 ms, which you'd hear as lag if it applied to live notes.)
     Tone.getContext().lookAhead = 0.05;
     this.rig = createRig(this.sounds);
+    (Object.keys(this.levels) as Part[]).forEach((p) => (this.rig!.volumes[p].volume.value = levelToDb(p, this.levels[p])));
     if (this.backing === "real") this.loadSamples();
   }
 
@@ -119,8 +120,12 @@ export class Engine {
     Tone.getTransport().bpm.value = bpm;
   }
 
-  setVolume(track: Track | "lead", db: number): void {
-    this.rig?.volumes[track].volume.rampTo(db, 0.05);
+  private levels: Record<Part, number> = { piano: 75, bass: 75, drums: 75, melody: 75, lead: 75 };
+
+  /** Volume of one part, 0 (silent) to 100. 75 is the balanced default. */
+  setLevel(part: Part, level: number): void {
+    this.levels[part] = level;
+    this.rig?.volumes[part].volume.rampTo(levelToDb(part, level), 0.05);
   }
 
   /** (Re)schedule an arrangement. Safe to call while playing: position is kept. */
@@ -233,6 +238,17 @@ export class Engine {
     } else if (real) real.piano.triggerAttackRelease(freqs, ticks(e.duration), time, e.velocity);
     else rig.piano.triggerAttackRelease(freqs, ticks(e.duration), time, e.velocity);
   }
+}
+
+export type Part = Track | "lead";
+
+/** Mix level of each part at the default slider position. */
+const BASE_DB: Record<Part, number> = { piano: -12, bass: -6, drums: -14, lead: -8, melody: -9 };
+
+/** Slider position (0..100) to decibels: 75 is the base mix, 100 about +5 dB, 0 silent. */
+function levelToDb(part: Part, level: number): number {
+  if (level <= 0) return -Infinity;
+  return BASE_DB[part] + 40 * Math.log10(level / 75);
 }
 
 export type BackingState = "real" | "loading" | "synth";

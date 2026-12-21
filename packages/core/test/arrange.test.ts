@@ -56,3 +56,53 @@ describe("voiceChord", () => {
     expect(move).toBeLessThan(5);
   });
 });
+
+import { DRUM_STYLES, parseKey } from "../src";
+describe("quartal comping", () => {
+  const { chart } = parseChartText("key: C\n| Dm7 | Dm7 | Ebm7 | Ebm7 |");
+  const a = arrange(chart, { feel: "swing", harmony: "quartal", key: parseKey("C"), seed: 5 });
+  const piano = a.events.filter((e) => e.track === "piano");
+  const left = piano.filter((e) => e.track === "piano" && e.midi[0]! < 48);
+  const right = piano.filter((e) => e.track === "piano" && e.midi[0]! >= 48);
+
+  it("plays open fifths with the octave low in the left hand", () => {
+    expect(left.length).toBeGreaterThanOrEqual(4);
+    for (const e of left) {
+      if (e.track !== "piano") continue;
+      expect(e.midi.map((m) => m - e.midi[0]!)).toEqual([0, 7, 12]);
+      expect(e.velocity).toBeGreaterThan(0.8);
+    }
+    expect(left[0]!.track === "piano" && left[0]!.midi[0]! % 12).toBe(2); // D
+  });
+
+  it("stacks fourths from the chord's mode in the right hand", () => {
+    expect(right.length).toBeGreaterThan(6);
+    const dDorian = new Set([2, 4, 5, 7, 9, 11, 0]);
+    for (const e of right.filter((e) => e.time < 8)) {
+      if (e.track !== "piano") continue;
+      expect(e.midi.length).toBeGreaterThanOrEqual(3);
+      for (let i = 1; i < e.midi.length; i++) expect([4, 5, 6, 7]).toContain(e.midi[i]! - e.midi[i - 1]!);
+      // Mostly perfect fourths.
+      expect(e.midi.slice(1).filter((m, i) => m - e.midi[i]! === 5).length).toBeGreaterThanOrEqual(e.midi.length - 2);
+      for (const m of e.midi) expect(dDorian.has(m % 12)).toBe(true);
+    }
+  });
+
+  it("moves the shape around rather than repeating one voicing", () => {
+    const shapes = new Set(right.filter((e) => e.time < 8).map((e) => (e.track === "piano" ? e.midi[0] : 0)));
+    expect(shapes.size).toBeGreaterThan(2);
+  });
+});
+
+describe("drum styles", () => {
+  it.each(DRUM_STYLES.map((d) => d.id))("%s", (style) => {
+    const a = arrange(blues, { feel: "swing", drums: style });
+    const voices = new Set(a.events.filter((e) => e.track === "drums").map((e) => (e.track === "drums" ? e.voice : "")));
+    if (style === "off") expect(voices.size).toBe(0);
+    if (style === "click") expect([...voices]).toEqual(["stick"]);
+    if (style === "hihat") expect([...voices]).toEqual(["hihat"]);
+    if (style === "brushes") expect(voices.has("brush")).toBe(true);
+    if (style === "auto" || style === "ride") expect(voices.has("ride")).toBe(true);
+    if (style === "backbeat") expect(voices.has("snare")).toBe(true);
+  });
+});

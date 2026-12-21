@@ -8,9 +8,18 @@
  * Cuts are placed in blank gaps between staff systems where we can find them.
  */
 
+import { colourStaffLines, findStaves, planSystems, toGray } from "./staves";
+
 export interface PreparedImage {
   /** Small preview of the whole page for the UI. */
   dataUrl: string;
+  /**
+   * Close-ups, one per line of music (staff lines colour-coded), when the staves
+   * could be found. This is the accurate path; `images` is the fallback.
+   */
+  systems?: Blob[];
+  /** The top of the page (title, composer), when there is one above the first staff. */
+  header?: Blob;
   /** What to send: [overview, strip 1, strip 2, ...], or a single image when it's small enough. */
   images: Blob[];
   /** Number of full-resolution strips (1 when the image went as a single picture). */
@@ -53,8 +62,10 @@ export async function prepareImage(file: Blob, maxImages = 6): Promise<PreparedI
   const overview = scaled(page, Math.min(1, Math.sqrt(MAX_TILE_PIXELS / (w * h))));
   const dataUrl = scaled(page, Math.min(1, 900 / Math.max(w, h))).toDataURL("image/jpeg", 0.85);
 
+  const closeUps = await systemCloseUps(page, ctx).catch(() => null);
+
   if (strips === 1) {
-    return { dataUrl, images: [await toBlob(page)], stripCount: 1 };
+    return { dataUrl, images: [await toBlob(page)], stripCount: 1, ...closeUps };
   }
 
   const cuts = chooseCuts(ctx, w, h, strips);
@@ -68,7 +79,77 @@ export async function prepareImage(file: Blob, maxImages = 6): Promise<PreparedI
     tile.getContext("2d")!.drawImage(page, 0, top, w, bottom - top, 0, 0, w, bottom - top);
     images.push(await toBlob(tile));
   }
-  return { dataUrl, images, stripCount: strips };
+  return { dataUrl, images, stripCount: strips, ...closeUps };
+}
+
+/** Largest close-up we send: comfortably under the ~1.2 MP downsizing threshold. */
+const CLOSE_UP_PIXELS = 1_050_000;
+const CLOSE_UP_MAX_WIDTH = 1560;
+
+/**
+ * One enlarged, colour-coded image per line of music. A line is cut in two at a
+ * bar line near its middle and the halves are stacked, so the picture isn't a
+ * thin ribbon and the notes end up large.
+ */
+async function systemCloseUps(
+  page: HTMLCanvasElement,
+  ctx: CanvasRenderingContext2D,
+): Promise<{ systems: Blob[]; header?: Blob } | null> {
+  const { width: w, height: h } = page;
+  const img = ctx.getImageData(0, 0, w, h);
+  const gray = toGray(img.data, w, h);
+  const staves = findStaves(gray);
+  if (staves.length === 0) return null;
+
+  // Colour the lines on a copy of the page, then cut close-ups from it.
+  const tinted = document.createElement("canvas");
+  tinted.width = w;
+  tinted.height = h;
+  const tctx = tinted.getContext("2d")!;
+  for (const staff of staves) colourStaffLines(img.data, gray, staff);
+  tctx.putImageData(img, 0, 0);
+
+  const systems: Blob[] = [];
+  for (const sys of planSystems(gray, staves)) {
+    const pad = Math.round(sys.staff.spacing * 1.5);
+    const x0 = Math.max(0, sys.staff.left - pad * 2);
+    const x1 = Math.min(w, sys.staff.right + pad);
+    const ch = sys.y1 - sys.y0;
+    const parts: [number, number][] = sys.splitX ? [[x0, Math.min(w, sys.splitX + pad)], [Math.max(0, sys.splitX - pad), x1]] : [[x0, x1]];
+    const partW = Math.max(...parts.map(([a, b]) => b - a));
+    const gap = Math.round(sys.staff.spacing * 1.2);
+    const rawH = ch * parts.length + gap * (parts.length - 1);
+    const scale = Math.min(CLOSE_UP_MAX_WIDTH / partW, Math.sqrt(CLOSE_UP_PIXELS / (partW * rawH)), 4);
+    const out = document.createElement("canvas");
+    out.width = Math.round(partW * scale);
+    out.height = Math.round(rawH * scale);
+    const octx = out.getContext("2d")!;
+    octx.fillStyle = "#fff";
+    octx.fillRect(0, 0, out.width, out.height);
+    octx.imageSmoothingQuality = "high";
+    parts.forEach(([a, b], k) => {
+      octx.drawImage(tinted, a, sys.y0, b - a, ch, 0, Math.round(k * (ch + gap) * scale), Math.round((b - a) * scale), Math.round(ch * scale));
+    });
+    if (parts.length > 1) {
+      // A grey rule between the halves so they read as two rows of one line.
+      octx.fillStyle = "#bbb";
+      octx.fillRect(0, Math.round((ch + gap / 2) * scale) - 1, out.width, 2);
+    }
+    systems.push(await toBlob(out, 0.93));
+  }
+
+  // Title block: whatever is above the first line's chord symbols.
+  const first = staves[0]!;
+  const headerBottom = Math.round(first.top - first.spacing * 2);
+  let header: Blob | undefined;
+  if (headerBottom > first.spacing * 6) {
+    const c = document.createElement("canvas");
+    c.width = w;
+    c.height = headerBottom;
+    c.getContext("2d")!.drawImage(page, 0, 0, w, headerBottom, 0, 0, w, headerBottom);
+    header = await toBlob(scaled(c, Math.min(1, Math.sqrt(600_000 / (w * headerBottom)))));
+  }
+  return { systems, header };
 }
 
 interface Cut {
@@ -146,11 +227,14 @@ function scaled(src: HTMLCanvasElement, factor: number): HTMLCanvasElement {
   return c;
 }
 
-function toBlob(canvas: HTMLCanvasElement): Promise<Blob> {
+function toBlob(canvas: HTMLCanvasElement, quality = 0.92): Promise<Blob> {
   return new Promise((resolve, reject) =>
-    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("Couldn't prepare the image."))), "image/jpeg", 0.92),
+    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("Couldn't prepare the image."))), "image/jpeg", quality),
   );
 }
+
+// Handy for trying the image pipeline from the browser console and from tests.
+(window as unknown as { jcpDebug?: unknown }).jcpDebug = { prepareImage };
 
 /** First image in a clipboard event, if any. */
 export function imageFromPasteEvent(e: ClipboardEvent): File | null {

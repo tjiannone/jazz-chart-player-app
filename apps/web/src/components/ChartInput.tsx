@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { chartToText, EXAMPLE_CHARTS, parseChord, pcToName } from "@jcp/core";
-import { getReader, readChords, readMelody, type ReadFailure } from "../lib/api";
+import { canReadLines, getReader, readChords, readLines, readMelody, type ReadFailure } from "../lib/api";
 import { imageFromClipboard, imageFromPasteEvent, prepareImage, type PreparedImage } from "../lib/image";
 
 type Tab = "type" | "photo" | "tap";
@@ -68,7 +68,7 @@ function TypeTab({ text, setText, warnings, onLoad }: Props) {
   );
 }
 
-type ReadStage = "idle" | "preparing" | "chords" | "melody";
+type ReadStage = "idle" | "preparing" | "lines" | "chords" | "melody";
 
 function PhotoTab({ onImport }: { onImport: Props["onImport"] }) {
   const [image, setImage] = useState<PreparedImage | null>(null);
@@ -80,7 +80,9 @@ function PhotoTab({ onImport }: { onImport: Props["onImport"] }) {
   const [notes, setNotes] = useState<string[]>([]);
   const fileRef = useRef<HTMLInputElement>(null);
   const abort = useRef<AbortController | null>(null);
-  const busy = stage === "chords" || stage === "melody";
+  const busy = stage === "lines" || stage === "chords" || stage === "melody";
+  const [byLine, setByLine] = useState(false);
+  const [total, setTotal] = useState(0);
 
   const accept = async (blob: Blob) => {
     setNotes([]);
@@ -88,7 +90,9 @@ function PhotoTab({ onImport }: { onImport: Props["onImport"] }) {
     setStage("preparing");
     try {
       const reader = await getReader();
-      setImage(await prepareImage(blob, reader.maxImages));
+      const prepared = await prepareImage(blob, reader.maxImages);
+      setImage(prepared);
+      setByLine(await canReadLines(prepared));
     } catch {
       setMessage({ text: "That file couldn't be opened as an image.", kind: "error" });
     }
@@ -137,6 +141,34 @@ function PhotoTab({ onImport }: { onImport: Props["onImport"] }) {
     setMessage(null);
     setNotes([]);
     setProgress(0);
+    if (byLine) {
+      // Fast path: every line of music as its own close-up, chords and melody together.
+      setStage("lines");
+      setTotal(image.systems?.length ?? 0);
+      try {
+        const res = await readLines(image, { signal: ctl.signal, onProgress: (d) => setProgress(d) });
+        const barCount = res.chart.sections.reduce((a, s) => a + s.bars.length, 0);
+        if (barCount === 0) {
+          setMessage({ text: "No music could be read from that image.", kind: "error" });
+          setNotes(res.uncertainties);
+          return;
+        }
+        const allNotes = [...res.uncertainties, ...res.unknownSymbols.map((s) => `Check chord "${s}": the player didn't recognise it.`)];
+        setNotes(allNotes);
+        onImport(asComments(allNotes) + chartToText(res.chart), "chords");
+        setMessage({
+          text: `Loaded ${barCount} bars${res.barsWithMelody ? `, melody in ${res.barsWithMelody}` : ""}. Compare with your sheet in Spectate; the notes below list what to double-check.`,
+          kind: "ok",
+        });
+      } catch (err) {
+        const f = err as ReadFailure;
+        setMessage({ text: f.message ?? String(err), kind: f.cancelled ? "info" : "error" });
+      } finally {
+        setStage("idle");
+        abort.current = null;
+      }
+      return;
+    }
     setStage("chords");
     try {
       const res = await readChords(image, { signal: ctl.signal, onProgress: setProgress });
@@ -188,7 +220,11 @@ function PhotoTab({ onImport }: { onImport: Props["onImport"] }) {
   };
 
   const statusLine =
-    stage === "chords"
+    stage === "lines"
+      ? progress > 0
+        ? `Reading… ${progress} of ${total} lines done`
+        : `Reading ${total} lines of music…`
+      : stage === "chords"
       ? progress > 0
         ? `Reading chords… ${progress} so far`
         : "Looking at the page… (this can take up to a minute)"
@@ -230,10 +266,14 @@ function PhotoTab({ onImport }: { onImport: Props["onImport"] }) {
       {image && (
         <>
           <img className="photo-preview" src={image.dataUrl} alt="Lead sheet to read" />
-          <label className="toggle">
-            <input type="checkbox" checked={wantMelody} onChange={(e) => setWantMelody(e.target.checked)} disabled={busy} />
-            Also read the melody (slower)
-          </label>
+          {byLine ? (
+            <p className="hint">Found {image.systems?.length} lines of music. Each is read as its own close-up, chords and melody together.</p>
+          ) : (
+            <label className="toggle">
+              <input type="checkbox" checked={wantMelody} onChange={(e) => setWantMelody(e.target.checked)} disabled={busy} />
+              Also read the melody (slower)
+            </label>
+          )}
           {busy ? (
             <div className="read-status" role="status">
               <span className="spinner" aria-hidden />

@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
-import { FEELS, getFeel, type FeelId, type Track } from "@jcp/core";
+import { DRUM_STYLES, FEELS, getFeel, type DrumStyle, type FeelId, type HarmonyMode, type Track } from "@jcp/core";
+import type { Part } from "../audio/engine";
 import { SOUNDS, type SoundId } from "../audio/sounds";
 
 interface Props {
@@ -22,7 +23,21 @@ interface Props {
   backing: "real" | "synth";
   setBacking: (b: "real" | "synth") => void;
   backingState: "real" | "loading" | "synth";
+  drums: DrumStyle;
+  setDrums: (d: DrumStyle) => void;
+  harmony: HarmonyMode;
+  setHarmony: (h: HarmonyMode) => void;
+  levels: Record<Part, number>;
+  setLevels: (l: Record<Part, number>) => void;
 }
+
+const PART_LABELS: [Part, string][] = [
+  ["melody", "Melody"],
+  ["piano", "Piano"],
+  ["bass", "Bass"],
+  ["drums", "Drums"],
+  ["lead", "Your keys"],
+];
 
 const clampTempo = (n: number) => Math.max(30, Math.min(360, Math.round(n)));
 
@@ -103,13 +118,54 @@ export function Transport(p: Props) {
                 <option value={2}>2 bars</option>
               </select>
             </label>
-            <div className="mutes">
-              {((p.hasMelody ? ["melody", "piano", "bass", "drums"] : ["piano", "bass", "drums"]) as Track[]).map((t) => (
-                <button key={t} className={`chip ${p.mute[t] ? "off" : "on"}`} onClick={() => p.setMute({ ...p.mute, [t]: !p.mute[t] })}>
-                  {t}
-                </button>
-              ))}
-            </div>
+          </div>
+          <div className="mixer" role="group" aria-label="Volume of each part">
+            {PART_LABELS.filter(([part]) => part !== "melody" || p.hasMelody).map(([part, label]) => {
+              const muted = part !== "lead" && p.mute[part];
+              return (
+                <label key={part} className={`mixer-row ${muted ? "muted" : ""}`}>
+                  <span className="mixer-name">{label}</span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={p.levels[part]}
+                    onChange={(e) => p.setLevels({ ...p.levels, [part]: Number(e.target.value) })}
+                    aria-label={`${label} volume`}
+                  />
+                  {part !== "lead" && (
+                    <button
+                      type="button"
+                      className={`chip small ${muted ? "off" : "on"}`}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        p.setMute({ ...p.mute, [part]: !p.mute[part] });
+                      }}
+                      aria-pressed={!muted}
+                    >
+                      {muted ? "muted" : "on"}
+                    </button>
+                  )}
+                </label>
+              );
+            })}
+          </div>
+          <div className="transport-row wrap">
+            <label className="inline-field">
+              Piano style
+              <select value={p.harmony} onChange={(e) => p.setHarmony(e.target.value as HarmonyMode)}>
+                <option value="standard">Standard voicings</option>
+                <option value="quartal">Quartal (stacked 4ths)</option>
+              </select>
+            </label>
+            <label className="inline-field">
+              Drums
+              <select value={p.drums} onChange={(e) => p.setDrums(e.target.value as DrumStyle)}>
+                {DRUM_STYLES.map((d) => (
+                  <option key={d.id} value={d.id}>{d.label}</option>
+                ))}
+              </select>
+            </label>
             <label className="inline-field">
               Piano &amp; bass
               <select value={p.backing} onChange={(e) => p.setBacking(e.target.value as "real" | "synth")}>

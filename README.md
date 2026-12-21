@@ -7,7 +7,7 @@ A phone-friendly practice app for jazz lead sheets.
 You can:
 
 1. **Get the chords in** by typing them, tapping them in, or pasting a screenshot of a lead sheet (Claude reads the chords from the image).
-2. **Hear the changes played back** by a rhythm section (recorded upright piano and double bass, with synth drums; synth piano and bass are a switchable option) at any tempo, in a feel you pick: swing, two feel, ballad, bossa or even 8ths, with adjustable swing amount and a count-in.
+2. **Hear the changes played back** by a rhythm section (recorded upright piano and double bass, with synth drums; synth piano and bass are a switchable option) at any tempo, in a feel you pick: swing, two feel, ballad, bossa or even 8ths, with adjustable swing amount and a count-in. Each part has a volume slider and mute. Drums can follow the feel or be set to ride, brushes, hi-hat on 2 & 4, bossa, backbeat, a metronome click or off. The piano can comp in standard voicings or in **quartal** style: stacked fourths sliding through the chord's mode over heavy open fifths in the left hand.
 3. **Improvise on top** with a touch keyboard that changes colour with every chord. You choose how much help it gives:
    - **Chord tones**: root, 3rd, 5th, 7th
    - **+ Extensions**: adds the 9ths, 11ths, 13ths and alterations that fit
@@ -49,9 +49,12 @@ The web app also runs as a private claude.ai artifact. There, screenshot reading
 
 ### How screenshot reading works
 
-- **Strips, not one picture.** Images sent to Claude are downsized (to about 1.2 megapixels in artifacts), which makes a full page unreadable. `lib/image.ts` sends a small overview plus the page cut into full-resolution strips, cutting in the blank gaps between staff lines where it can.
-- **Two passes.** Chords and form are read first and loaded straight away. The melody is read in a second request against the numbered bar list from the first, then merged in. A failed or stopped melody pass leaves the chords intact.
-- **Clean-up.** `packages/core/src/leadSheet.ts` holds the prompts and tidies the replies: chord spellings (`C-7` becomes `Cm7`), bar lengths, and melody rhythms that don't add up (flagged in the notes at the top of the chart).
+- **Find the staves.** `apps/web/src/lib/staves.ts` locates every five-line staff with plain image processing (it follows lines slice by slice, so tilted or curled pages work).
+- **One close-up per line, colour-coded.** Each line of music is cut at a bar line near its middle, the halves are stacked, and the picture is enlarged. The five staff lines are tinted red, orange, green, blue and purple. Claude then reports where each notehead sits ("on blue", "green-blue") instead of counting identical lines.
+- **Theory in code.** `packages/core/src/systemRead.ts` turns positions into pitches and applies the key signature, accidentals that last the bar, ties, chords carried across empty bars, the pickup, and repeats with 1st/2nd endings.
+- **In parallel.** The lines are shared between two requests that run at the same time, each reading chords and melody together.
+- **Fallback.** If no staves are found (a photo at a steep angle, an app screenshot with no staff), the page is sent as an overview plus full-resolution strips and read in two passes (`leadSheet.ts`).
+- **Regression test.** `packages/core/test/fixtures` holds real replies for a seven-line sheet; the tests rebuild the chart from them.
 
 ## Running it
 

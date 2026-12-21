@@ -1,5 +1,7 @@
 import {
   applyMelodyReply,
+  buildChartFromLines,
+  systemReadPrompt,
   leadSheetChordPrompt,
   leadSheetMelodyPrompt,
   normalizeLeadSheet,
@@ -95,6 +97,59 @@ function explain(err: unknown): ReadFailure {
 }
 
 const count = (text: string, re: RegExp) => (text.match(re) ?? []).length;
+
+/** Whether this image can be read line by line (the fast, accurate path). */
+export async function canReadLines(img: PreparedImage): Promise<boolean> {
+  return (await getReader()).kind === "claude" && (img.systems?.length ?? 0) > 0;
+}
+
+/**
+ * Read a sheet from its line close-ups: chords and melody together, with the
+ * lines shared between a couple of requests that run at the same time.
+ * `onProgress` gets (lines read so far, total lines).
+ */
+export async function readLines(
+  img: PreparedImage,
+  opts: { signal?: AbortSignal; onProgress?: (done: number, total: number) => void } = {},
+): Promise<LeadSheetReadResult & { barsWithMelody: number }> {
+  const reader = await getReader();
+  const systems = img.systems ?? [];
+  if (reader.kind !== "claude" || systems.length === 0) throw new ReadFailure("This image can't be read line by line.");
+
+  // Two requests at a time is what a page may run; more only if a request can't hold its share.
+  const perCall = Math.max(1, reader.maxImages - (img.header ? 1 : 0));
+  const calls = Math.max(Math.min(2, systems.length), Math.ceil(systems.length / perCall));
+  const size = Math.ceil(systems.length / calls);
+  const done = new Array<number>(calls).fill(0);
+  const report = () => opts.onProgress?.(Math.min(systems.length, done.reduce((a, b) => a + b, 0)), systems.length);
+
+  try {
+    const replies = await Promise.all(
+      Array.from({ length: calls }, (_, k) => {
+        const lines = systems.slice(k * size, (k + 1) * size);
+        if (lines.length === 0) return Promise.resolve(null);
+        const header = k === 0 && img.header ? [img.header] : [];
+        return reader.sample!.json(systemReadPrompt(lines.length, { hasHeader: header.length > 0, firstLine: k * size + 1 }), {
+          images: [...header, ...lines],
+          modelTier: "complex",
+          signal: opts.signal,
+          onText: ({ text }) => {
+            // A line is finished when the next one's "bars" begins (or the lines array closes).
+            done[k] = Math.max(0, Math.min(lines.length, count(text, /"bars"\s*:/g) - 1));
+            report();
+          },
+        }).then((v) => {
+          done[k] = lines.length;
+          report();
+          return v;
+        });
+      }),
+    );
+    return buildChartFromLines(replies.filter((r) => r !== null));
+  } catch (err) {
+    throw explain(err);
+  }
+}
 
 /** Pass 1: chords and form. On the server path the melody comes back in the same request. */
 export async function readChords(

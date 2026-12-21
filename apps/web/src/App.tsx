@@ -12,12 +12,14 @@ import {
   resolveChoice,
   slotAtBeat,
   slotKey,
+  type DrumStyle,
   type FeelId,
+  type HarmonyMode,
   type ScaleChoice,
   type ScaleOverrides,
   type Track,
 } from "@jcp/core";
-import { engine, type BackingState, type MelodyNow } from "./audio/engine";
+import { engine, type BackingState, type MelodyNow, type Part } from "./audio/engine";
 import { SOUNDS, type SoundId } from "./audio/sounds";
 import { ChartInput } from "./components/ChartInput";
 import { ChartView } from "./components/ChartView";
@@ -48,6 +50,9 @@ export default function App() {
   const zoomBy = (f: number) => setSheetZoom(Math.min(3, Math.max(1, Math.round(sheetZoom * f * 100) / 100)));
   const [backing, setBacking] = usePersistentState<"real" | "synth">("backing", "real");
   const [backingState, setBackingState] = useState<BackingState>("synth");
+  const [drums, setDrums] = usePersistentState<DrumStyle>("drums", "auto");
+  const [harmony, setHarmony] = usePersistentState<HarmonyMode>("harmony", "standard");
+  const [levels, setLevels] = usePersistentState<Record<Part, number>>("levels", { melody: 75, piano: 75, bass: 75, drums: 75, lead: 75 });
   const [showDegrees, setShowDegrees] = usePersistentState("showDegrees", true);
   const [leadSound, setLeadSound] = usePersistentState<SoundId>("leadSound", "soft");
   const [melodySound, setMelodySound] = usePersistentState<SoundId>("melodySound", "sax");
@@ -78,8 +83,8 @@ export default function App() {
   const [picker, setPicker] = useState<{ bar: number; slot: number } | null>(null);
 
   const arrangement = useMemo(
-    () => arrange(chart, { feel, swing: swing ?? undefined, countInBars: countIn, seed: 1 }),
-    [chart, feel, swing, countIn],
+    () => arrange(chart, { feel, swing: swing ?? undefined, countInBars: countIn, seed: 1, drums, harmony, key: musicKey }),
+    [chart, feel, swing, countIn, drums, harmony, musicKey],
   );
 
   const [melodyNow, setMelodyNow] = useState<MelodyNow | null>(null);
@@ -87,6 +92,9 @@ export default function App() {
   useEffect(() => engine.onMelody(setMelodyNow), []);
   useEffect(() => engine.onBacking(setBackingState), []);
   useEffect(() => engine.setBacking(backing), [backing]);
+  useEffect(() => {
+    (Object.keys(levels) as Part[]).forEach((part) => engine.setLevel(part, levels[part]));
+  }, [levels]);
   useEffect(() => engine.setSound("lead", leadSound), [leadSound]);
   useEffect(() => engine.setSound("melody", melodySound), [melodySound]);
   useEffect(() => {
@@ -343,6 +351,12 @@ export default function App() {
           backing={backing}
           setBacking={setBacking}
           backingState={backingState}
+          drums={drums}
+          setDrums={setDrums}
+          harmony={harmony}
+          setHarmony={setHarmony}
+          levels={levels}
+          setLevels={setLevels}
         />
         {!showEditor && <ImprovPanel
           settings={improv}
