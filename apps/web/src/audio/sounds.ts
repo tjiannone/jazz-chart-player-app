@@ -26,7 +26,7 @@ export type Vibe = "default" | "chiptune" | "lofi";
 export const VIBES: { id: Vibe; label: string; hint: string; sounds: { melody: SoundId; lead: SoundId } }[] = [
   { id: "default", label: "Default", hint: "Piano, double bass and drums", sounds: { melody: "sax", lead: "soft" } },
   { id: "chiptune", label: "Chiptune", hint: "Pulse-wave arpeggios, triangle bass, noise drums", sounds: { melody: "pulse", lead: "square" } },
-  { id: "lofi", label: "Lo-fi", hint: "Warbly tape piano, soft bass, dusty drums, vinyl crackle", sounds: { melody: "tape", lead: "lofi" } },
+  { id: "lofi", label: "Lo-fi", hint: "Tape piano, soft bass, dusty drums, vinyl crackle", sounds: { melody: "tape", lead: "lofi" } },
 ];
 
 export interface Voice {
@@ -142,7 +142,7 @@ export function createVoice(id: SoundId, out: Tone.InputNode): Voice {
         new Tone.Volume(-12),
       );
     case "lofi":
-      // Mellow electric piano with the top rolled off and a slow tape "wow".
+      // Mellow electric piano with the top rolled off and a faint tape drift.
       return chain(
         new Tone.PolySynth(Tone.FMSynth, {
           harmonicity: 2,
@@ -152,18 +152,18 @@ export function createVoice(id: SoundId, out: Tone.InputNode): Voice {
           envelope: { attack: 0.006, decay: 1.8, sustain: 0.25, release: 0.9 },
           modulationEnvelope: { attack: 0.004, decay: 0.5, sustain: 0.1, release: 0.5 },
         }),
-        new Tone.Vibrato({ frequency: 0.7, depth: 0.9, maxDelay: 0.006 }),
+        new Tone.Vibrato({ frequency: 0.7, depth: 0.3, maxDelay: 0.003 }),
         new Tone.Filter({ type: "lowpass", frequency: 1700, Q: 0.7 }),
         new Tone.Volume(4),
       );
     case "tape":
-      // A breathy flute as if played back from worn tape: slow pitch drift, soft top end.
+      // A breathy flute as if played back from worn tape: faint pitch drift, soft top end.
       return chain(
         new Tone.PolySynth(Tone.Synth, {
           oscillator: { type: "custom", partials: [1, 0.35, 0.12, 0.05] },
           envelope: { attack: 0.05, decay: 0.3, sustain: 0.75, release: 0.35 },
         }),
-        new Tone.Vibrato({ frequency: 0.9, depth: 0.9, maxDelay: 0.006 }),
+        new Tone.Vibrato({ frequency: 0.8, depth: 0.3, maxDelay: 0.003 }),
         new Tone.Filter({ type: "lowpass", frequency: 2200, Q: 0.7 }),
         new Tone.Volume(-8),
       );

@@ -34,6 +34,8 @@ export class Engine {
   backing: "real" | "synth" = "real";
   /** The band's overall instrumentation. */
   vibe: Vibe = "default";
+  /** Lo-fi only: how far the tape drifts in pitch, 0 (steady) to 100. */
+  private warble = 30;
   /** Beats between the transport's zero and the chart's first beat (pickup included). */
   private chartOffset = 0;
   readonly mute: Record<Track, boolean> = { bass: false, piano: false, drums: false, melody: false };
@@ -46,6 +48,7 @@ export class Engine {
     // (Tone's default is 100 ms, which you'd hear as lag if it applied to live notes.)
     Tone.getContext().lookAhead = 0.05;
     this.rig = createRig(this.sounds, this.vibe);
+    this.rig.wow.depth.value = this.warble / 100;
     (Object.keys(this.levels) as Part[]).forEach((p) => (this.rig!.volumes[p].volume.value = levelToDb(p, this.levels[p])));
     this.loadSamples();
   }
@@ -55,6 +58,12 @@ export class Engine {
     this.backing = mode;
     this.loadSamples();
     this.emitBacking();
+  }
+
+  /** Lo-fi tape drift: 0 is steady, 100 is about an eighth of a semitone either way. */
+  setWarble(level: number): void {
+    this.warble = Math.max(0, Math.min(100, level));
+    this.rig?.wow.depth.rampTo(this.warble / 100, 0.1);
   }
 
   /** Change the whole band: default jazz group, chiptune, or lo-fi. Safe while playing. */
@@ -339,7 +348,8 @@ interface Rig {
   /** Everything passes through here on its way out, so a vibe can colour the whole band. */
   master: Tone.Gain;
   reverbSend: Tone.Gain;
-  /** Lo-fi only: takes the top end off everything. */
+  /** Lo-fi only: the whole band drifts in pitch together, like one tape, then loses its top end. */
+  wow: Tone.Vibrato;
   tape: Tone.Filter;
   out: { piano: Tone.Volume; bass: Tone.Volume; drums: Tone.Volume; master: Tone.Gain };
   /** The backing band for the current vibe. */
@@ -352,6 +362,8 @@ interface Rig {
 function createRig(sounds: { lead: SoundId; melody: SoundId }, vibe: Vibe): Rig {
   const master = new Tone.Gain(1);
   const tape = new Tone.Filter({ type: "lowpass", frequency: 7000, Q: 0.5 }).toDestination();
+  // One slow drift for everything, so the instruments stay in tune with each other.
+  const wow = new Tone.Vibrato({ frequency: 0.5, depth: 0.3, maxDelay: 0.005 }).connect(tape);
   const reverb = new Tone.Reverb({ decay: 2.2, wet: 1 }).connect(master);
   const reverbSend = new Tone.Gain(0.22).connect(reverb);
   const vol = (db: number, toReverb = false) => {
@@ -371,6 +383,7 @@ function createRig(sounds: { lead: SoundId; melody: SoundId }, vibe: Vibe): Rig 
     volumes,
     master,
     reverbSend,
+    wow,
     tape,
     out,
     kit: createKit(vibe, out),
@@ -385,7 +398,7 @@ function createRig(sounds: { lead: SoundId; melody: SoundId }, vibe: Vibe): Rig 
 function applyVibe(rig: Rig, vibe: Vibe): void {
   rig.reverbSend.gain.value = vibe === "chiptune" ? 0 : vibe === "lofi" ? 0.3 : 0.22;
   rig.master.disconnect();
-  if (vibe === "lofi") rig.master.connect(rig.tape);
+  if (vibe === "lofi") rig.master.connect(rig.wow);
   else rig.master.toDestination();
 }
 

@@ -240,9 +240,10 @@ function chipKit(out: KitOut): Kit {
 }
 
 // ---------------------------------------------------------------------------
-// Lo-fi: a worn cassette. The piano (the recorded one when it is loaded) drifts
-// in pitch and has lost its top end, the bass is round and soft, the drums are
-// muffled, and record crackle runs underneath while the tune plays.
+// Lo-fi: a worn cassette. The piano (the recorded one when it is loaded) has
+// lost its top end, the bass is round and soft, the drums are muffled, and
+// record crackle runs underneath while the tune plays. The slow pitch drift
+// of the tape is applied to the whole band at the output (see engine.ts).
 // ---------------------------------------------------------------------------
 
 /** A few seconds of record surface noise: faint hiss with ticks and the odd pop. */
@@ -264,13 +265,8 @@ function crackle(): Tone.ToneAudioBuffer {
 function lofiKit(out: KitOut): Kit {
   const { own, dispose } = owner();
 
-  // Tape "wow": the pitch drifts slowly up and down by about a sixth of a semitone.
   const pianoIn = own(new Tone.Gain(1));
-  pianoIn.chain(
-    own(new Tone.Vibrato({ frequency: 0.6, depth: 0.9, maxDelay: 0.006 })),
-    own(new Tone.Filter({ type: "lowpass", frequency: 1900, Q: 0.6 })),
-    out.piano,
-  );
+  pianoIn.chain(own(new Tone.Filter({ type: "lowpass", frequency: 1900, Q: 0.6 })), out.piano);
   const keys = own(
     new Tone.PolySynth(Tone.FMSynth, {
       harmonicity: 2,

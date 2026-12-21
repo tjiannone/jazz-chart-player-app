@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { DRUM_STYLES, FEELS, getFeel, type DrumStyle, type FeelId, type HarmonyMode, type Track } from "@jcp/core";
 import type { Part } from "../audio/engine";
 import { SOUNDS, VIBES, type SoundId, type Vibe } from "../audio/sounds";
@@ -22,6 +23,9 @@ interface Props {
   setMelodySound: (s: SoundId) => void;
   vibe: Vibe;
   setVibe: (v: Vibe) => void;
+  /** Lo-fi tape drift, 0..100. */
+  warble: number;
+  setWarble: (n: number) => void;
   backing: "real" | "synth";
   setBacking: (b: "real" | "synth") => void;
   backingState: "real" | "loading" | "synth";
@@ -83,8 +87,19 @@ export function Transport(p: Props) {
         </select>
         <button className={`icon-btn ${open ? "active" : ""}`} onClick={() => setOpen((v) => !v)} aria-label="More playback settings">⚙</button>
       </div>
-      {open && (
-        <div className="transport-more">
+      {open && createPortal(
+        // A sheet of its own over the app, with one scrolling area: inside the dock it
+        // could not be scrolled on a phone.
+        <div className="sheet-backdrop" onClick={() => setOpen(false)}>
+        <div className="sheet settings-sheet" role="dialog" aria-label="Playback settings" onClick={(e) => e.stopPropagation()}>
+        <header className="sheet-header settings-header">
+          <button className={`play-btn ${p.playing ? "on" : ""}`} onClick={p.playing ? p.onStop : p.onPlay} aria-label={p.playing ? "Stop" : "Play"}>
+            {p.playing ? "■" : "▶"}
+          </button>
+          <div className="sheet-title">Playback settings</div>
+          <button className="btn" onClick={() => setOpen(false)}>Done</button>
+        </header>
+        <div className="sheet-body transport-more">
           <div className="vibe">
             <span className="vibe-name">Vibe</span>
             <div className="segmented" role="group" aria-label="Instrumentation vibe">
@@ -95,6 +110,13 @@ export function Transport(p: Props) {
               ))}
             </div>
             <span className="hint">{VIBES.find((v) => v.id === p.vibe)?.hint}</span>
+            {p.vibe === "lofi" && (
+              <label className="inline-field warble">
+                Tape warble
+                <input type="range" min={0} max={100} value={p.warble} onChange={(e) => p.setWarble(Number(e.target.value))} aria-label="Tape warble amount" />
+                <span className="hint">{p.warble === 0 ? "off" : p.warble < 40 ? "subtle" : p.warble < 75 ? "medium" : "heavy"}</span>
+              </label>
+            )}
           </div>
           <div className="transport-row">
             <input
@@ -201,6 +223,9 @@ export function Transport(p: Props) {
             )}
           </div>
         </div>
+        </div>
+        </div>,
+        document.body,
       )}
     </div>
   );

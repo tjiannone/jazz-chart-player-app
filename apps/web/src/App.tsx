@@ -57,6 +57,7 @@ export default function App() {
   const [leadSound, setLeadSound] = usePersistentState<SoundId>("leadSound", "soft");
   const [melodySound, setMelodySound] = usePersistentState<SoundId>("melodySound", "sax");
   const [vibe, setVibe] = usePersistentState<Vibe>("vibe", "default");
+  const [warble, setWarble] = usePersistentState("warble", 30);
   // Each vibe remembers the melody and keyboard sounds last used with it.
   const [vibeSounds, setVibeSounds] = usePersistentState<Partial<Record<Vibe, { melody: SoundId; lead: SoundId }>>>("vibeSounds", {});
   const chooseVibe = (next: Vibe) => {
@@ -105,6 +106,7 @@ export default function App() {
   useEffect(() => engine.onBacking(setBackingState), []);
   useEffect(() => engine.setBacking(backing), [backing]);
   useEffect(() => engine.setVibe(vibe), [vibe]);
+  useEffect(() => engine.setWarble(warble), [warble]);
   useEffect(() => {
     (Object.keys(levels) as Part[]).forEach((part) => engine.setLevel(part, levels[part]));
   }, [levels]);
@@ -363,6 +365,8 @@ export default function App() {
           setMelodySound={setMelodySound}
           vibe={vibe}
           setVibe={chooseVibe}
+          warble={warble}
+          setWarble={setWarble}
           backing={backing}
           setBacking={setBacking}
           backingState={backingState}
