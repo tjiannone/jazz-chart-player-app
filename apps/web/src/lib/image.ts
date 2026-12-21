@@ -8,7 +8,9 @@
  * Cuts are placed in blank gaps between staff systems where we can find them.
  */
 
-import { colourStaffLines, findStaves, planSystems, toGray } from "./staves";
+import { buildChartFromLines, type MeasuredLine } from "@jcp/core";
+import { measureLine, type Notehead } from "./noteheads";
+import { colourStaffLines, findStaves, planSystems, toGray, type Staff } from "./staves";
 
 export interface PreparedImage {
   /** Small preview of the whole page for the UI. */
@@ -20,6 +22,10 @@ export interface PreparedImage {
   systems?: Blob[];
   /** The top of the page (title, composer), when there is one above the first staff. */
   header?: Blob;
+  /** The noteheads the app measured on each line (same order as `systems`). */
+  measured?: MeasuredLine[];
+  /** Distance between staff lines in the image as supplied, in pixels: below about 9, notes are too small to measure well. */
+  staffSpacing?: number;
   /** What to send: [overview, strip 1, strip 2, ...], or a single image when it's small enough. */
   images: Blob[];
   /** Number of full-resolution strips (1 when the image went as a single picture). */
@@ -33,6 +39,7 @@ const TARGET_WIDTH = 1500;
 
 export async function prepareImage(file: Blob, maxImages = 6): Promise<PreparedImage> {
   const bitmap = await createImageBitmap(file);
+  const bitmapWidth = bitmap.width;
   const maxStrips = Math.max(1, maxImages - 1);
 
   // Scale: full width detail if the strip budget allows, otherwise just small enough to fit it.
@@ -62,7 +69,11 @@ export async function prepareImage(file: Blob, maxImages = 6): Promise<PreparedI
   const overview = scaled(page, Math.min(1, Math.sqrt(MAX_TILE_PIXELS / (w * h))));
   const dataUrl = scaled(page, Math.min(1, 900 / Math.max(w, h))).toDataURL("image/jpeg", 0.85);
 
-  const closeUps = await systemCloseUps(page, ctx).catch(() => null);
+  const found = await systemCloseUps(page).catch(() => null);
+  const closeUps = found
+    ? { systems: found.systems, header: found.header, measured: found.measured, staffSpacing: (found.spacing / found.debug.scale) * (bitmapWidth / page.width) }
+    : null;
+  lastDebug = found ? { ...found.debug, pageWidth: page.width, measured: found.measured } : null;
 
   if (strips === 1) {
     return { dataUrl, images: [await toBlob(page)], stripCount: 1, ...closeUps };
@@ -86,28 +97,72 @@ export async function prepareImage(file: Blob, maxImages = 6): Promise<PreparedI
 const CLOSE_UP_PIXELS = 1_050_000;
 const CLOSE_UP_MAX_WIDTH = 1560;
 
+/** Staff spacing the analysis works best at: big enough that a notehead is some 20 pixels tall. */
+const ANALYSIS_SPACING = 20;
+
+interface Analysis {
+  canvas: HTMLCanvasElement;
+  staves: Staff[];
+  gray: ReturnType<typeof toGray>;
+  rgba: ImageData;
+}
+
+/** Find the staves, re-drawing the page larger first if they are small. */
+function analysePage(page: HTMLCanvasElement): Analysis | null {
+  const read = (canvas: HTMLCanvasElement): Analysis => {
+    const rgba = canvas.getContext("2d", { willReadFrequently: true })!.getImageData(0, 0, canvas.width, canvas.height);
+    // Crisp print first; if a more sensitive reading of faint lines finds more staves, use that.
+    let best: Analysis | null = null;
+    for (const sensitivity of [0.22, 0.12]) {
+      const gray = toGray(rgba.data, canvas.width, canvas.height, sensitivity);
+      const staves = findStaves(gray);
+      if (!best || staves.length > best.staves.length) best = { canvas, staves, gray, rgba };
+    }
+    return best!;
+  };
+  let a = read(page);
+  if (a.staves.length === 0) return null;
+  const spacings = a.staves.map((s) => s.spacing).sort((p, q) => p - q);
+  const spacing = spacings[spacings.length >> 1]!;
+  const k = Math.min(3, ANALYSIS_SPACING / spacing, Math.sqrt(10_000_000 / (page.width * page.height)));
+  if (k > 1.15) {
+    const big = document.createElement("canvas");
+    big.width = Math.round(page.width * k);
+    big.height = Math.round(page.height * k);
+    const bctx = big.getContext("2d", { willReadFrequently: true })!;
+    bctx.imageSmoothingQuality = "high";
+    bctx.drawImage(page, 0, 0, big.width, big.height);
+    const b = read(big);
+    if (b.staves.length >= a.staves.length) a = b;
+  }
+  return a;
+}
+
 /**
- * One enlarged, colour-coded image per line of music. A line is cut in two at a
- * bar line near its middle and the halves are stacked, so the picture isn't a
- * thin ribbon and the notes end up large.
+ * One enlarged, colour-coded image per line of music, plus the noteheads measured
+ * on each line. A line is cut in two at a bar line near its middle and the halves
+ * are stacked, so the picture isn't a thin ribbon and the notes end up large.
  */
 async function systemCloseUps(
   page: HTMLCanvasElement,
-  ctx: CanvasRenderingContext2D,
-): Promise<{ systems: Blob[]; header?: Blob } | null> {
-  const { width: w, height: h } = page;
-  const img = ctx.getImageData(0, 0, w, h);
-  const gray = toGray(img.data, w, h);
-  const staves = findStaves(gray);
-  if (staves.length === 0) return null;
+): Promise<{ systems: Blob[]; header?: Blob; measured: MeasuredLine[]; spacing: number; debug: { scale: number; heads: Notehead[][] } } | null> {
+  const analysis = analysePage(page);
+  if (!analysis) return null;
+  const { canvas, staves, gray, rgba } = analysis;
+  const { width: w } = canvas;
+
+  // Measure the noteheads (before the lines are tinted), at two ink thresholds.
+  const strict = toGray(rgba.data, canvas.width, canvas.height, 0.36);
+  const lenient = toGray(rgba.data, canvas.width, canvas.height, 0.2);
+  const lines = staves.map((staff) => measureLine(strict, lenient, staff));
 
   // Colour the lines on a copy of the page, then cut close-ups from it.
   const tinted = document.createElement("canvas");
   tinted.width = w;
-  tinted.height = h;
+  tinted.height = canvas.height;
   const tctx = tinted.getContext("2d")!;
-  for (const staff of staves) colourStaffLines(img.data, gray, staff);
-  tctx.putImageData(img, 0, 0);
+  for (const staff of staves) colourStaffLines(rgba.data, gray, staff);
+  tctx.putImageData(rgba, 0, 0);
 
   const systems: Blob[] = [];
   for (const sys of planSystems(gray, staves)) {
@@ -146,10 +201,16 @@ async function systemCloseUps(
     const c = document.createElement("canvas");
     c.width = w;
     c.height = headerBottom;
-    c.getContext("2d")!.drawImage(page, 0, 0, w, headerBottom, 0, 0, w, headerBottom);
+    c.getContext("2d")!.drawImage(canvas, 0, 0, w, headerBottom, 0, 0, w, headerBottom);
     header = await toBlob(scaled(c, Math.min(1, Math.sqrt(600_000 / (w * headerBottom)))));
   }
-  return { systems, header };
+  return {
+    systems,
+    header,
+    measured: lines.map((l) => l.line),
+    spacing: staves.map((s) => s.spacing).sort((a, b) => a - b)[staves.length >> 1]!,
+    debug: { scale: canvas.width / page.width, heads: lines.map((l) => l.heads) },
+  };
 }
 
 interface Cut {
@@ -234,7 +295,8 @@ function toBlob(canvas: HTMLCanvasElement, quality = 0.92): Promise<Blob> {
 }
 
 // Handy for trying the image pipeline from the browser console and from tests.
-(window as unknown as { jcpDebug?: unknown }).jcpDebug = { prepareImage };
+let lastDebug: unknown = null;
+(window as unknown as { jcpDebug?: unknown }).jcpDebug = { prepareImage, last: () => lastDebug, buildChartFromLines };
 
 /** First image in a clipboard event, if any. */
 export function imageFromPasteEvent(e: ClipboardEvent): File | null {

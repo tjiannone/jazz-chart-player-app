@@ -30,6 +30,8 @@ export interface StaffBand {
   x1: number;
   /** The five lines, top line first. */
   lines: StaffLine[];
+  /** False when this slice's lines were copied from a neighbour because they couldn't be seen here. */
+  measured: boolean;
 }
 
 export interface Staff {
@@ -52,18 +54,40 @@ export const LINE_COLOURS: { name: string; rgb: [number, number, number] }[] = [
   { name: "purple", rgb: [165, 0, 210] },
 ];
 
-export function toGray(data: Uint8ClampedArray, w: number, h: number): Gray {
+/**
+ * Separate ink from paper. `sensitivity` is how much darker than the paper a pixel
+ * must be, as a fraction of the paper-to-ink range: 0.22 suits crisp print; a
+ * lower value also catches faint, thin or grey lines.
+ */
+export function toGray(data: Uint8ClampedArray, w: number, h: number, sensitivity = 0.22): Gray {
   const lum = new Uint8Array(w * h);
-  let sum = 0;
+  const hist = new Uint32Array(256);
   for (let i = 0, p = 0; i < lum.length; i++, p += 4) {
-    const v = (data[p]! * 299 + data[p + 1]! * 587 + data[p + 2]! * 114) / 1000;
+    const v = Math.round((data[p]! * 299 + data[p + 1]! * 587 + data[p + 2]! * 114) / 1000);
     lum[i] = v;
-    sum += v;
+    hist[v]!++;
   }
-  const mean = sum / lum.length;
-  const darkPage = mean < 110;
+  // Paper and ink levels from the brightness histogram (5th and 95th percentiles).
+  const level = (fraction: number) => {
+    let acc = 0;
+    for (let v = 0; v < 256; v++) {
+      acc += hist[v]!;
+      if (acc >= lum.length * fraction) return v;
+    }
+    return 255;
+  };
+  const lo = level(0.02);
+  const hi = level(0.9);
+  const median = level(0.5);
+  // Most of a page is background: if the median sits with the dark end, it's light ink on a dark page.
+  const darkPage = median - lo < hi - median;
+  const paper = darkPage ? lo : hi;
+  const inkLevel = darkPage ? hi : lo;
+  const threshold = paper + (inkLevel - paper) * sensitivity;
   const dark = new Uint8Array(w * h);
-  for (let i = 0; i < lum.length; i++) dark[i] = (darkPage ? lum[i]! > mean + 50 : lum[i]! < mean - 50) ? 1 : 0;
+  if (Math.abs(inkLevel - paper) >= 40) {
+    for (let i = 0; i < lum.length; i++) dark[i] = (darkPage ? lum[i]! > threshold : lum[i]! < threshold) ? 1 : 0;
+  }
   return { lum, w, h, dark };
 }
 
@@ -139,18 +163,40 @@ export function findStaves(g: Gray): Staff[] {
     for (let b = first; b <= last; b++) {
       // A slice crowded with notes can hide its lines: borrow them from the nearest slice that has them.
       const src = c.byBand[b] ?? c.byBand[present.reduce((a, p) => (Math.abs(p - b) < Math.abs(a - b) ? p : a))]!;
-      bands.push({ x0: Math.round(b * bandW), x1: Math.round((b + 1) * bandW), lines: src.map((l) => ({ ...l })) });
+      bands.push({
+        x0: Math.round(b * bandW),
+        x1: Math.round((b + 1) * bandW),
+        lines: src.map((l) => ({ ...l })),
+        measured: c.byBand[b] !== undefined,
+      });
     }
     const tops = bands.map((bd) => bd.lines[0]!.y);
     const bottoms = bands.map((bd) => bd.lines[4]!.y + bd.lines[4]!.thickness - 1);
     const spacing = bands.reduce((a, bd) => a + (bd.lines[4]!.y - bd.lines[0]!.y) / 4, 0) / bands.length;
-    // Trim the outer slices to where the lines actually start and end.
-    const lineRow = (bd: StaffBand) => bd.lines[2]!.y + (bd.lines[2]!.thickness >> 1);
-    let left = bands[0]!.x0;
-    while (left < bands[0]!.x1 && !inkNear(g, left, lineRow(bands[0]!))) left++;
-    let right = bands[bands.length - 1]!.x1 - 1;
-    while (right > bands[bands.length - 1]!.x0 && !inkNear(g, right, lineRow(bands[bands.length - 1]!))) right--;
-    staves.push({ bands, top: Math.min(...tops), bottom: Math.max(...bottoms), spacing, left, right });
+    const firstBand = bands[0]!;
+    const lastBand = bands[bands.length - 1]!;
+    const staff: Staff = { bands, top: Math.min(...tops), bottom: Math.max(...bottoms), spacing, left: firstBand.x0, right: lastBand.x1 - 1 };
+    // Find where the staff really starts and ends by walking outward along its lines:
+    // it may stop inside the outer slice, or run on past it into a slice it only partly covers.
+    const linesAt = (x: number) => {
+      let n = 0;
+      for (let k = 0; k < 5; k++) if (inkNear(g, x, Math.round(lineY(staff, k, x)))) n++;
+      return n >= 3;
+    };
+    const walk = (from: number, dir: -1 | 1): number => {
+      let lastGood = from;
+      let gap = 0;
+      for (let x = from; x >= 0 && x < g.w && gap <= spacing * 0.6; x += dir) {
+        if (linesAt(x)) {
+          lastGood = x;
+          gap = 0;
+        } else gap++;
+      }
+      return lastGood;
+    };
+    staff.left = walk((firstBand.x0 + firstBand.x1) >> 1, -1);
+    staff.right = walk((lastBand.x0 + lastBand.x1) >> 1, 1);
+    staves.push(staff);
   }
   staves.sort((a, b) => a.top - b.top);
   // Staves on one page share a size; drop outliers (e.g. a table rule that happened to fit).
@@ -170,8 +216,59 @@ function inkNear(g: Gray, x: number, y: number): boolean {
   return false;
 }
 
-function bandAt(staff: Staff, x: number): StaffBand {
-  return staff.bands.find((b) => x >= b.x0 && x < b.x1) ?? (x < staff.bands[0]!.x0 ? staff.bands[0]! : staff.bands[staff.bands.length - 1]!);
+/**
+ * The vertical centre of staff line `k` (0 = top line) at horizontal position `x`.
+ * Interpolated between the slices where the line was actually measured, so it
+ * follows a tilted or gently curved staff to a fraction of a pixel.
+ */
+export function lineY(staff: Staff, k: number, x: number): number {
+  const pts = staff.bands
+    .filter((b) => b.measured)
+    .map((b) => ({ x: (b.x0 + b.x1) / 2, y: b.lines[k]!.y + (b.lines[k]!.thickness - 1) / 2 }));
+  if (pts.length === 0) {
+    const b = staff.bands[0]!;
+    return b.lines[k]!.y + (b.lines[k]!.thickness - 1) / 2;
+  }
+  if (pts.length === 1) return pts[0]!.y;
+  // Find the segment containing x (or the nearest one, to extrapolate at the ends).
+  let i = 0;
+  while (i < pts.length - 2 && x > pts[i + 1]!.x) i++;
+  const a = pts[i]!;
+  const b = pts[i + 1]!;
+  return a.y + ((b.y - a.y) * (x - a.x)) / (b.x - a.x);
+}
+
+/** Staff spacing (distance between neighbouring lines) at position `x`. */
+export function spacingAt(staff: Staff, x: number): number {
+  return (lineY(staff, 4, x) - lineY(staff, 0, x)) / 4;
+}
+
+/** Typical thickness of this staff's lines in pixels, measured column by column. */
+export function lineThickness(g: Gray, staff: Staff): number {
+  const runs: number[] = [];
+  const step = Math.max(3, Math.round((staff.right - staff.left) / 160));
+  for (let x = staff.left + step; x < staff.right; x += step) {
+    for (let k = 0; k < 5; k++) {
+      const y0 = Math.round(lineY(staff, k, x));
+      let y = -1;
+      for (const dy of [0, -1, 1, -2, 2]) {
+        const yy = y0 + dy;
+        if (yy >= 0 && yy < g.h && g.dark[yy * g.w + x]) {
+          y = yy;
+          break;
+        }
+      }
+      if (y < 0) continue;
+      let a = y;
+      while (a > 0 && g.dark[(a - 1) * g.w + x]) a--;
+      let b = y;
+      while (b < g.h - 1 && g.dark[(b + 1) * g.w + x]) b++;
+      if (b - a + 1 <= staff.spacing * 0.45) runs.push(b - a + 1);
+    }
+  }
+  if (runs.length === 0) return Math.max(1, staff.spacing * 0.12);
+  runs.sort((p, q) => p - q);
+  return runs[runs.length >> 1]!;
 }
 
 /** Columns where ink spans the whole staff height: bar lines. Returned as centre x positions. */
@@ -181,12 +278,22 @@ export function findBarlines(g: Gray, staff: Staff): number[] {
   for (let x = staff.left; x <= staff.right + 1; x++) {
     let full = false;
     if (x <= staff.right) {
-      const band = bandAt(staff, x);
-      const top = band.lines[0]!.y;
-      const bottom = band.lines[4]!.y + band.lines[4]!.thickness - 1;
+      const top = Math.round(lineY(staff, 0, x));
+      const bottom = Math.round(lineY(staff, 4, x));
       let ink = 0;
       for (let y = top; y <= bottom; y++) ink += g.dark[y * g.w + x]!;
-      full = ink >= (bottom - top + 1) * 0.94;
+      // A bar line fills the staff from top line to bottom line and stops there; a stem
+      // carries on past one of them. (Unbroken ink only: a tie crossing nearby doesn't count.)
+      const beyond = Math.round(staff.spacing * 0.55);
+      const runsOn = (from: number, dir: -1 | 1) => {
+        for (let i = 1; i <= beyond; i++) {
+          const y = from + dir * i;
+          if (y < 0 || y >= g.h || !g.dark[y * g.w + x]) return false;
+        }
+        return true;
+      };
+      const pokesOut = runsOn(top, -1) || runsOn(bottom, 1);
+      full = ink >= (bottom - top + 1) * 0.94 && !pokesOut;
     }
     if (full && runStart < 0) runStart = x;
     if (!full && runStart >= 0) {
@@ -206,37 +313,37 @@ export function findBarlines(g: Gray, staff: Staff): number[] {
  * it is left black.
  */
 export function colourStaffLines(rgba: Uint8ClampedArray, g: Gray, staff: Staff): void {
-  const reach = 2; // the line may wander this many rows within a slice
-  for (const band of staff.bands) {
-    band.lines.forEach((line, idx) => {
-      const { rgb } = LINE_COLOURS[4 - idx]!; // lines[0] is the top line (F5)
-      const maxRun = Math.max(line.thickness + 2, Math.round(staff.spacing * 0.34));
-      const lo = Math.max(0, line.y - reach);
-      const hi = Math.min(g.h - 1, line.y + line.thickness - 1 + reach);
-      for (let x = Math.max(band.x0, staff.left); x < Math.min(band.x1, staff.right + 1); x++) {
-        let y = lo;
-        while (y <= hi) {
-          if (!g.dark[y * g.w + x]) {
-            y++;
-            continue;
-          }
-          // Measure the whole vertical run of ink through this pixel.
-          let a = y;
-          while (a > 0 && g.dark[(a - 1) * g.w + x]) a--;
-          let b = y;
-          while (b < g.h - 1 && g.dark[(b + 1) * g.w + x]) b++;
-          if (b - a + 1 <= maxRun) {
-            for (let yy = a; yy <= b; yy++) {
-              const p = (yy * g.w + x) * 4;
-              rgba[p] = rgb[0];
-              rgba[p + 1] = rgb[1];
-              rgba[p + 2] = rgb[2];
-            }
-          }
-          y = b + 1;
+  const thickness = lineThickness(g, staff);
+  const maxRun = Math.max(thickness + 2, Math.round(staff.spacing * 0.34));
+  const reach = 2;
+  for (let k = 0; k < 5; k++) {
+    const { rgb } = LINE_COLOURS[4 - k]!; // k = 0 is the top line (F5)
+    for (let x = staff.left; x <= staff.right; x++) {
+      const yc = lineY(staff, k, x);
+      const lo = Math.max(0, Math.round(yc - thickness / 2) - reach);
+      const hi = Math.min(g.h - 1, Math.round(yc + thickness / 2) + reach);
+      let y = lo;
+      while (y <= hi) {
+        if (!g.dark[y * g.w + x]) {
+          y++;
+          continue;
         }
+        // Measure the whole vertical run of ink through this pixel.
+        let a = y;
+        while (a > 0 && g.dark[(a - 1) * g.w + x]) a--;
+        let b = y;
+        while (b < g.h - 1 && g.dark[(b + 1) * g.w + x]) b++;
+        if (b - a + 1 <= maxRun) {
+          for (let yy = a; yy <= b; yy++) {
+            const p = (yy * g.w + x) * 4;
+            rgba[p] = rgb[0];
+            rgba[p + 1] = rgb[1];
+            rgba[p + 2] = rgb[2];
+          }
+        }
+        y = b + 1;
       }
-    });
+    }
   }
 }
 

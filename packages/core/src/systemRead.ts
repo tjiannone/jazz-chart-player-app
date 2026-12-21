@@ -15,6 +15,29 @@ import type { Bar, MelodyNote, Section } from "./types";
  * that last for the bar, ties, chords carried over empty bars, pickups, repeats.
  */
 
+/** A notehead the app measured on the page (see the web app's lib/noteheads.ts). */
+export interface MeasuredNote {
+  /** Horizontal position along the staff, in staff spaces from its left end. */
+  x: number;
+  /** Diatonic steps above the bottom staff line (0 = bottom line, 1 = first space, -2 = first ledger line below). */
+  step: number;
+  /** Measured position minus `step`: near 0 is a clean reading, near ±0.5 sits between two positions. */
+  residual: number;
+  /** Hollow head (half note or longer) rather than filled. */
+  hollow: boolean;
+  /** Upright strokes seen just in front of the head: the mark of an accidental (0 or absent: none). */
+  sign?: number;
+}
+
+/** Everything measured on one line of music. */
+export interface MeasuredLine {
+  /** Whether the line starts with a clef (so its first few spaces hold no notes). */
+  hasClef: boolean;
+  /** Bar lines inside the line, as positions in staff spaces from its left end. */
+  barLines: number[];
+  notes: MeasuredNote[];
+}
+
 const POSITIONS = [
   // [what the model writes, diatonic steps above E4 (the red line)]
   ["ledger below 2", -4], // A3
@@ -116,7 +139,7 @@ For every bar, in order, report:
        just below the staff, hanging under the red line: "below red"
        on the first short ledger line below the staff: "ledger below 1"; hanging under it: "below ledger 1"; second ledger line: "ledger below 2"
        a rest: "rest"
-     Look at the notehead only (the oval), not the stem. Check which colour touches or crosses the oval before you answer.
+     Look at the notehead only (the oval), not the stem. Give your best reading; the exact height of every notehead is also measured separately, so do not list doubts about positions under "uncertain".
    - "acc": an accidental sign drawn immediately to the left of this notehead: "flat", "sharp", "natural", or "none". These signs are small and easy to miss: before listing a bar's notes, scan the bar for every flat, sharp and natural sign and put how many you found in "acc_count"; each one belongs to the note just to its right. Report only signs written next to notes; do NOT apply the key signature yourself.
    - "beats": its length in beats: whole 4, dotted half 3, half 2, dotted quarter 1.5, quarter 1, eighth 0.5, sixteenth 0.25. Notes under a bracket or beam marked "3" are triplets: 0.333 each for eighth-note triplets, 0.667 each for quarter-note triplets.
    - "tie": true if a tie (a curved line) starts at this note and joins it to the next note at the same position, including across a bar line or onto the next line.
@@ -142,7 +165,7 @@ Reply with only a JSON object:
                   "notes": [ { "pos": string, "acc": string, "beats": number, "tie": boolean } ],
                   "bar_end": string } ] }
   ],
-  "uncertain": string[]   // short notes about anything you could not read confidently, naming the line and bar
+  "uncertain": string[]   // short notes about a chord symbol, rhythm or accidental you could not read confidently, naming the line and bar
 }`;
 }
 
@@ -151,19 +174,74 @@ const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === "object" ? (v as Record<string, unknown>) : {});
 
 interface RawBar {
+  /** Line of the page (0-based) and bar within it, for messages and for pairing with measurements. */
+  line: number;
+  barInLine: number;
   repeatStart: boolean;
   repeatEnd: boolean;
   ending: number | null;
   section?: string;
   chords: { symbol: string; beats: number }[];
-  notes: { step: number | null; acc: string; beats: number; tie: boolean }[];
+  notes: { step: number | null; pos: "rest" | "note"; acc: string; beats: number; tie: boolean }[];
 }
 
 /**
  * Combine the replies of all requests (in page order) into a playable chart.
  * Each reply covers some consecutive lines of the page.
  */
-export function buildChartFromLines(replies: unknown[]): LeadSheetReadResult & { barsWithMelody: number } {
+export interface BuildOptions {
+  /** Noteheads the app measured on each line of the page, in page order. */
+  measured?: (MeasuredLine | undefined)[];
+  /** How many lines each reply was sent, so line numbers stay right if a reply returns too few or too many. */
+  linesPerReply?: number[];
+}
+
+/**
+ * Pair the notes the model read in one stretch of music with the noteheads measured
+ * there. Returns, for each model note, the measurement it matches (or null).
+ */
+export function pairNotes(
+  model: { step: number | null; hollow: boolean }[],
+  measured: MeasuredNote[],
+): (MeasuredNote | null)[] {
+  // Same number of heads both ways: they are the same notes, left to right.
+  if (model.length === measured.length) return measured.slice();
+  // Otherwise line them up, allowing the measurement to contain strays (a blot, a rest)
+  // and the model to contain notes the measurement missed.
+  const n = model.length;
+  const m = measured.length;
+  const SKIP_MEASURED = 1.0;
+  const SKIP_MODEL = 2.4;
+  const cost = (i: number, j: number) => {
+    const a = model[i]!;
+    const b = measured[j]!;
+    // Whether a head is hollow or solid is read reliably on both sides, so a mismatch there
+    // weighs heavily. The model's idea of the height is only a rough guide.
+    return (a.step === null ? 0.8 : 0.4 * Math.min(Math.abs(a.step - b.step), 3)) + (a.hollow !== b.hollow ? 2.0 : 0);
+  };
+  const D: number[][] = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0));
+  for (let i = 1; i <= n; i++) D[i]![0] = i * SKIP_MODEL;
+  for (let j = 1; j <= m; j++) D[0]![j] = j * SKIP_MEASURED;
+  for (let i = 1; i <= n; i++) {
+    for (let j = 1; j <= m; j++) {
+      D[i]![j] = Math.min(D[i - 1]![j - 1]! + cost(i - 1, j - 1), D[i - 1]![j]! + SKIP_MODEL, D[i]![j - 1]! + SKIP_MEASURED);
+    }
+  }
+  const out: (MeasuredNote | null)[] = new Array<MeasuredNote | null>(n).fill(null);
+  let i = n;
+  let j = m;
+  while (i > 0 && j > 0) {
+    if (Math.abs(D[i]![j]! - (D[i - 1]![j - 1]! + cost(i - 1, j - 1))) < 1e-9) {
+      out[i - 1] = measured[j - 1]!;
+      i--;
+      j--;
+    } else if (Math.abs(D[i]![j]! - (D[i]![j - 1]! + SKIP_MEASURED)) < 1e-9) j--;
+    else i--;
+  }
+  return out;
+}
+
+export function buildChartFromLines(replies: unknown[], options: BuildOptions = {}): LeadSheetReadResult & { barsWithMelody: number } {
   const uncertainties: string[] = [];
   let title: string | undefined;
   let composer: string | undefined;
@@ -171,9 +249,12 @@ export function buildChartFromLines(replies: unknown[]): LeadSheetReadResult & {
   let time: { beats: number; unit: number } | null = null;
   const raw: RawBar[] = [];
   let lineNo = 0;
+  let replyStart = 0;
 
-  for (const reply of replies) {
+  replies.forEach((reply, replyIndex) => {
     const r = obj(reply);
+    lineNo = replyStart;
+    const sent = options.linesPerReply?.[replyIndex];
     title ??= str(r.title);
     composer ??= str(r.composer);
     const ks = obj(r.key_signature);
@@ -182,10 +263,16 @@ export function buildChartFromLines(replies: unknown[]): LeadSheetReadResult & {
     }
     const ts = obj(r.time_signature);
     if (!time && Number(ts.beats) > 0) time = { beats: Math.round(Number(ts.beats)), unit: [2, 4, 8].includes(Number(ts.unit)) ? Number(ts.unit) : 4 };
-    for (const u of arr(r.uncertain)) if (typeof u === "string" && u.trim()) uncertainties.push(u.trim());
+    for (const u of arr(r.uncertain)) {
+      if (typeof u !== "string" || !u.trim()) continue;
+      // Doubts about where a notehead sits are settled by measuring it.
+      if (options.measured?.length && /\b(red|orange|green|blue|purple|ledger)\b/i.test(u)) continue;
+      uncertainties.push(u.trim());
+    }
 
     for (const line of arr(r.lines)) {
       lineNo++;
+      let kept = 0;
       arr(obj(line).bars).forEach((b, barInLine) => {
         const bo = obj(b);
         const notes = arr(bo.notes)
@@ -194,10 +281,8 @@ export function buildChartFromLines(replies: unknown[]): LeadSheetReadResult & {
             const beats = snapBeats(Number(no.beats));
             if (!(beats > 0)) return null;
             const step = parsePosition(no.pos);
-            if (step === null && typeof no.pos === "string" && no.pos.toLowerCase().trim() !== "rest") {
-              uncertainties.push(`Line ${lineNo}, bar ${barInLine + 1}: couldn't place a note ("${no.pos}"); it became a rest.`);
-            }
-            return { step, acc: String(no.acc ?? "none").toLowerCase(), beats, tie: no.tie === true };
+            const pos = typeof no.pos === "string" && no.pos.toLowerCase().trim() === "rest" ? "rest" : "note";
+            return { step, pos, acc: String(no.acc ?? "none").toLowerCase(), beats, tie: no.tie === true };
           })
           .filter((n): n is RawBar["notes"][number] => n !== null);
         const chords = arr(bo.chords)
@@ -212,6 +297,8 @@ export function buildChartFromLines(replies: unknown[]): LeadSheetReadResult & {
         const end = String(bo.bar_end ?? "single").toLowerCase();
         const ending = Number(bo.ending);
         raw.push({
+          line: lineNo - 1,
+          barInLine: kept++,
           repeatStart: bo.repeat_start === true,
           repeatEnd: end.includes("repeat"),
           ending: ending === 1 || ending === 2 ? ending : null,
@@ -221,11 +308,96 @@ export function buildChartFromLines(replies: unknown[]): LeadSheetReadResult & {
         });
       });
     }
-  }
+    replyStart = sent !== undefined ? replyStart + sent : lineNo;
+  });
 
-  const beats = time?.beats && time.beats <= 12 ? time.beats : 4;
-  const unit = time?.unit ?? 4;
-  const keyAcc = keySignatureAccidentals(sig ?? { type: "none", count: 0 });
+  // (Read back through wider types: they were assigned inside the loop above.)
+  const timeRead = time as { beats: number; unit: number } | null;
+  const sigRead = sig as KeySignature | null;
+  const beats = timeRead?.beats && timeRead.beats <= 12 ? timeRead.beats : 4;
+  const unit = timeRead?.unit ?? 4;
+  const keyAcc = keySignatureAccidentals(sigRead ?? { type: "none", count: 0 });
+
+  // --- heights: replace the model's estimate of each note with the measured one ---
+  const nameOf = (step: number) => {
+    const { letter, octave } = stepToNatural(step);
+    return `${letter}${keyAcc.get(letter) ?? ""}${octave}`;
+  };
+  const lineNumbers = [...new Set(raw.map((b) => b.line))];
+  for (const line of lineNumbers) {
+    const m = options.measured?.[line];
+    if (!m) continue;
+    const bars = raw.filter((b) => b.line === line);
+    // After a clef come the key signature and (on the first line) the time signature:
+    // nothing measured in that stretch is a note or a bar line.
+    // (Widths in staff spaces: clef about 4, one per sharp or flat, time signature about 2.6, and a little air.)
+    const prefix = m.hasClef ? 4 + Math.min(7, sigRead?.count ?? 0) + (line === 0 && timeRead ? 2.6 : 0) + 0.8 : 0;
+    const heads = m.notes.filter((n) => n.x >= prefix);
+    const barLines = m.barLines.filter((x) => x >= prefix);
+    const pitched = (b: RawBar) => b.notes.filter((n) => n.pos === "note");
+    type Pairing = { where: string; notes: RawBar["notes"]; found: MeasuredNote[]; pairs: (MeasuredNote | null)[]; leading: boolean }[];
+    const pair = (where: string, notes: RawBar["notes"], found: MeasuredNote[], leading: boolean): Pairing[number] => ({
+      where,
+      notes,
+      found,
+      leading,
+      pairs: pairNotes(notes.map((n) => ({ step: n.step, hollow: n.beats >= 2 - 0.01 })), found),
+    });
+    /** How far the measured heights are from what the model saw, on average: a sanity check on the pairing. */
+    const disagreement = (p: Pairing) => {
+      let sum = 0;
+      let count = 0;
+      for (const g of p) {
+        g.notes.forEach((n, k) => {
+          const hit = g.pairs[k];
+          if (hit && n.step !== null) {
+            sum += Math.abs(hit.step - n.step);
+            count++;
+          } else if (!hit) {
+            sum += 2;
+            count++;
+          }
+        });
+      }
+      return count ? sum / count : 0;
+    };
+    const wholeLine: Pairing = [pair(`Line ${line + 1}`, bars.flatMap(pitched), heads, m.hasClef)];
+    let chosen = wholeLine;
+    if (barLines.length + 1 === bars.length) {
+      // The bar lines agree with the bars that were read: pair bar by bar, unless that fits
+      // clearly worse than pairing the line as a whole (a sign the bar lines were misjudged).
+      const byBar: Pairing = bars.map((bar, k) =>
+        pair(`Line ${line + 1}, bar ${k + 1}`, pitched(bar), heads.filter((h) => barLines.filter((x) => x < h.x).length === k), k === 0 && m.hasClef),
+      );
+      if (disagreement(byBar) <= disagreement(wholeLine) + 0.5) chosen = byBar;
+    }
+    for (const g of chosen) {
+      g.notes.forEach((n, k) => {
+        const hit = g.pairs[k];
+        if (!hit) {
+          uncertainties.push(`${g.where}: one note couldn't be measured on the page, so its pitch is an estimate.`);
+          return;
+        }
+        n.step = hit.step;
+        // The measurement also looks for a sign in front of each head; say so if one was seen but not read.
+        if (hit.sign && n.acc !== "flat" && n.acc !== "sharp" && n.acc !== "natural") {
+          uncertainties.push(
+            `${g.where}: there looks to be ${hit.sign === 2 ? "a sharp or natural" : "a flat"} sign in front of note ${k + 1} that wasn't read; check it.`,
+          );
+        }
+        if (Math.abs(hit.residual) >= 0.35) {
+          const other = hit.step + (hit.residual > 0 ? 1 : -1);
+          uncertainties.push(`${g.where}: a note sits between ${nameOf(hit.step)} and ${nameOf(other)} on the page; used ${nameOf(hit.step)}.`);
+        }
+      });
+      const surplus = g.found.length - g.notes.length;
+      if (surplus > 0) {
+        uncertainties.push(
+          `${g.where}: the page seems to show ${g.found.length} noteheads but ${g.notes.length} ${g.notes.length === 1 ? "was" : "were"} read; check for a missing note.`,
+        );
+      }
+    }
+  }
 
   // --- pitches: key signature, accidentals lasting the bar, ties ---
   const unknown = new Set<string>();
@@ -243,6 +415,7 @@ export function buildChartFromLines(replies: unknown[]): LeadSheetReadResult & {
     const inBar = new Map<string, string>(); // "B4" -> accidental set earlier in this bar
     let melody: MelodyNote[] = rb.notes.map((n, k) => {
       if (n.step === null) {
+        if (n.pos === "note") uncertainties.push(`Line ${rb.line + 1}, bar ${rb.barInLine + 1}: a note couldn't be placed and became a rest.`);
         tiedPitch = null;
         return { pitch: null, beats: n.beats };
       }
@@ -335,7 +508,7 @@ export function buildChartFromLines(replies: unknown[]): LeadSheetReadResult & {
     chart: {
       title,
       composer,
-      key: sig ? keyNameFor(sig, finalChord) : undefined,
+      key: sigRead ? keyNameFor(sigRead, finalChord) : undefined,
       timeSignature: { beats, unit },
       sections: sections.filter((s) => s.bars.length > 0),
     },

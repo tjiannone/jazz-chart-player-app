@@ -267,7 +267,17 @@ function PhotoTab({ onImport }: { onImport: Props["onImport"] }) {
         <>
           <img className="photo-preview" src={image.dataUrl} alt="Lead sheet to read" />
           {byLine ? (
-            <p className="hint">Found {image.systems?.length} lines of music. Each is read as its own close-up, chords and melody together.</p>
+            <>
+              <p className="hint">
+                Found {image.systems?.length} lines of music. The app measures each note's height itself; Claude reads the chords and rhythms.
+              </p>
+              {image.staffSpacing !== undefined && image.staffSpacing < 9 && (
+                <p className="error">
+                  This picture is small: the notes are only about {Math.round(image.staffSpacing)} pixels tall, so some may be misjudged.
+                  A sharper or more zoomed-in screenshot will read better.
+                </p>
+              )}
+            </>
           ) : (
             <label className="toggle">
               <input type="checkbox" checked={wantMelody} onChange={(e) => setWantMelody(e.target.checked)} disabled={busy} />

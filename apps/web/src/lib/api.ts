@@ -145,7 +145,9 @@ export async function readLines(
         });
       }),
     );
-    return buildChartFromLines(replies.filter((r) => r !== null));
+    // Pitches come from the noteheads the app measured; the replies supply everything else.
+    const sizes = Array.from({ length: calls }, (_, k) => systems.slice(k * size, (k + 1) * size).length);
+    return buildChartFromLines(replies, { measured: img.measured, linesPerReply: sizes });
   } catch (err) {
     throw explain(err);
   }

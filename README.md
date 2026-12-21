@@ -31,7 +31,8 @@ packages/core   Pure TypeScript music engine (no DOM, fully unit-tested)
   improv.ts       Scale library, chord->scale suggestions, note guides per level
   melody.ts       Melody notes: pitch parsing, the m| text format, note ids
   key.ts          Keys: parsing, key signatures, in-key scale choice
-  leadSheet.ts    Shared instructions + clean-up for reading lead-sheet images
+  leadSheet.ts    Fallback reader: instructions + clean-up for whole-page reading
+  systemRead.ts   Line-by-line reader: pairs Claude's reading with measured noteheads
 apps/web        React + Vite PWA, Tone.js audio
   audio/engine.ts   Schedules arrangements, loops choruses, hosts the lead synth
   audio/sounds.ts   Selectable instrument sounds for the melody and your keyboard
@@ -49,12 +50,21 @@ The web app also runs as a private claude.ai artifact. There, screenshot reading
 
 ### How screenshot reading works
 
-- **Find the staves.** `apps/web/src/lib/staves.ts` locates every five-line staff with plain image processing (it follows lines slice by slice, so tilted or curled pages work).
-- **One close-up per line, colour-coded.** Each line of music is cut at a bar line near its middle, the halves are stacked, and the picture is enlarged. The five staff lines are tinted red, orange, green, blue and purple. Claude then reports where each notehead sits ("on blue", "green-blue") instead of counting identical lines.
-- **Theory in code.** `packages/core/src/systemRead.ts` turns positions into pitches and applies the key signature, accidentals that last the bar, ties, chords carried across empty bars, the pickup, and repeats with 1st/2nd endings.
-- **In parallel.** The lines are shared between two requests that run at the same time, each reading chords and melody together.
-- **Fallback.** If no staves are found (a photo at a steep angle, an app screenshot with no staff), the page is sent as an overview plus full-resolution strips and read in two passes (`leadSheet.ts`).
-- **Regression test.** `packages/core/test/fixtures` holds real replies for a seven-line sheet; the tests rebuild the chart from them.
+The work is split by who is good at what. Where a notehead sits on the staff is geometry, and code measures it to a fraction of a pixel; a vision model asked the same thing is regularly a step out. Reading a chord symbol, a rhythm or an accidental is the reverse.
+
+1. **Find the staves** (`apps/web/src/lib/staves.ts`). Every five-line staff is located with plain image processing, slice by slice across the page, so a tilted or curled page still works (a tilt of half a staff space across a line is a one-step error if ignored).
+2. **Measure the noteheads** (`lib/noteheads.ts`). Solid heads are the only ink thick enough to survive eroding away everything thinner than a beam; hollow heads are small pockets of paper enclosed by ink. Each head's height is read against the staff lines at that spot, and ledger lines place the notes outside the staff. It runs at two ink thresholds and combines them. Rests, beam ends, flags, accidentals, time signatures and stems-that-look-like-bar-lines are filtered out by shape.
+3. **Ask Claude for the rest.** Each line of music is sent as an enlarged close-up (cut at a bar line and stacked, staff lines colour-coded). Claude reads chords, rhythms, rests, accidentals, ties, repeats and a rough height for each note. The lines are shared between two requests that run at the same time.
+4. **Put them together** (`packages/core/src/systemRead.ts`). Claude's notes are paired with the measured noteheads, bar by bar; the measured height wins. Code then applies the key signature, accidentals that last the bar, ties, chords carried across empty bars, the pickup, and repeats with 1st/2nd endings. Anything doubtful is listed at the top of the chart: a note sitting between two positions, a note that couldn't be measured, more noteheads on the page than were read, a sign in front of a note that wasn't read as an accidental.
+
+**Fallback.** If no staves are found (a steep-angle photo, a chord chart with no staff), the page is sent as an overview plus full-resolution strips and read in two passes (`leadSheet.ts`), with Claude judging pitches by eye.
+
+**How it's tested.**
+- `packages/core/test/fixtures` holds a real seven-line handwritten sheet: Claude's actual replies and the app's measurements. The tests rebuild the chart and compare every pitch with the page, then scramble Claude's height guesses by up to three steps and expect the same result.
+- `apps/web/scripts/` has end-to-end checks for the image processing: they render generated tunes with known notes, screenshot them, measure, pair with a simulated reading whose pitch guesses are deliberately off, and compare. Latest figures over 2,000 notes: at iPhone screenshot resolution, 0.15% wrong, every one of them flagged for checking; at about two-thirds of that resolution, 1.25% wrong. Accidental signs in front of notes are spotted 93% of the time, with 1 false alarm in 770 notes.
+- On the real handwritten sheet, Claude judging heights by eye got 5 of 70 notes wrong; with the app's measurements, none.
+
+**Known limits.** Treble clef only. Staff lines must be visible and roughly level (photos in poor light may fall back). Very small images (staff lines under about 9 pixels apart) measure poorly and the app says so. Chords with several noteheads on one stem are treated as single notes.
 
 ## Running it
 
