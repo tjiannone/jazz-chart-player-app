@@ -292,3 +292,14 @@ input[type="range"] { accent-color: var(--accent); }
 @media (min-width: 720px) {
   .chord { font-size: 1.2rem; }
 }
+.paste-target {
+  border: 2px dashed var(--line);
+  border-radius: var(--radius);
+  padding: 22px 12px;
+  text-align: center;
+  color: var(--muted);
+  -webkit-user-select: text;
+  user-select: text;
+}
+.paste-target:focus { outline: 2px solid var(--accent); }
+.text-input { flex: 1; min-width: 0; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font-size: 16px; }

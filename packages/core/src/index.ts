@@ -6,3 +6,4 @@ export * from "./voicing";
 export * from "./arrange";
 export * from "./improv";
 export * from "./examples";
+export * from "./leadSheet";

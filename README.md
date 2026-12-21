@@ -34,6 +34,10 @@ apps/server     Express API: POST /api/read-chart (lead-sheet image -> Chart JSO
 
 The `Chart` type in `packages/core/src/types.ts` is the contract between everything: every input method produces one, and the arranger and improv guide consume it.
 
+## On your phone (no computer needed)
+
+The web app also runs as a private claude.ai artifact. There, screenshot reading uses the viewer's own Claude access (the artifact `sample` capability), so no server or API key is needed. Build with `npm run build --workspace @jcp/web` and upload `apps/web/dist`. `apps/web/src/lib/api.ts` uses Claude in the page when it's available and falls back to the `/api` server otherwise.
+
 ## Running it
 
 Requires Node 22+.

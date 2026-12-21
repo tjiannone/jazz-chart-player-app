@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { chartToText, EXAMPLE_CHARTS, parseChord, pcToName } from "@jcp/core";
-import { readChartFromImage } from "../lib/api";
+import { readChartFromImage, warmUpReader } from "../lib/api";
 import { imageFromClipboard, imageFromPasteEvent, prepareImage } from "../lib/image";
 
 type Tab = "type" | "photo" | "tap";
@@ -78,6 +78,7 @@ function PhotoTab({ onLoad }: { onLoad: (text: string) => void }) {
     setPreview(await prepareImage(blob));
   };
 
+  useEffect(() => warmUpReader(), []);
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
       const file = imageFromPasteEvent(e);
@@ -96,7 +97,7 @@ function PhotoTab({ onLoad }: { onLoad: (text: string) => void }) {
       if (blob) await accept(blob);
       else setMessage("No image on the clipboard. Copy a screenshot first, or choose a photo.");
     } catch {
-      setMessage("Clipboard access was blocked. Long-press here and choose Paste, or pick a photo.");
+      setMessage("This browser blocked the Paste button. Long-press the box below and choose Paste, or pick the screenshot from your photos.");
     }
   };
 
@@ -140,6 +141,11 @@ function PhotoTab({ onLoad }: { onLoad: (text: string) => void }) {
           }}
         />
       </div>
+      {!preview && (
+        <div className="paste-target" contentEditable suppressContentEditableWarning inputMode="none" aria-label="Paste a screenshot here">
+          Long-press here and choose Paste
+        </div>
+      )}
       {preview ? (
         <>
           <img className="photo-preview" src={preview.dataUrl} alt="Lead sheet to read" />
@@ -168,6 +174,7 @@ function TapTab({ append }: { append: (line: string) => void }) {
   const [quality, setQuality] = useState("maj7");
   const [bass, setBass] = useState<number | null>(null);
   const [bars, setBars] = useState<string[][]>([[]]);
+  const [section, setSection] = useState("");
   const symbol = `${pcToName(root)}${quality}${bass !== null && bass !== root ? `/${pcToName(bass)}` : ""}`;
   const valid = parseChord(symbol) !== null;
   const current = bars[bars.length - 1]!;
@@ -214,7 +221,10 @@ function TapTab({ append }: { append: (line: string) => void }) {
       </div>
       <div className="tap-actions">
         <button className="btn primary" onClick={commit}>Add line to chart</button>
-        <button className="btn" onClick={() => { const l = prompt("Section name (e.g. A, B, Bridge)"); if (l) append(`[${l}]`); }}>+ Section</button>
+      </div>
+      <div className="tap-actions">
+        <input className="text-input" value={section} onChange={(e) => setSection(e.target.value)} placeholder="Section name (A, B, Bridge)" aria-label="Section name" />
+        <button className="btn" onClick={() => { if (section.trim()) { append(`[${section.trim()}]`); setSection(""); } }} disabled={!section.trim()}>+ Section</button>
       </div>
     </div>
   );
