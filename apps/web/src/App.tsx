@@ -6,6 +6,7 @@ import {
   EXAMPLE_CHARTS,
   FEELS,
   noteGuide,
+  parseKey,
   parseChartText,
   parseChord,
   resolveChoice,
@@ -16,12 +17,12 @@ import {
   type ScaleOverrides,
   type Track,
 } from "@jcp/core";
-import { engine, type MelodyNow } from "./audio/engine";
+import { engine, type BackingState, type MelodyNow } from "./audio/engine";
 import { SOUNDS, type SoundId } from "./audio/sounds";
 import { ChartInput } from "./components/ChartInput";
 import { ChartView } from "./components/ChartView";
 import { ImprovPanel, type ImprovSettings, type MelodyReadout } from "./components/ImprovPanel";
-import { Sheet, useSheetHighlight, type NoteContext } from "./components/Sheet";
+import { Sheet, useSheetHighlight, type NoteContext, type SheetLayout } from "./components/Sheet";
 import { ScalePicker, type OverrideScope } from "./components/ScalePicker";
 import { Transport } from "./components/Transport";
 import { usePersistentState } from "./lib/usePersistentState";
@@ -39,7 +40,12 @@ export default function App() {
   const chartId = chart.title ?? "untitled";
   const timing = useMemo(() => barTimeline(chart).timing, [chart]);
   const hasMelody = useMemo(() => chart.sections.some((s) => s.bars.some((b) => b.melody?.length)), [chart]);
+  const musicKey = useMemo(() => parseKey(chart.key), [chart.key]);
   const [mode, setMode] = usePersistentState<Mode>("mode", "practice");
+  const [sheetLayout, setSheetLayout] = usePersistentState<SheetLayout>("sheetLayout", "follow");
+  const [pageKeys, setPageKeys] = usePersistentState("pageKeys", false);
+  const [backing, setBacking] = usePersistentState<"real" | "synth">("backing", "real");
+  const [backingState, setBackingState] = useState<BackingState>("synth");
   const [showDegrees, setShowDegrees] = usePersistentState("showDegrees", true);
   const [leadSound, setLeadSound] = usePersistentState<SoundId>("leadSound", "soft");
   const [melodySound, setMelodySound] = usePersistentState<SoundId>("melodySound", "sax");
@@ -77,6 +83,8 @@ export default function App() {
   const [melodyNow, setMelodyNow] = useState<MelodyNow | null>(null);
   useEffect(() => engine.onPosition(setBeat), []);
   useEffect(() => engine.onMelody(setMelodyNow), []);
+  useEffect(() => engine.onBacking(setBackingState), []);
+  useEffect(() => engine.setBacking(backing), [backing]);
   useEffect(() => engine.setSound("lead", leadSound), [leadSound]);
   useEffect(() => engine.setSound("melody", melodySound), [melodySound]);
   useEffect(() => {
@@ -142,9 +150,9 @@ export default function App() {
   const focusChoice = focusSlot ? choiceFor(focusSlot.barIndex, focusSlot.slotIndex, focusSlot.symbol) : undefined;
   // Memoized so the keyboard only re-renders when the chord (or settings) change, not every beat.
   const guide = useMemo(
-    () => (focusChord ? noteGuide(focusChord, improv.level, focusChoice) : null),
+    () => (focusChord ? noteGuide(focusChord, improv.level, focusChoice, musicKey) : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [focusSlot?.symbol, focusSlot?.barIndex, focusSlot?.slotIndex, improv.level, focusChoice?.scaleId, focusChoice?.root],
+    [focusSlot?.symbol, focusSlot?.barIndex, focusSlot?.slotIndex, improv.level, focusChoice?.scaleId, focusChoice?.root, musicKey],
   );
 
   /** A melody pitch described against the chord (and chosen scale) at that moment. */
@@ -154,11 +162,11 @@ export default function App() {
       const slot = t ? slotAtBeat(slots, t.startBeat + beatInBar) : undefined;
       const chord = slot ? parseChord(slot.symbol) : null;
       if (!slot || !chord) return null;
-      const g = noteGuide(chord, "scale", resolveChoice(overrides, slot.barIndex, slot.slotIndex, slot.symbol));
+      const g = noteGuide(chord, "scale", resolveChoice(overrides, slot.barIndex, slot.slotIndex, slot.symbol), musicKey);
       const n = g.notes[midi % 12]!;
       return { degree: n.degree, role: n.role };
     },
-    [timing, slots, overrides],
+    [timing, slots, overrides, musicKey],
   );
 
   const melodyReadout: MelodyReadout | null = useMemo(() => {
@@ -185,7 +193,15 @@ export default function App() {
   }, [mode, melodyReadout, improv.octave, improv.octaves]);
 
   const sheetScroll = useRef<HTMLElement>(null);
-  useSheetHighlight(sheetScroll, melodyNow?.ids ?? null, playing ? (playingSlot?.barIndex ?? -1) : -1, mode === "spectate");
+  const [sheetDrawn, setSheetDrawn] = useState(0);
+  const onSheetDraw = useCallback(() => setSheetDrawn((n) => n + 1), []);
+  useSheetHighlight(
+    sheetScroll,
+    melodyNow?.ids ?? null,
+    playing ? (playingSlot?.barIndex ?? -1) : -1,
+    mode === "spectate" && sheetLayout === "follow",
+    sheetDrawn,
+  );
 
   const applyOverride = (bar: number, slot: number, symbol: string, choice: ScaleChoice | null, scope: OverrideScope) => {
     const next: ScaleOverrides = { bySlot: { ...overrides.bySlot }, bySymbol: { ...overrides.bySymbol } };
@@ -252,6 +268,16 @@ export default function App() {
       ) : (
         <main className="scroll sheet-scroll" ref={sheetScroll}>
           <div className="sheet-tools">
+            <div className="segmented small" role="group" aria-label="Sheet view">
+              <button className={sheetLayout === "follow" ? "on" : ""} onClick={() => setSheetLayout("follow")}>Follow</button>
+              <button className={sheetLayout === "page" ? "on" : ""} onClick={() => setSheetLayout("page")}>Full page</button>
+            </div>
+            {sheetLayout === "page" && (
+              <label className="toggle">
+                <input type="checkbox" checked={pageKeys} onChange={(e) => setPageKeys(e.target.checked)} />
+                Piano
+              </label>
+            )}
             <label className="toggle">
               <input type="checkbox" checked={showDegrees} onChange={(e) => setShowDegrees(e.target.checked)} />
               Degrees under notes
@@ -282,7 +308,7 @@ export default function App() {
               </span>
             </p>
           )}
-          <Sheet chart={chart} contextFor={contextFor} showDegrees={showDegrees} />
+          <Sheet chart={chart} contextFor={contextFor} showDegrees={showDegrees} layout={sheetLayout} onDraw={onSheetDraw} />
         </main>
       )}
 
@@ -304,6 +330,9 @@ export default function App() {
           hasMelody={hasMelody}
           melodySound={melodySound}
           setMelodySound={setMelodySound}
+          backing={backing}
+          setBacking={setBacking}
+          backingState={backingState}
         />
         {!showEditor && <ImprovPanel
           settings={improv}
@@ -319,11 +348,13 @@ export default function App() {
           leadSound={leadSound}
           setLeadSound={setLeadSound}
           compact={mode === "spectate" && !showEditor}
+          hideKeyboard={mode === "spectate" && sheetLayout === "page" && !pageKeys}
         />}
       </div>
 
       {pickerSlot && pickerChord && (
         <ScalePicker
+          musicKey={musicKey}
           slot={pickerSlot}
           chord={pickerChord}
           current={choiceFor(pickerSlot.barIndex, pickerSlot.slotIndex, pickerSlot.symbol)}

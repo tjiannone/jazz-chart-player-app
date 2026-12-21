@@ -6,7 +6,7 @@ const blues = parseChartText(EXAMPLE_CHARTS[0]!.text).chart;
 describe("arrange", () => {
   it.each(FEELS.map((f) => f.id))("produces bass, piano and drums for %s", (feel) => {
     const a = arrange(blues, { feel });
-    expect(a.totalBeats).toBe(48);
+    expect(a.totalBeats).toBe(49); // 12 bars + 1 beat of pickup
     for (const track of ["bass", "piano", "drums"] as const) {
       expect(a.events.some((e) => e.track === track)).toBe(true);
     }

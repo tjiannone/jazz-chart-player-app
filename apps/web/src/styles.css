@@ -397,3 +397,14 @@ input[type="range"] { accent-color: var(--accent); }
 .spinner { width: 18px; height: 18px; border-radius: 50%; border: 3px solid var(--line); border-top-color: var(--accent); animation: spin 0.9s linear infinite; flex: none; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 3s; } }
+
+/* --- pickup bar, full-page sheet --- */
+.bar.pickup { grid-column: 1 / -1; width: 25%; border-left: none; opacity: 0.9; }
+.bar.pickup .bar-num { font-style: italic; }
+.bar.pickup .chord { color: var(--muted); font-size: 0.8rem; }
+.notation.page { overflow: hidden; padding: 10px 4px; }
+.notation.page .notation-inner { will-change: transform; }
+.sheet-tools .segmented { flex: none; }
+.segmented button { white-space: nowrap; }
+/* Keep the chord / melody-note line a steady height so the sheet above doesn't jump. */
+.improv-head { min-height: 46px; }

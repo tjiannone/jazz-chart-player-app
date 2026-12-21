@@ -19,6 +19,9 @@ interface Props {
   hasMelody: boolean;
   melodySound: SoundId;
   setMelodySound: (s: SoundId) => void;
+  backing: "real" | "synth";
+  setBacking: (b: "real" | "synth") => void;
+  backingState: "real" | "loading" | "synth";
 }
 
 const clampTempo = (n: number) => Math.max(30, Math.min(360, Math.round(n)));
@@ -107,6 +110,14 @@ export function Transport(p: Props) {
                 </button>
               ))}
             </div>
+            <label className="inline-field">
+              Piano &amp; bass
+              <select value={p.backing} onChange={(e) => p.setBacking(e.target.value as "real" | "synth")}>
+                <option value="real">Recorded</option>
+                <option value="synth">Synth</option>
+              </select>
+              {p.backing === "real" && p.backingState === "loading" && <span className="hint">loading…</span>}
+            </label>
             {p.hasMelody && (
               <label className="inline-field">
                 Melody sound

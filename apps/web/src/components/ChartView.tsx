@@ -41,8 +41,8 @@ export function ChartView({ chart, playingBar, focusKey, overrides, onSelect }: 
             {section.bars.map((bar) => {
               const index = barIndex++;
               return (
-                <div key={index} data-bar={index} className={`bar ${index === playingBar ? "playing" : ""} ${bar.chords.length === 2 ? "multi" : bar.chords.length > 2 ? "multi multi3" : ""}`}>
-                  <span className="bar-num">{index + 1}</span>
+                <div key={index} data-bar={index} className={`bar ${index === playingBar ? "playing" : ""} ${bar.pickup ? "pickup" : ""} ${bar.chords.length === 2 ? "multi" : bar.chords.length > 2 ? "multi multi3" : ""}`}>
+                  <span className="bar-num">{bar.pickup ? "pickup" : timing[index]!.number}</span>
                   {bar.chords.map((c, ci) => {
                     const key = slotKey(index, ci);
                     const custom = overrides.bySlot[key] || overrides.bySymbol[c.symbol];

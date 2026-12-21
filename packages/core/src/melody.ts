@@ -26,7 +26,7 @@ export function parsePitch(p: string): ParsedPitch | null {
  *   "G4 A4 Bb4 C5"          four notes sharing the bar evenly
  *   "D5:3 r"                 durations in beats after ":", "r" is a rest
  *   "Eb5:1.5 D5:0.5 C5:2~"   "~" ties into the next note (same pitch)
- * Fractions also work: "C5:1/2".
+ *   "C5:1/3 D5:1/3 E5:1/3"   fractions for triplets (three eighth-note triplets = 1 beat)
  */
 export function parseMelodyBar(text: string, beatsPerBar: number, warn: (msg: string) => void): MelodyNote[] {
   const tokens = text.split(/\s+/).filter(Boolean);
@@ -42,6 +42,8 @@ export function parseMelodyBar(text: string, beatsPerBar: number, warn: (msg: st
     if (m[2]) {
       const [a, b] = m[2].split("/");
       beats = b ? Number(a) / Number(b) : Number(a);
+      // "0.333" typed by hand (or by a model) means a third.
+      if (Math.abs(snapBeats(beats) - beats) < 0.005) beats = snapBeats(beats);
     }
     parsed.push({ pitch: m[1]!.toLowerCase() === "r" ? null : m[1]!, beats, tie: !!m[3] });
   }
@@ -59,8 +61,20 @@ export function parseMelodyBar(text: string, beatsPerBar: number, warn: (msg: st
   return notes;
 }
 
+/** Beats as text: decimals where exact ("1.5"), fractions for triplet values ("1/3", "2/3"). */
 export function fmtBeats(b: number): string {
-  return String(Math.round(b * 1000) / 1000);
+  const dec = Math.round(b * 1000) / 1000;
+  if (Math.abs(dec - b) < 1e-9) return String(dec);
+  for (const d of [3, 6, 12]) {
+    const n = Math.round(b * d);
+    if (Math.abs(n / d - b) < 1e-6) return `${n}/${d}`;
+  }
+  return String(dec);
+}
+
+/** Snap a length to the grid of sixteenths and triplets (1/12 of a beat), exactly. */
+export function snapBeats(b: number): number {
+  return Math.round(b * 12) / 12;
 }
 
 /** Write a bar of melody back to text, keeping it parseable to the same notes. */

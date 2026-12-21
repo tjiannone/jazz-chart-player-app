@@ -28,6 +28,9 @@ export interface Bar {
   chords: ChordSlot[];
   /** Optional melody for this bar. */
   melody?: MelodyNote[];
+  /** A pickup (anacrusis): a short bar before bar 1. Only ever the chart's first bar.
+   *  It plays once, over the end of the count-in, and is not part of the looped form. */
+  pickup?: boolean;
 }
 
 export interface Section {
@@ -109,4 +112,7 @@ export interface BarTiming {
   sectionLabel?: string;
   startBeat: number;
   beats: number;
+  /** Bar number as a musician counts it: 0 for a pickup, then 1, 2, 3... */
+  number: number;
+  pickup?: boolean;
 }

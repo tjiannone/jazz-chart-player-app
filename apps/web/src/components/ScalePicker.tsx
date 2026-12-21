@@ -8,6 +8,7 @@ import {
   suggestedScales,
   type ChordSlotInfo,
   type ParsedChord,
+  type ParsedKey,
   type ScaleChoice,
   type ScaleDef,
   type ScaleId,
@@ -18,6 +19,8 @@ export type OverrideScope = "slot" | "symbol";
 interface Props {
   slot: ChordSlotInfo;
   chord: ParsedChord;
+  /** The tune's key, so chords in the key are offered the key's own scale first. */
+  musicKey?: ParsedKey | null;
   current?: ScaleChoice;
   currentScope?: OverrideScope;
   onApply: (choice: ScaleChoice | null, scope: OverrideScope) => void;
@@ -28,13 +31,13 @@ interface Props {
 const GROUP_ORDER: ScaleDef["group"][] = ["Major", "Minor", "Dominant", "Diminished & symmetric", "Pentatonic & blues", "Bebop"];
 
 /** Friendly picker for "what scale do I want to play over this chord?" */
-export function ScalePicker({ slot, chord, current, currentScope, onApply, onPreview, onClose }: Props) {
+export function ScalePicker({ slot, chord, musicKey, current, currentScope, onApply, onPreview, onClose }: Props) {
   const [scope, setScope] = useState<OverrideScope>(currentScope ?? "symbol");
   const [root, setRoot] = useState<number>(current?.root ?? chord.root);
   const [showAll, setShowAll] = useState(false);
-  const auto = defaultScaleFor(chord);
+  const auto = defaultScaleFor(chord, musicKey);
   const selected = current?.scaleId ?? auto;
-  const suggestions = suggestedScales(chord);
+  const suggestions = suggestedScales(chord, musicKey);
 
   const notesOf = (s: ScaleDef) => s.intervals.map((i) => pcToName(mod12(root + i))).join(" ");
   const preview = (s: ScaleDef) => {
@@ -69,7 +72,7 @@ export function ScalePicker({ slot, chord, current, currentScope, onApply, onPre
               Scale for <strong>{slot.symbol}</strong>
             </div>
             <div className="sheet-sub">
-              Bar {slot.barIndex + 1} · now: {getScale(selected).name}
+              {slot.barNumber === 0 ? "Pickup" : `Bar ${slot.barNumber}`} · now: {getScale(selected).name}
               {current?.root !== undefined && ` on ${pcToName(current.root)}`}
             </div>
           </div>
@@ -84,7 +87,7 @@ export function ScalePicker({ slot, chord, current, currentScope, onApply, onPre
               Every {slot.symbol}
             </button>
             <button className={scope === "slot" ? "on" : ""} onClick={() => setScope("slot")}>
-              Only bar {slot.barIndex + 1}
+              Only {slot.barNumber === 0 ? "the pickup" : `bar ${slot.barNumber}`}
             </button>
           </div>
           <label className="inline-field">

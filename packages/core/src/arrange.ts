@@ -45,8 +45,11 @@ export interface Arrangement {
   countIn: DrumEvent[];
   countInBeats: number;
   timing: BarTiming[];
+  /** Length of everything in `events`, pickup included. */
   totalBeats: number;
   beatsPerBar: number;
+  /** Beats of pickup at the start of `events` (0 if none). The loop restarts after it. */
+  pickupBeats: number;
 }
 
 interface BeatInfo {
@@ -65,9 +68,14 @@ export function arrange(chart: Chart, options: ArrangeOptions): Arrangement {
   const beatsPerBar = chart.timeSignature.beats;
   const { bars, timing, totalBeats } = barTimeline(chart);
 
-  // Expand to a per-beat grid.
+  // A pickup is melody only: the rhythm section plays the form, which starts after it.
+  const pickupBeats = bars[0]?.pickup ? timing[0]!.beats : 0;
+  const formBars = pickupBeats ? bars.slice(1) : bars;
+  const formTiming = pickupBeats ? timing.slice(1).map((t) => ({ ...t, startBeat: t.startBeat - pickupBeats })) : timing;
+
+  // Expand the form to a per-beat grid.
   const grid: BeatInfo[] = [];
-  bars.forEach((bar, barIndex) => {
+  formBars.forEach((bar, barIndex) => {
     let beatInBar = 0;
     for (const slot of bar.chords) {
       const chord = isNoChord(slot.symbol) ? null : parseChord(slot.symbol);
@@ -77,14 +85,15 @@ export function arrange(chart: Chart, options: ArrangeOptions): Arrangement {
     }
   });
 
-  const ctx: Ctx = { grid, timing, beatsPerBar, swing, rng, totalBeats };
+  const ctx: Ctx = { grid, timing: formTiming, beatsPerBar, swing, rng, totalBeats: totalBeats - pickupBeats };
   const events: PerformanceEvent[] = [];
   if (grid.length > 0) {
     events.push(...bassLine(ctx, feel.id));
     events.push(...pianoComp(ctx, feel.id));
     events.push(...drums(ctx, feel.id));
-    events.push(...melodyEvents(ctx, bars));
+    for (const e of events) e.time += pickupBeats;
   }
+  events.push(...melodyEvents(ctx, bars, timing, pickupBeats));
   events.sort((a, b) => a.time - b.time);
 
   const countInBars = options.countInBars ?? 1;
@@ -97,7 +106,7 @@ export function arrange(chart: Chart, options: ArrangeOptions): Arrangement {
     }
   }
 
-  return { events, countIn, countInBeats: countInBars * beatsPerBar, timing, totalBeats, beatsPerBar };
+  return { events, countIn, countInBeats: countInBars * beatsPerBar, timing, totalBeats, beatsPerBar, pickupBeats };
 }
 
 // ---------------------------------------------------------------------------
@@ -318,13 +327,15 @@ function pianoComp(ctx: Ctx, feel: FeelId): NoteEvent[] {
 // --- Melody -------------------------------------------------------------
 
 /** Melody notes as played: swing applied to off-beat 8ths, tied notes merged. */
-function melodyEvents(ctx: Ctx, bars: Bar[]): MelodyEvent[] {
+function melodyEvents(ctx: Ctx, bars: Bar[], timing: BarTiming[], pickupBeats: number): MelodyEvent[] {
+  // Swing is felt against the form's beats, so measure from the first full bar.
+  const swung = (t: number) => sw(ctx, t - pickupBeats) + pickupBeats;
   const out: MelodyEvent[] = [];
   // The note still sounding because the previous one was tied into it.
   let tied: { event: MelodyEvent; endStraight: number } | null = null;
 
   bars.forEach((bar, barIndex) => {
-    let pos = ctx.timing[barIndex]!.startBeat;
+    let pos = timing[barIndex]!.startBeat;
     if (!bar.melody) {
       tied = null;
       return;
@@ -342,16 +353,16 @@ function melodyEvents(ctx: Ctx, bars: Bar[]): MelodyEvent[] {
       if (t && t.event.midi === pitch.midi && Math.abs(t.endStraight - start) < 1e-6) {
         t.event.ids.push(id);
         t.endStraight = pos;
-        t.event.duration = sw(ctx, pos) - t.event.time;
+        t.event.duration = swung(pos) - t.event.time;
         tied = note.tie ? t : null;
         return;
       }
-      const time = sw(ctx, start);
-      const onBeat = Math.abs(start - Math.round(start)) < 1e-6;
+      const time = swung(start);
+      const onBeat = Math.abs(start - pickupBeats - Math.round(start - pickupBeats)) < 1e-6;
       const event: MelodyEvent = {
         track: "melody",
         time,
-        duration: sw(ctx, pos) - time,
+        duration: swung(pos) - time,
         midi: pitch.midi,
         velocity: onBeat ? 0.8 : 0.72,
         ids: [id],

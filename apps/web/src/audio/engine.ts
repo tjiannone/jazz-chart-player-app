@@ -25,6 +25,13 @@ export class Engine {
   private melodyListeners = new Set<(now: MelodyNow | null) => void>();
   private melodyNow: MelodyNow | null = null;
   private sounds: { lead: SoundId; melody: SoundId } = { lead: "soft", melody: "sax" };
+  private sampled: Sampled | null = null;
+  private samplesLoading = false;
+  private backingListeners = new Set<(state: BackingState) => void>();
+  /** "real": recorded piano and double bass (once loaded). "synth": the built-in synths. */
+  backing: "real" | "synth" = "real";
+  /** Beats between the transport's zero and the chart's first beat (pickup included). */
+  private chartOffset = 0;
   readonly mute: Record<Track, boolean> = { bass: false, piano: false, drums: false, melody: false };
 
   /** Must be called from a user gesture (tap) to unlock audio on phones. */
@@ -35,6 +42,48 @@ export class Engine {
     // (Tone's default is 100 ms, which you'd hear as lag if it applied to live notes.)
     Tone.getContext().lookAhead = 0.05;
     this.rig = createRig(this.sounds);
+    if (this.backing === "real") this.loadSamples();
+  }
+
+  /** Switch the piano and bass between recorded samples and synths. */
+  setBacking(mode: "real" | "synth"): void {
+    this.backing = mode;
+    if (mode === "real" && this.rig) this.loadSamples();
+    this.emitBacking();
+  }
+
+  get backingState(): BackingState {
+    if (this.backing === "synth") return "synth";
+    return this.sampled ? "real" : this.samplesLoading ? "loading" : "synth";
+  }
+
+  onBacking(fn: (state: BackingState) => void): () => void {
+    this.backingListeners.add(fn);
+    return () => this.backingListeners.delete(fn);
+  }
+
+  private emitBacking(): void {
+    this.backingListeners.forEach((fn) => fn(this.backingState));
+  }
+
+  /** Fetch the recorded instruments in the background; synths play until they're ready. */
+  private loadSamples(): void {
+    if (this.sampled || this.samplesLoading || !this.rig) return;
+    this.samplesLoading = true;
+    this.emitBacking();
+    loadSampled(this.rig.volumes).then(
+      (s) => {
+        this.sampled = s;
+        this.samplesLoading = false;
+        this.emitBacking();
+      },
+      () => {
+        // Offline or blocked: stay on the synths.
+        this.samplesLoading = false;
+        this.backing = "synth";
+        this.emitBacking();
+      },
+    );
   }
 
   /** Choose the instrument sound for your keyboard ("lead") or the chart's melody. */
@@ -81,16 +130,21 @@ export class Engine {
     this.clearScheduled();
     const ppq = transport.PPQ;
     const ticks = (beats: number) => `${Math.round(beats * ppq)}i`;
-    const offset = arrangement.countInBeats;
+    // A pickup is played over the end of the count-in ("1, 2, 3, pick-up"), or on
+    // its own when the count-in is shorter. The loop then repeats the form only.
+    const lead = Math.max(arrangement.countInBeats, arrangement.pickupBeats);
+    const offset = lead - arrangement.pickupBeats;
+    const clickShift = lead - arrangement.countInBeats;
+    this.chartOffset = offset;
 
     for (const e of arrangement.countIn) {
-      this.scheduled.push(transport.schedule((time) => this.trigger(e, time, ticks), ticks(e.time)));
+      this.scheduled.push(transport.schedule((time) => this.trigger(e, time, ticks), ticks(e.time + clickShift)));
     }
     for (const e of arrangement.events) {
       this.scheduled.push(transport.schedule((time) => this.trigger(e, time, ticks), ticks(e.time + offset)));
     }
 
-    // Beat clock for the UI (bar highlight, improv keyboard).
+    // Beat clock for the UI (bar highlight, improv keyboard), in chart beats.
     this.scheduled.push(
       transport.scheduleRepeat(
         (time) => {
@@ -103,7 +157,7 @@ export class Engine {
     );
 
     transport.loop = loop;
-    transport.loopStart = ticks(offset);
+    transport.loopStart = ticks(lead);
     transport.loopEnd = ticks(offset + arrangement.totalBeats);
     transport.timeSignature = arrangement.beatsPerBar;
   }
@@ -111,7 +165,7 @@ export class Engine {
   play(fromBeat = 0): void {
     if (!this.arrangement) return;
     const transport = Tone.getTransport();
-    const start = fromBeat > 0 ? this.arrangement.countInBeats + fromBeat : 0;
+    const start = fromBeat > 0 ? this.chartOffset + fromBeat : 0;
     transport.ticks = Math.round(start * transport.PPQ);
     transport.start("+0.05");
   }
@@ -121,6 +175,8 @@ export class Engine {
     transport.stop();
     transport.ticks = 0;
     this.rig?.piano.releaseAll();
+    this.sampled?.piano.releaseAll();
+    this.sampled?.bass.releaseAll();
     this.rig?.melody.synth.releaseAll();
     this.positionListeners.forEach((fn) => fn(-1));
     this.emitMelody(null);
@@ -170,9 +226,49 @@ export class Engine {
       return;
     }
     const freqs = e.midi.map((m) => Tone.Frequency(m, "midi").toFrequency());
-    if (e.track === "bass") rig.bass.triggerAttackRelease(freqs[0]!, ticks(e.duration), time, e.velocity);
+    const real = this.backing === "real" ? this.sampled : null;
+    if (e.track === "bass") {
+      if (real) real.bass.triggerAttackRelease(freqs[0]!, ticks(e.duration), time, e.velocity);
+      else rig.bass.triggerAttackRelease(freqs[0]!, ticks(e.duration), time, e.velocity);
+    } else if (real) real.piano.triggerAttackRelease(freqs, ticks(e.duration), time, e.velocity);
     else rig.piano.triggerAttackRelease(freqs, ticks(e.duration), time, e.velocity);
   }
+}
+
+export type BackingState = "real" | "loading" | "synth";
+
+interface Sampled {
+  piano: Tone.Sampler;
+  bass: Tone.Sampler;
+}
+
+/** MIDI numbers of the recorded notes (files are named by MIDI number); the sampler
+ *  re-pitches the nearest recording for the notes in between. */
+const PIANO_NOTES = [21, 25, 29, 33, 37, 41, 45, 49, 53, 57, 61, 65, 69, 73, 77, 81, 85, 89, 93, 97, 101, 105];
+const BASS_NOTES = [28, 30, 31, 34, 36, 38, 40, 42, 44, 45, 49, 52, 56, 59];
+
+/**
+ * Recorded instruments from VSCO-2 Community Edition (CC0): upright piano
+ * (sampled by Simon Dalzell, Ivy Audio) and solo double bass, pizzicato.
+ * See public/samples/README.md.
+ */
+function loadSampled(volumes: Rig["volumes"]): Promise<Sampled> {
+  const urls = (notes: number[]) => Object.fromEntries(notes.map((n) => [Tone.Frequency(n, "midi").toNote(), `${n}.wav`]));
+  const load = (dir: string, notes: number[], release: number, out: Tone.Volume, gainDb: number) =>
+    new Promise<Tone.Sampler>((resolve, reject) => {
+      const trim = new Tone.Volume(gainDb).connect(out);
+      const sampler: Tone.Sampler = new Tone.Sampler({
+        urls: urls(notes),
+        baseUrl: `./samples/${dir}/`,
+        release,
+        onload: () => resolve(sampler),
+        onerror: (e) => reject(e),
+      }).connect(trim);
+    });
+  return Promise.all([
+    load("piano", PIANO_NOTES, 0.5, volumes.piano, 6),
+    load("bass", BASS_NOTES, 0.12, volumes.bass, 4),
+  ]).then(([piano, bass]) => ({ piano, bass }));
 }
 
 interface Rig {

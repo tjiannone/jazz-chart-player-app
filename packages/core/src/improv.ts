@@ -1,3 +1,4 @@
+import { inKeyScale, type ParsedKey } from "./key";
 import { mod12 } from "./notes";
 import type { ParsedChord, PitchClass } from "./types";
 
@@ -82,13 +83,21 @@ export interface ScaleChoice {
 const has = (c: ParsedChord, n: number) => c.intervals.includes(n);
 
 /** The scale a jazz player would most likely reach for first. */
-export function defaultScaleFor(chord: ParsedChord): ScaleId {
-  return suggestedScales(chord)[0]!;
+export function defaultScaleFor(chord: ParsedChord, key?: ParsedKey | null): ScaleId {
+  return suggestedScales(chord, key)[0]!;
 }
 
 /** Ranked scale suggestions for a chord: the first is the default, the rest are
  *  good alternatives to show at the top of the picker. */
-export function suggestedScales(chord: ParsedChord): ScaleId[] {
+export function suggestedScales(chord: ParsedChord, key?: ParsedKey | null): ScaleId[] {
+  const byChord = scalesByChordType(chord);
+  // A chord that belongs to the tune's key takes the key's own scale first.
+  const diatonic = inKeyScale(chord, key);
+  return diatonic ? [diatonic, ...byChord.filter((s) => s !== diatonic)] : byChord;
+}
+
+/** Suggestions from the chord symbol alone, ignoring the key. */
+function scalesByChordType(chord: ParsedChord): ScaleId[] {
   const b9 = has(chord, 13), s9 = has(chord, 15), s11 = has(chord, 18), b13 = has(chord, 20), n13 = has(chord, 21);
   const b5 = has(chord, 6), s5 = has(chord, 8);
   switch (chord.family) {
@@ -150,8 +159,8 @@ export interface NoteGuide {
  * Build the guide for one chord at one level.
  * `choice` overrides the automatic scale (the user's own pick for this chord).
  */
-export function noteGuide(chord: ParsedChord, level: GuideLevel, choice?: ScaleChoice): NoteGuide {
-  const scale = getScale(choice?.scaleId ?? defaultScaleFor(chord));
+export function noteGuide(chord: ParsedChord, level: GuideLevel, choice?: ScaleChoice, key?: ParsedKey | null): NoteGuide {
+  const scale = getScale(choice?.scaleId ?? defaultScaleFor(chord, key));
   const scaleRoot = choice?.root ?? chord.root;
   const scalePcs = new Set(scale.intervals.map((i) => mod12(scaleRoot + i)));
 

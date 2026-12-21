@@ -43,6 +43,8 @@ interface Props {
   setLeadSound: (s: SoundId) => void;
   /** Spectate mode: shorter keyboard, settings folded away. */
   compact?: boolean;
+  /** Full-page sheet view: show only the chord / melody-note line. */
+  hideKeyboard?: boolean;
   onNoteOn: (midi: number) => void;
   onNoteOff: (midi: number) => void;
 }
@@ -60,6 +62,7 @@ export function ImprovPanel({
   leadSound,
   setLeadSound,
   compact,
+  hideKeyboard,
   onNoteOn,
   onNoteOff,
 }: Props) {
@@ -92,6 +95,8 @@ export function ImprovPanel({
         )}
       </div>
 
+      {!hideKeyboard && (
+        <>
       <div className="segmented levels" role="radiogroup" aria-label="How many notes to offer">
         {GUIDE_LEVELS.map((l, i) => (
           <button key={l.id} role="radio" aria-checked={i === levelIndex} title={l.description} className={i === levelIndex ? "on" : ""} onClick={() => set({ level: l.id })}>
@@ -149,6 +154,8 @@ export function ImprovPanel({
         <span className="role-scale">scale</span>
         <span className="role-avoid">avoid (passing)</span>
       </div>}
+        </>
+      )}
     </div>
   );
 }

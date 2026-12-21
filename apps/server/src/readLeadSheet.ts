@@ -8,6 +8,9 @@ const ChartSchema = z.object({
   composer: z.string().nullable(),
   key: z.string().nullable(),
   time_signature: z.object({ beats: z.number().int(), unit: z.number().int() }),
+  /** Length of a pickup bar before bar 1, in beats; 0 when there is none. */
+  pickup_beats: z.number(),
+  pickup_melody: z.array(z.object({ pitch: z.string().nullable(), beats: z.number(), tie: z.boolean() })),
   sections: z.array(
     z.object({
       label: z.string().nullable(),

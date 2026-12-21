@@ -34,6 +34,8 @@ export interface ChartParseResult {
  *       m| G4 A4 Bb4 C5 | D5:3 r |
  *     Notes are spelled pitches (C4 = middle C), ":beats" sets a length, "r" is a rest,
  *     "~" ties to the next note. Notes without lengths share the bar evenly.
+ *   - "pickup: 1" in the header makes the first bar a pickup (anacrusis) of that many
+ *     beats: a short bar before bar 1, usually "N.C." with a few melody notes.
  */
 export function parseChartText(text: string): ChartParseResult {
   const meta: Record<string, string> = {};
@@ -43,6 +45,8 @@ export function parseChartText(text: string): ChartParseResult {
   let current: Section | null = null;
   let lastBar: Bar | null = null;
   let lastLineBars: Bar[] = [];
+  let pickupBeats = 0;
+  let barCount = 0;
 
   const ensureSection = (label?: string): Section => {
     if (label !== undefined || !current) {
@@ -87,6 +91,12 @@ export function parseChartText(text: string): ChartParseResult {
         if (ts) timeSignature = { beats: Number(ts[1]), unit: Number(ts[2]) };
         else warnings.push(`Line ${lineNo + 1}: couldn't read time signature "${value}"`);
       }
+      if (key === "pickup") {
+        const [a, b] = value.split("/");
+        const n = b ? Number(a) / Number(b) : Number(a);
+        if (n > 0 && barCount === 0) pickupBeats = Math.round(n * 1000) / 1000;
+        else if (!(n >= 0)) warnings.push(`Line ${lineNo + 1}: couldn't read pickup length "${value}" (use beats, e.g. 1 or 1.5)`);
+      }
       return;
     }
 
@@ -119,8 +129,23 @@ export function parseChartText(text: string): ChartParseResult {
         section.bars.push(copy);
         lastLineBars.push(copy);
         lastBar = copy;
+        barCount++;
         continue;
       }
+      if (barCount === 0 && pickupBeats > 0) {
+        barCount++;
+        if (pickupBeats >= timeSignature.beats) {
+          warnings.push(`Line ${lineNo + 1}: a pickup must be shorter than a full bar (${timeSignature.beats} beats)`);
+        } else {
+          const symbol = barText.split(/\s+/).find((t) => t !== "/" && t !== ".") ?? "N.C.";
+          if (!isNoChord(symbol) && !parseChord(symbol)) warnings.push(`Line ${lineNo + 1}: didn't recognise chord "${symbol}"`);
+          const pickup: Bar = { chords: [{ symbol: isNoChord(symbol) ? "N.C." : symbol, beats: pickupBeats }], pickup: true };
+          section.bars.push(pickup);
+          lastLineBars.push(pickup);
+          continue; // "%" and "/" never refer back to a pickup
+        }
+      }
+      barCount++;
       const bar = parseBar(barText, timeSignature.beats, lastBar, (msg) =>
         warnings.push(`Line ${lineNo + 1}: ${msg}`),
       );
@@ -200,14 +225,18 @@ export function chartToText(chart: Chart, extraMeta: Record<string, string | num
   if (chart.composer) out.push(`composer: ${chart.composer}`);
   if (chart.key) out.push(`key: ${chart.key}`);
   out.push(`time: ${chart.timeSignature.beats}/${chart.timeSignature.unit}`);
+  const pickup = pickupBeatsOf(chart);
+  if (pickup > 0) out.push(`pickup: ${Math.round(pickup * 1000) / 1000}`);
   for (const [k, v] of Object.entries(extraMeta)) out.push(`${k}: ${v}`);
   const beats = chart.timeSignature.beats;
 
   for (const section of chart.sections) {
     out.push("");
     if (section.label) out.push(`[${section.label}]`);
-    for (let i = 0; i < section.bars.length; i += 4) {
-      const rowBars = section.bars.slice(i, i + 4);
+    // A pickup gets a line of its own so the form still reads four bars to a line.
+    const lead = section.bars[0]?.pickup ? 1 : 0;
+    for (let i = 0; i < section.bars.length; i += i < lead ? lead : 4) {
+      const rowBars = section.bars.slice(i, i < lead ? lead : i + 4);
       out.push(`| ${rowBars.map((bar) => barToText(bar, beats)).join(" | ")} |`);
       if (rowBars.some((b) => b.melody?.length)) {
         out.push(`m| ${rowBars.map((b) => melodyBarToText(b.melody ?? [], b.chords.reduce((a, c) => a + c.beats, 0) || beats)).join(" | ")} |`);
@@ -218,6 +247,7 @@ export function chartToText(chart: Chart, extraMeta: Record<string, string | num
 }
 
 function barToText(bar: Bar, beatsPerBar: number): string {
+  if (bar.pickup) return bar.chords[0]?.symbol ?? "N.C.";
   const symbols = bar.chords.map((c) => c.symbol);
   const even = distribute(symbols, beatsPerBar);
   const isEven = even.length === bar.chords.length && even.every((c, i) => c.beats === bar.chords[i]!.beats);
@@ -226,10 +256,17 @@ function barToText(bar: Bar, beatsPerBar: number): string {
 }
 
 /** Flatten sections into a list of bars with their start beats. */
+/** Length in beats of the chart's pickup bar, or 0 if it has none. */
+export function pickupBeatsOf(chart: Chart): number {
+  const first = chart.sections[0]?.bars[0];
+  return first?.pickup ? first.chords.reduce((a, c) => a + c.beats, 0) : 0;
+}
+
 export function barTimeline(chart: Chart): { bars: Bar[]; timing: BarTiming[]; totalBeats: number } {
   const bars: Bar[] = [];
   const timing: BarTiming[] = [];
   let beat = 0;
+  const hasPickup = pickupBeatsOf(chart) > 0;
   for (const section of chart.sections) {
     section.bars.forEach((bar, i) => {
       const beats = bar.chords.reduce((a, c) => a + c.beats, 0) || chart.timeSignature.beats;
@@ -238,6 +275,8 @@ export function barTimeline(chart: Chart): { bars: Bar[]; timing: BarTiming[]; t
         sectionLabel: i === 0 ? section.label : undefined,
         startBeat: beat,
         beats,
+        number: bars.length + (hasPickup ? 0 : 1),
+        ...(bar.pickup ? { pickup: true } : {}),
       });
       bars.push(bar);
       beat += beats;
@@ -252,6 +291,8 @@ export interface ChordSlotInfo {
   symbol: string;
   startBeat: number;
   beats: number;
+  /** Bar number as a musician counts it (0 for a pickup). */
+  barNumber: number;
 }
 
 /** Every chord in the chart in order, with its absolute start beat. */
@@ -261,7 +302,7 @@ export function chordSlots(chart: Chart): ChordSlotInfo[] {
   bars.forEach((bar, barIndex) => {
     let beat = timing[barIndex]!.startBeat;
     bar.chords.forEach((c, slotIndex) => {
-      out.push({ barIndex, slotIndex, symbol: c.symbol, startBeat: beat, beats: c.beats });
+      out.push({ barIndex, slotIndex, symbol: c.symbol, startBeat: beat, beats: c.beats, barNumber: timing[barIndex]!.number });
       beat += c.beats;
     });
   });
