@@ -1,0 +1,127 @@
+{
+  "title": null,
+  "composer": null,
+  "key_signature": { "type": "flats", "count": 2 },
+  "time_signature": null,
+  "lines": [
+    { "bars": [
+      { "repeat_start": false, "ending": null, "section": null,
+        "chords": [ { "symbol": "EbΔ7", "beats": 4 } ],
+        "acc_count": 0,
+        "notes": [
+          { "pos": "above purple", "acc": "none", "beats": 2, "tie": false },
+          { "pos": "on purple", "acc": "none", "beats": 1, "tie": false },
+          { "pos": "blue-purple", "acc": "none", "beats": 1, "tie": false }
+        ],
+        "bar_end": "single" },
+      { "repeat_start": false, "ending": null, "section": null,
+        "chords": [ { "symbol": "E°7", "beats": 4 } ],
+        "acc_count": 1,
+        "notes": [
+          { "pos": "blue-purple", "acc": "natural", "beats": 1.5, "tie": false },
+          { "pos": "above purple", "acc": "none", "beats": 0.5, "tie": false },
+          { "pos": "above ledger 1", "acc": "none", "beats": 2, "tie": false }
+        ],
+        "bar_end": "single" },
+      { "repeat_start": false, "ending": null, "section": null,
+        "chords": [ { "symbol": "BbΔ7", "beats": 4 } ],
+        "acc_count": 0,
+        "notes": [
+          { "pos": "ledger above 1", "acc": "none", "beats": 1, "tie": false },
+          { "pos": "on purple", "acc": "none", "beats": 1, "tie": false },
+          { "pos": "on blue", "acc": "none", "beats": 2, "tie": false }
+        ],
+        "bar_end": "single" },
+      { "repeat_start": false, "ending": null, "section": null,
+        "chords": [ { "symbol": "G7#5", "beats": 4 } ],
+        "acc_count": 2,
+        "notes": [
+          { "pos": "on blue", "acc": "sharp", "beats": 2, "tie": false },
+          { "pos": "on green", "acc": "natural", "beats": 2, "tie": false }
+        ],
+        "bar_end": "single" }
+    ] },
+    { "bars": [
+      { "repeat_start": false, "ending": null, "section": null,
+        "chords": [ { "symbol": "Cm7", "beats": 4 } ],
+        "acc_count": 0,
+        "notes": [
+          { "pos": "green-blue", "acc": "none", "beats": 0.5, "tie": false },
+          { "pos": "on blue", "acc": "none", "beats": 0.5, "tie": false },
+          { "pos": "blue-purple", "acc": "none", "beats": 0.5, "tie": false },
+          { "pos": "above purple", "acc": "none", "beats": 0.5, "tie": false },
+          { "pos": "on purple", "acc": "none", "beats": 2, "tie": false }
+        ],
+        "bar_end": "single" },
+      { "repeat_start": false, "ending": null, "section": null,
+        "chords": [ { "symbol": "F7b9", "beats": 4 } ],
+        "acc_count": 1,
+        "notes": [
+          { "pos": "on orange", "acc": "flat", "beats": 1, "tie": false },
+          { "pos": "orange-green", "acc": "none", "beats": 1, "tie": false },
+          { "pos": "green-blue", "acc": "none", "beats": 1, "tie": false },
+          { "pos": "blue-purple", "acc": "none", "beats": 1, "tie": false }
+        ],
+        "bar_end": "single" },
+      { "repeat_start": false, "ending": null, "section": null,
+        "chords": [ { "symbol": "Dø7", "beats": 4 } ],
+        "acc_count": 1,
+        "notes": [
+          { "pos": "on blue", "acc": "none", "beats": 1.5, "tie": false },
+          { "pos": "green-blue", "acc": "none", "beats": 0.5, "tie": false },
+          { "pos": "orange-green", "acc": "flat", "beats": 2, "tie": true }
+        ],
+        "bar_end": "single" },
+      { "repeat_start": false, "ending": null, "section": null,
+        "chords": [ { "symbol": "G7", "beats": 4 } ],
+        "acc_count": 1,
+        "notes": [
+          { "pos": "orange-green", "acc": "flat", "beats": 2, "tie": false },
+          { "pos": "on orange", "acc": "none", "beats": 1, "tie": false },
+          { "pos": "red-orange", "acc": "none", "beats": 1, "tie": false }
+        ],
+        "bar_end": "single" }
+    ] },
+    { "bars": [
+      { "repeat_start": false, "ending": null, "section": null,
+        "chords": [ { "symbol": "Cm7", "beats": 4 } ],
+        "acc_count": 0,
+        "notes": [
+          { "pos": "on red", "acc": "none", "beats": 1, "tie": false },
+          { "pos": "on orange", "acc": "none", "beats": 1, "tie": false },
+          { "pos": "on green", "acc": "none", "beats": 1, "tie": false },
+          { "pos": "on blue", "acc": "none", "beats": 1, "tie": false }
+        ],
+        "bar_end": "single" },
+      { "repeat_start": false, "ending": null, "section": null,
+        "chords": [ { "symbol": "F7", "beats": 4 } ],
+        "acc_count": 0,
+        "notes": [
+          { "pos": "green-blue", "acc": "none", "beats": 2, "tie": false },
+          { "pos": "orange-green", "acc": "none", "beats": 1, "tie": false },
+          { "pos": "red-orange", "acc": "none", "beats": 1, "tie": false }
+        ],
+        "bar_end": "single" },
+      { "repeat_start": false, "ending": null, "section": null,
+        "chords": [ { "symbol": "Bb6", "beats": 4 } ],
+        "acc_count": 0,
+        "notes": [
+          { "pos": "on green", "acc": "none", "beats": 4, "tie": true }
+        ],
+        "bar_end": "single" },
+      { "repeat_start": false, "ending": null, "section": null,
+        "chords": [ { "symbol": "Bb6", "beats": 4 } ],
+        "acc_count": 0,
+        "notes": [
+          { "pos": "on green", "acc": "none", "beats": 2, "tie": false },
+          { "pos": "rest", "acc": "none", "beats": 2, "tie": false }
+        ],
+        "bar_end": "single" }
+    ] }
+  ],
+  "uncertain": [
+    "Line 2 bar 2 and line 3 bar 2: the bottom half begins with one quarter note before the first bar line, which looks like a repeat of the last note of the top half (overlap at the cut); I counted it once so the bar has 4 beats.",
+    "Line 3 bar 3: the curve from the whole note into bar 4 is drawn over the blue line and is partly recoloured; read as a tie to the next bar's half note.",
+    "Line 3 bar 4: the last bar line could be a final bar line; it looks like a single thin line in the close-up."
+  ]
+}

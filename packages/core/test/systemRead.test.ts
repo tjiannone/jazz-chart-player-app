@@ -1,0 +1,231 @@
+import { describe, expect, it } from "vitest";
+import { barTimeline, buildChartFromLines, chartToText, expandRepeats, keyNameFor, mulberry32, pairNotes, parseChartText, parseChord, parsePosition, pickupBeatsOf, type Chart, type MeasuredLine } from "../src";
+
+import linesA from "./fixtures/lines-1-4.json";
+import linesB from "./fixtures/lines-5-7.json";
+import measuredJson from "./fixtures/measured-7-lines.json";
+import { TEST_TUNE } from "./fixtures/testTune";
+
+// The fixtures all come from one tune written for these tests: see fixtures/README.md.
+const measured = measuredJson as MeasuredLine[];
+/** The tune that was engraved, read and measured: what the reader should arrive at. */
+const tune = parseChartText(TEST_TUNE).chart;
+const pitchesIn = (chart: Chart) => barTimeline(chart).bars.map((b) => (b.melody ?? []).filter((n) => n.pitch).map((n) => n.pitch).join(" "));
+/** Chords by what they are, not how they are spelled: Em7b5 and Eø7 are the same chord. */
+const chordsIn = (chart: Chart) =>
+  barTimeline(chart).bars.map((b) =>
+    b.chords.map((c) => {
+      const p = parseChord(c.symbol);
+      return p ? `${p.root}:${p.intervals.join(",")}:${c.beats}` : `${c.symbol}:${c.beats}`;
+    }),
+  );
+
+describe("reading by line", () => {
+  it("maps coloured-line positions to staff steps", () => {
+    expect(parsePosition("on red")).toBe(0); // E4
+    expect(parsePosition("on green")).toBe(4); // B4
+    expect(parsePosition("green-blue")).toBe(5); // C5
+    expect(parsePosition("Blue-Purple")).toBe(7);
+    expect(parsePosition("between green and blue")).toBe(5);
+    expect(parsePosition("blue line")).toBe(6);
+    expect(parsePosition("above purple")).toBe(9); // G5
+    expect(parsePosition("ledger below 1")).toBe(-2); // middle C
+    expect(parsePosition("rest")).toBeNull();
+    expect(parsePosition("somewhere")).toBeNull();
+  });
+
+  it("names keys from signatures", () => {
+    expect(keyNameFor({ type: "flats", count: 2 }, "Bbmaj7")).toBe("Bb");
+    expect(keyNameFor({ type: "flats", count: 2 }, "Gm6")).toBe("G minor");
+    expect(keyNameFor({ type: "sharps", count: 1 }, "G")).toBe("G");
+    expect(keyNameFor({ type: "none", count: 0 }, "Am7")).toBe("A minor");
+  });
+
+  it("expands repeats and endings", () => {
+    const b = (o: Partial<{ repeatStart: boolean; repeatEnd: boolean; ending: number | null }> = {}) => ({ repeatStart: false, repeatEnd: false, ending: null, ...o });
+    expect(expandRepeats([b(), b(), b()])).toEqual([0, 1, 2]);
+    expect(expandRepeats([b({ repeatStart: true }), b({ repeatEnd: true }), b()])).toEqual([0, 1, 0, 1, 2]);
+    // |: 0 1 [1. 2 :| [2. 3 | 4
+    expect(expandRepeats([b({ repeatStart: true }), b(), b({ ending: 1, repeatEnd: true }), b({ ending: 2 }), b()])).toEqual([0, 1, 2, 0, 1, 3, 4]);
+    // A repeat with no start sign goes back to the top.
+    expect(expandRepeats([b(), b({ repeatEnd: true }), b()])).toEqual([0, 1, 0, 1, 2]);
+  });
+
+  it("builds a chart from real replies (two requests covering 7 lines)", () => {
+    const r = buildChartFromLines([linesA, linesB], { measured, linesPerReply: [4, 3] });
+    const { chart } = r;
+    expect(chart.key).toBe("Bb");
+    expect(chart.timeSignature).toEqual({ beats: 4, unit: 4 });
+    expect(pickupBeatsOf(chart)).toBe(1);
+    const { bars, timing } = barTimeline(chart);
+    expect(bars).toHaveLength(29); // pickup + 28
+    // The page prints maj7 as a triangle, m7b5 as a slashed circle and dim as a circle: all understood.
+    expect(r.unknownSymbols).toEqual([]);
+    expect(chordsIn(chart)).toEqual(chordsIn(tune));
+    const sym = (n: number) => bars[n]!.chords.map((c) => c.symbol).join(" ");
+    expect(sym(1)).toBe("Bbmaj7");
+    expect(sym(13)).toBe("Eø7 A7b9");
+    expect(sym(20)).toBe("G7#5");
+    // Key signature applied in code: the pickup on the middle line is Bb, not B.
+    expect(bars[0]!.melody).toEqual([{ pitch: "Bb4", beats: 1 }]);
+    // Natural signs cancel the key signature's Eb and Bb.
+    expect(bars[10]!.melody!.map((n) => n.pitch)).toEqual(["E5", "D5", "B4"]);
+    // A flat written once lasts the bar: the second A in the bar is still Ab.
+    expect(bars[6]!.melody!.map((n) => n.pitch)).toEqual(["Ab4", "Bb4", "Ab4"]);
+    // Quarter-note triplet, exact.
+    expect(bars[11]!.melody!.map((n) => n.beats)).toEqual([2 / 3, 2 / 3, 2 / 3, 2]);
+    // Ties, within a line.
+    expect(bars[23]!.melody!.at(-1)).toEqual({ pitch: "Ab4", beats: 2, tie: true });
+    // Every bar adds up.
+    bars.forEach((b, i) => {
+      if (b.melody) expect(b.melody.reduce((a, n) => a + n.beats, 0)).toBeCloseTo(timing[i]!.beats);
+    });
+    // Rhythms, rests and ties all match the tune.
+    expect(bars.map((b) => b.melody ?? [])).toEqual(barTimeline(tune).bars.map((b) => b.melody ?? []));
+    // And it survives the text format.
+    const again = parseChartText(chartToText(chart));
+    expect(again.warnings).toEqual([]);
+    expect(again.chart).toEqual(chart);
+  });
+
+  it("carries a chord over a bar with nothing written above it", () => {
+    const note = (pos: string, beats: number) => ({ pos, acc: "none", beats, tie: false });
+    const r = buildChartFromLines([{
+      key_signature: { type: "none", count: 0 }, time_signature: { beats: 4, unit: 4 },
+      lines: [{ bars: [
+        { chords: [{ symbol: "G7#5", beats: 4 }], notes: [note("on green", 4)], bar_end: "single" },
+        { chords: [], notes: [note("green-blue", 4)], bar_end: "single" },
+        { chords: [{ symbol: "C-7", beats: 4 }], notes: [note("on green", 4)], bar_end: "final" },
+      ] }],
+    }]);
+    expect(r.chart.sections[0]!.bars.map((b) => b.chords.map((c) => c.symbol).join(" "))).toEqual(["G7#5", "G7#5", "Cm7"]);
+  });
+
+  it("keeps an accidental for the rest of the bar and through a tie", () => {
+    const note = (pos: string, acc = "none", beats = 1, tie = false) => ({ pos, acc, beats, tie });
+    const r = buildChartFromLines([{
+      key_signature: { type: "none", count: 0 }, time_signature: { beats: 4, unit: 4 },
+      lines: [{ bars: [
+        { chords: [{ symbol: "C7", beats: 4 }], notes: [note("on green", "flat"), note("on green"), note("green-blue"), note("on green", "none", 1, true)], bar_end: "single" },
+        { chords: [], acc_count: 1, notes: [note("on green", "none", 2), note("on green", "none", 2)], bar_end: "final" },
+      ] }],
+    }]);
+    const bars = r.chart.sections[0]!.bars;
+    expect(bars[0]!.melody!.map((n) => n.pitch)).toEqual(["Bb4", "Bb4", "C5", "Bb4"]);
+    // Tied over the bar line: still Bb; the next B in the new bar is natural again.
+    expect(bars[1]!.melody!.map((n) => n.pitch)).toEqual(["Bb4", "B4"]);
+    expect(r.uncertainties.join(" ")).toMatch(/accidental sign/);
+  });
+});
+
+/** What is printed on the page behind the fixtures: the tune itself. */
+const ON_THE_PAGE = pitchesIn(tune);
+const pitchesOf = (r: ReturnType<typeof buildChartFromLines>) => pitchesIn(r.chart);
+
+describe("pairing what was read with what was measured", () => {
+  const m = (step: number, hollow = false, x = 0) => ({ x, step, residual: 0, hollow });
+
+  it("pairs one to one when the counts agree, whatever the model guessed", () => {
+    const got = pairNotes([{ step: 9, hollow: false }, { step: null, hollow: false }], [m(3), m(5)]);
+    expect(got.map((g) => g?.step)).toEqual([3, 5]);
+  });
+
+  it("drops a stray measurement", () => {
+    const got = pairNotes([{ step: 4, hollow: false }, { step: 6, hollow: true }], [m(4), m(1, true), m(6, true)]);
+    expect(got.map((g) => g?.step)).toEqual([4, 6]);
+  });
+
+  it("leaves a note unpaired when its head wasn't found", () => {
+    const got = pairNotes([{ step: 2, hollow: false }, { step: 5, hollow: false }, { step: 7, hollow: false }], [m(2), m(7)]);
+    expect(got.map((g) => g?.step ?? null)).toEqual([2, null, 7]);
+  });
+
+  it("takes every pitch from the measurements on the real page", () => {
+    const r = buildChartFromLines([linesA, linesB], { measured, linesPerReply: [4, 3] });
+    expect(pitchesOf(r)).toEqual(ON_THE_PAGE);
+    // In particular the two notes hanging below the first ledger line (Bb), next to the C on it.
+    expect(pitchesOf(r).slice(7, 9)).toEqual(["G4 Eb4 Bb3", "Bb3 C4 Gb4"]);
+    expect(r.uncertainties.filter((u) => /couldn't be measured|sits between/.test(u))).toEqual([]);
+    // The measurement also picked up a sharp sign and a beam as noteheads. They are left out, and mentioned.
+    expect(r.uncertainties.filter((u) => /noteheads/.test(u))).toEqual([
+      "Line 4, bar 1: the page seems to show 5 noteheads but 4 were read; check for a missing note.",
+      "Line 6, bar 1: the page seems to show 6 noteheads but 5 were read; check for a missing note.",
+    ]);
+    expect(r.chart.key).toBe("Bb");
+    expect(parseChartText(chartToText(r.chart)).chart).toEqual(r.chart);
+  });
+
+  it("gives the same pitches however far off the model's own guesses are, except where it says to check", () => {
+    const names = ["ledger below 2", "below ledger 1", "ledger below 1", "below red", "on red", "red-orange", "on orange", "orange-green", "on green", "green-blue", "on blue", "blue-purple", "on purple", "above purple", "ledger above 1", "above ledger 1"];
+    let barsThatDiffered = 0;
+    for (let seed = 1; seed <= 20; seed++) {
+      const rng = mulberry32(seed);
+      const scramble = (reply: unknown) => {
+        const copy = JSON.parse(JSON.stringify(reply));
+        for (const line of copy.lines) {
+          for (const bar of line.bars) {
+            for (const n of bar.notes) {
+              if (n.pos === "rest") continue;
+              const at = names.indexOf(n.pos);
+              const shift = Math.round((rng() - 0.5) * 6); // up to three steps either way
+              n.pos = names[Math.max(0, Math.min(names.length - 1, at + shift))];
+            }
+          }
+        }
+        return copy;
+      };
+      const r = buildChartFromLines([scramble(linesA), scramble(linesB)], { measured, linesPerReply: [4, 3] });
+      const differs = pitchesOf(r).map((p, i) => (p === ON_THE_PAGE[i] ? -1 : i)).filter((i) => i >= 0);
+      barsThatDiffered += differs.length;
+      // The one bar that can go wrong is line 6, bar 1, where a beam was measured as an extra
+      // notehead: with the model's guesses this far off, nothing says which head is the stray.
+      // The reader flags exactly that bar for checking.
+      for (const i of differs) expect(i).toBe(21);
+      expect(r.uncertainties).toContain("Line 6, bar 1: the page seems to show 6 noteheads but 5 were read; check for a missing note.");
+    }
+    expect(barsThatDiffered).toBeLessThanOrEqual(10); // of 20 x 29
+  });
+
+  it("falls back to the model's estimate, and says so, where a head wasn't measured", () => {
+    const partial: MeasuredLine[] = JSON.parse(JSON.stringify(measured));
+    const line2 = partial[1]!;
+    line2.notes = line2.notes.filter((n) => n.step !== 3); // lose both A flats in line 2
+    const r = buildChartFromLines([linesA, linesB], { measured: partial, linesPerReply: [4, 3] });
+    expect(pitchesOf(r)[6]).toBe("Ab4 Bb4 Ab4"); // the model happened to read these correctly
+    expect(r.uncertainties.filter((u) => /Line 2, bar 2: one note couldn't be measured/.test(u))).toHaveLength(2);
+  });
+
+  it("isn't thrown by a bar line the measurement got wrong", () => {
+    const off: MeasuredLine[] = JSON.parse(JSON.stringify(measured));
+    const line3 = off[2]!;
+    // Right count of bar lines, wrong places: the first one is far too early.
+    line3.barLines = [line3.notes[0]!.x + 0.5, ...line3.barLines.slice(1)];
+    const r = buildChartFromLines([linesA, linesB], { measured: off, linesPerReply: [4, 3] });
+    expect(pitchesOf(r).slice(9, 13)).toEqual(ON_THE_PAGE.slice(9, 13));
+  });
+
+  it("without measurements it still builds a chart from the model's reading alone", () => {
+    const r = buildChartFromLines([linesA, linesB]);
+    expect(barTimeline(r.chart).bars).toHaveLength(29);
+    // ...but the model put both notes under the ledger line a step too high, which is why heights are measured.
+    expect(pitchesOf(r).slice(7, 9)).toEqual(["G4 Eb4 C4", "C4 C4 Gb4"]);
+    expect(pitchesOf(r).filter((p, i) => p !== ON_THE_PAGE[i])).toHaveLength(2);
+  });
+});
+
+describe("accidental signs seen by the measurement", () => {
+  it("flags a sign that was seen in front of a note but not read", () => {
+    const note = (pos: string, acc = "none") => ({ pos, acc, beats: 1, tie: false });
+    const reply = {
+      key_signature: { type: "none", count: 0 }, time_signature: { beats: 4, unit: 4 },
+      lines: [{ bars: [{ chords: [{ symbol: "C7", beats: 4 }], notes: [note("on green"), note("green-blue"), note("on blue", "flat"), note("on green")], bar_end: "final" }] }],
+    };
+    const head = (x: number, step: number, sign?: number) => ({ x, step, residual: 0, hollow: false, ...(sign ? { sign } : {}) });
+    const measured: MeasuredLine[] = [{ hasClef: false, barLines: [], notes: [head(5, 4, 1), head(9, 5), head(13, 6, 1), head(17, 4, 2)] }];
+    const r = buildChartFromLines([reply], { measured });
+    const flagged = r.uncertainties.filter((u) => /sign in front of note/.test(u));
+    expect(flagged).toHaveLength(2); // notes 1 and 4; note 3's flat was read
+    expect(flagged[0]).toMatch(/a flat sign in front of note 1/);
+    expect(flagged[1]).toMatch(/a sharp or natural sign in front of note 4/);
+  });
+});
