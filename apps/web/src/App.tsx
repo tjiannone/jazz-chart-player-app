@@ -20,7 +20,7 @@ import {
   type Track,
 } from "@jcp/core";
 import { engine, type BackingState, type MelodyNow, type Part } from "./audio/engine";
-import { SOUNDS, type SoundId } from "./audio/sounds";
+import { SOUNDS, VIBES, type SoundId, type Vibe } from "./audio/sounds";
 import { ChartInput } from "./components/ChartInput";
 import { ChartView } from "./components/ChartView";
 import { ImprovPanel, type ImprovSettings, type MelodyReadout } from "./components/ImprovPanel";
@@ -56,6 +56,18 @@ export default function App() {
   const [showDegrees, setShowDegrees] = usePersistentState("showDegrees", true);
   const [leadSound, setLeadSound] = usePersistentState<SoundId>("leadSound", "soft");
   const [melodySound, setMelodySound] = usePersistentState<SoundId>("melodySound", "sax");
+  const [vibe, setVibe] = usePersistentState<Vibe>("vibe", "default");
+  // Each vibe remembers the melody and keyboard sounds last used with it.
+  const [vibeSounds, setVibeSounds] = usePersistentState<Partial<Record<Vibe, { melody: SoundId; lead: SoundId }>>>("vibeSounds", {});
+  const chooseVibe = (next: Vibe) => {
+    if (next === vibe) return;
+    const remembered = { ...vibeSounds, [vibe]: { melody: melodySound, lead: leadSound } };
+    const sounds = remembered[next] ?? VIBES.find((v) => v.id === next)!.sounds;
+    setVibeSounds(remembered);
+    setMelodySound(sounds.melody);
+    setLeadSound(sounds.lead);
+    setVibe(next);
+  };
 
   // --- playback settings ---
   const [feel, setFeel] = usePersistentState<FeelId>("feel", "swing");
@@ -92,6 +104,7 @@ export default function App() {
   useEffect(() => engine.onMelody(setMelodyNow), []);
   useEffect(() => engine.onBacking(setBackingState), []);
   useEffect(() => engine.setBacking(backing), [backing]);
+  useEffect(() => engine.setVibe(vibe), [vibe]);
   useEffect(() => {
     (Object.keys(levels) as Part[]).forEach((part) => engine.setLevel(part, levels[part]));
   }, [levels]);
@@ -348,6 +361,8 @@ export default function App() {
           hasMelody={hasMelody}
           melodySound={melodySound}
           setMelodySound={setMelodySound}
+          vibe={vibe}
+          setVibe={chooseVibe}
           backing={backing}
           setBacking={setBacking}
           backingState={backingState}

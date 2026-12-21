@@ -1,6 +1,8 @@
 import * as Tone from "tone";
 
-export type SoundId = "soft" | "epiano" | "vibes" | "flute" | "sax" | "trumpet" | "organ" | "bell" | "synth";
+export type SoundId =
+  | "soft" | "epiano" | "vibes" | "flute" | "sax" | "trumpet" | "organ" | "bell" | "synth"
+  | "pulse" | "square" | "lofi" | "tape";
 
 export const SOUNDS: { id: SoundId; label: string }[] = [
   { id: "soft", label: "Soft lead" },
@@ -12,6 +14,19 @@ export const SOUNDS: { id: SoundId; label: string }[] = [
   { id: "organ", label: "Organ" },
   { id: "bell", label: "Bells" },
   { id: "synth", label: "Synth lead" },
+  { id: "pulse", label: "8-bit pulse" },
+  { id: "square", label: "8-bit square" },
+  { id: "lofi", label: "Lo-fi keys" },
+  { id: "tape", label: "Tape flute" },
+];
+
+/** The band as a whole: which instruments play the backing, and the effects around them. */
+export type Vibe = "default" | "chiptune" | "lofi";
+
+export const VIBES: { id: Vibe; label: string; hint: string; sounds: { melody: SoundId; lead: SoundId } }[] = [
+  { id: "default", label: "Default", hint: "Piano, double bass and drums", sounds: { melody: "sax", lead: "soft" } },
+  { id: "chiptune", label: "Chiptune", hint: "Pulse-wave arpeggios, triangle bass, noise drums", sounds: { melody: "pulse", lead: "square" } },
+  { id: "lofi", label: "Lo-fi", hint: "Warbly tape piano, soft bass, dusty drums, vinyl crackle", sounds: { melody: "tape", lead: "lofi" } },
 ];
 
 export interface Voice {
@@ -107,6 +122,50 @@ export function createVoice(id: SoundId, out: Tone.InputNode): Voice {
           envelope: { attack: 0.005, decay: 0.2, sustain: 0.6, release: 0.3 },
         }),
         new Tone.Filter({ type: "lowpass", frequency: 2600, Q: 2 }),
+      );
+    case "pulse":
+      // A narrow pulse wave (25% duty), the classic game-console lead, with a touch of vibrato.
+      return chain(
+        new Tone.PolySynth(Tone.Synth, {
+          oscillator: { type: "pulse", width: 0.5 } as Tone.OmniOscillatorOptions,
+          envelope: { attack: 0.002, decay: 0.08, sustain: 0.7, release: 0.04 },
+        }),
+        new Tone.Vibrato({ frequency: 6, depth: 0.06 }),
+        new Tone.Volume(-11),
+      );
+    case "square":
+      return chain(
+        new Tone.PolySynth(Tone.Synth, {
+          oscillator: { type: "square" },
+          envelope: { attack: 0.002, decay: 0.05, sustain: 0.8, release: 0.04 },
+        }),
+        new Tone.Volume(-12),
+      );
+    case "lofi":
+      // Mellow electric piano with the top rolled off and a slow tape "wow".
+      return chain(
+        new Tone.PolySynth(Tone.FMSynth, {
+          harmonicity: 2,
+          modulationIndex: 1.6,
+          oscillator: { type: "sine" },
+          modulation: { type: "sine" },
+          envelope: { attack: 0.006, decay: 1.8, sustain: 0.25, release: 0.9 },
+          modulationEnvelope: { attack: 0.004, decay: 0.5, sustain: 0.1, release: 0.5 },
+        }),
+        new Tone.Vibrato({ frequency: 0.7, depth: 0.9, maxDelay: 0.006 }),
+        new Tone.Filter({ type: "lowpass", frequency: 1700, Q: 0.7 }),
+        new Tone.Volume(4),
+      );
+    case "tape":
+      // A breathy flute as if played back from worn tape: slow pitch drift, soft top end.
+      return chain(
+        new Tone.PolySynth(Tone.Synth, {
+          oscillator: { type: "custom", partials: [1, 0.35, 0.12, 0.05] },
+          envelope: { attack: 0.05, decay: 0.3, sustain: 0.75, release: 0.35 },
+        }),
+        new Tone.Vibrato({ frequency: 0.9, depth: 0.9, maxDelay: 0.006 }),
+        new Tone.Filter({ type: "lowpass", frequency: 2200, Q: 0.7 }),
+        new Tone.Volume(-8),
       );
     case "soft":
     default:

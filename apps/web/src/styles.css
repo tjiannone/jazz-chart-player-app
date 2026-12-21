@@ -192,6 +192,10 @@ input[type="range"] { accent-color: var(--accent); }
 .feel-select { flex: 1; min-width: 0; background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 6px; }
 .icon-btn.active { border-color: var(--accent); color: var(--accent); }
 .transport-more { display: flex; flex-direction: column; gap: 8px; padding-top: 4px; }
+.vibe { display: flex; align-items: center; gap: 4px 10px; flex-wrap: wrap; }
+.vibe-name { font-size: 0.85rem; color: var(--muted); }
+.vibe .segmented { flex: 1; min-width: 220px; }
+.vibe .hint { flex-basis: 100%; font-size: 0.78rem; }
 .tempo-value input::-webkit-inner-spin-button { display: none; }
 .levels button { font-size: 0.8rem; padding: 6px 4px; }
 .mutes { display: flex; gap: 6px; margin-left: auto; }
@@ -228,23 +232,30 @@ input[type="range"] { accent-color: var(--accent); }
   -webkit-user-select: none;
 }
 .key { position: relative; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; padding-bottom: 6px; }
-.key.white { height: 100%; background: #eef0f4; border: 1px solid #9aa0ad; border-radius: 0 0 6px 6px; color: #333; }
+/* Solid colours only: every key keeps a crisp edge, and a black key always reads as a black key.
+   White keys light up in the bright role colour, black keys in a deep shade of the same colour. */
+.key.white { height: 100%; background: #f4f5f8; border: 1px solid #4a505c; border-radius: 0 0 6px 6px; color: #333; }
 .key.black {
   position: absolute; top: 0; height: 60%; z-index: 2;
-  background: #20232b; border: 1px solid #000; border-radius: 0 0 5px 5px; color: #fff;
+  background: #2b2f3a; border: 2px solid #05060a; border-top-width: 0; border-radius: 0 0 5px 5px; color: #fff;
+  box-shadow: 0 2px 3px #0009;
 }
-.key.disabled.white { background: #b9bdc6; }
-.key.disabled.black { background: #111216; }
-.key.disabled { opacity: 0.55; }
+/* Locked keys (outside the current level): plain and flat, but still clearly keys. */
+.key.disabled.white { background: #a4a9b4; }
+.key.disabled.black { background: #0c0d11; box-shadow: none; }
 .key-degree { font-size: 0.7rem; font-weight: 700; }
-.key-c { position: absolute; bottom: 22px; font-size: 0.55rem; color: #777; }
+.key-c { position: absolute; bottom: 22px; font-size: 0.55rem; color: #4a505c; }
 .key.lit.role-root { background: var(--root); color: #1b1b1b; }
 .key.lit.role-chord { background: var(--chord); color: #10302c; }
 .key.lit.role-tension { background: var(--tension); color: #1f1236; }
 .key.lit.role-scale.white { background: #c9d6e8; }
-.key.lit.role-scale.black { background: var(--scale); }
 .key.lit.role-avoid { background: repeating-linear-gradient(45deg, #e8b4b4, #e8b4b4 6px, #f4d4d4 6px, #f4d4d4 12px); color: #5a1d1d; }
-.key.lit.role-avoid.black { background: repeating-linear-gradient(45deg, #8a3c3c, #8a3c3c 6px, #6b2c2c 6px, #6b2c2c 12px); color: #fff; }
+.key.lit.black { color: #fff; }
+.key.lit.role-root.black { background: #a87a0c; }
+.key.lit.role-chord.black { background: #14786e; }
+.key.lit.role-tension.black { background: #6238c9; }
+.key.lit.role-scale.black { background: #4a5f7c; }
+.key.lit.role-avoid.black { background: repeating-linear-gradient(45deg, #8a3c3c, #8a3c3c 6px, #6b2c2c 6px, #6b2c2c 12px); }
 .key.lit.role-outside.black { background: #3a3f4c; }
 .key:active, .pad:active { filter: brightness(1.25); }
 

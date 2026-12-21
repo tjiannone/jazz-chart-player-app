@@ -7,7 +7,7 @@ A phone-friendly practice app for jazz lead sheets.
 You can:
 
 1. **Get the chords in** by typing them, tapping them in, or pasting a screenshot of a lead sheet (Claude reads the chords from the image).
-2. **Hear the changes played back** by a rhythm section (recorded upright piano and double bass, with synth drums; synth piano and bass are a switchable option) at any tempo, in a feel you pick: swing, two feel, ballad, bossa or even 8ths, with adjustable swing amount and a count-in. Each part has a volume slider and mute. Drums can follow the feel or be set to ride, brushes, hi-hat on 2 & 4, bossa, backbeat, a metronome click or off. The piano can comp in standard voicings or in **quartal** style: stacked fourths sliding through the chord's mode over heavy open fifths in the left hand.
+2. **Hear the changes played back** by a rhythm section (recorded upright piano and double bass, with synth drums; synth piano and bass are a switchable option) at any tempo, in a feel you pick: swing, two feel, ballad, bossa or even 8ths, with adjustable swing amount and a count-in. Each part has a volume slider and mute. Drums can follow the feel or be set to ride, brushes, hi-hat on 2 & 4, bossa, backbeat, a metronome click or off. The piano can comp in standard voicings or in **quartal** style: stacked fourths sliding through the chord's mode over heavy open fifths in the left hand. A **vibe** switch changes the whole band: **Default** (the jazz group above), **Chiptune** (pulse-wave arpeggios for the chords, triangle bass, noise-channel drums, no reverb) or **Lo-fi** (warbling tape piano, soft bass, muffled drums and vinyl crackle). Each vibe brings matching melody and keyboard sounds and remembers the ones you pick.
 3. **Improvise on top** with a touch keyboard that changes colour with every chord. You choose how much help it gives:
    - **Chord tones**: root, 3rd, 5th, 7th
    - **+ Extensions**: adds the 9ths, 11ths, 13ths and alterations that fit
@@ -35,6 +35,7 @@ packages/core   Pure TypeScript music engine (no DOM, fully unit-tested)
   systemRead.ts   Line-by-line reader: pairs Claude's reading with measured noteheads
 apps/web        React + Vite PWA, Tone.js audio
   audio/engine.ts   Schedules arrangements, loops choruses, hosts the lead synth
+  audio/kits.ts     The backing band for each vibe (default, chiptune, lo-fi)
   audio/sounds.ts   Selectable instrument sounds for the melody and your keyboard
   components/       ChartView, Sheet (VexFlow notation + karaoke highlight),
                     ChartInput (type / screenshot / tap), Transport,

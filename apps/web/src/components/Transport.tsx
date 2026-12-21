@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { DRUM_STYLES, FEELS, getFeel, type DrumStyle, type FeelId, type HarmonyMode, type Track } from "@jcp/core";
 import type { Part } from "../audio/engine";
-import { SOUNDS, type SoundId } from "../audio/sounds";
+import { SOUNDS, VIBES, type SoundId, type Vibe } from "../audio/sounds";
 
 interface Props {
   playing: boolean;
@@ -20,6 +20,8 @@ interface Props {
   hasMelody: boolean;
   melodySound: SoundId;
   setMelodySound: (s: SoundId) => void;
+  vibe: Vibe;
+  setVibe: (v: Vibe) => void;
   backing: "real" | "synth";
   setBacking: (b: "real" | "synth") => void;
   backingState: "real" | "loading" | "synth";
@@ -83,6 +85,17 @@ export function Transport(p: Props) {
       </div>
       {open && (
         <div className="transport-more">
+          <div className="vibe">
+            <span className="vibe-name">Vibe</span>
+            <div className="segmented" role="group" aria-label="Instrumentation vibe">
+              {VIBES.map((v) => (
+                <button key={v.id} className={p.vibe === v.id ? "on" : ""} onClick={() => p.setVibe(v.id)} aria-pressed={p.vibe === v.id}>
+                  {v.label}
+                </button>
+              ))}
+            </div>
+            <span className="hint">{VIBES.find((v) => v.id === p.vibe)?.hint}</span>
+          </div>
           <div className="transport-row">
             <input
               className="tempo-slider"
@@ -124,7 +137,7 @@ export function Transport(p: Props) {
               const muted = part !== "lead" && p.mute[part];
               return (
                 <label key={part} className={`mixer-row ${muted ? "muted" : ""}`}>
-                  <span className="mixer-name">{label}</span>
+                  <span className="mixer-name">{part === "piano" && p.vibe === "chiptune" ? "Chords" : label}</span>
                   <input
                     type="range"
                     min={0}
@@ -166,14 +179,16 @@ export function Transport(p: Props) {
                 ))}
               </select>
             </label>
-            <label className="inline-field">
-              Piano &amp; bass
-              <select value={p.backing} onChange={(e) => p.setBacking(e.target.value as "real" | "synth")}>
-                <option value="real">Recorded</option>
-                <option value="synth">Synth</option>
-              </select>
-              {p.backing === "real" && p.backingState === "loading" && <span className="hint">loading…</span>}
-            </label>
+            {p.vibe !== "chiptune" && (
+              <label className="inline-field">
+                Piano &amp; bass
+                <select value={p.backing} onChange={(e) => p.setBacking(e.target.value as "real" | "synth")}>
+                  <option value="real">Recorded</option>
+                  <option value="synth">Synth</option>
+                </select>
+                {p.backing === "real" && p.backingState === "loading" && <span className="hint">loading…</span>}
+              </label>
+            )}
             {p.hasMelody && (
               <label className="inline-field">
                 Melody sound
