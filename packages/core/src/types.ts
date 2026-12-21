@@ -15,8 +15,19 @@ export interface ChordSlot {
   beats: number;
 }
 
+/** One melody note (or rest) inside a bar. */
+export interface MelodyNote {
+  /** Spelled pitch like "Eb4" (C4 = middle C), or null for a rest. */
+  pitch: string | null;
+  beats: number;
+  /** Tied into the next note. */
+  tie?: boolean;
+}
+
 export interface Bar {
   chords: ChordSlot[];
+  /** Optional melody for this bar. */
+  melody?: MelodyNote[];
 }
 
 export interface Section {
@@ -57,7 +68,7 @@ export interface ParsedChord {
   intervals: number[];
 }
 
-export type Track = "bass" | "piano" | "drums";
+export type Track = "bass" | "piano" | "drums" | "melody";
 
 export type DrumVoice = "ride" | "hihat" | "kick" | "snare" | "rim" | "brush" | "stick";
 
@@ -80,7 +91,17 @@ export interface DrumEvent {
   velocity: number;
 }
 
-export type PerformanceEvent = NoteEvent | DrumEvent;
+export interface MelodyEvent {
+  track: "melody";
+  time: number;
+  duration: number;
+  midi: number;
+  velocity: number;
+  /** Melody note ids (see melodyNoteId) covered by this sounding note; several when tied. */
+  ids: string[];
+}
+
+export type PerformanceEvent = NoteEvent | DrumEvent | MelodyEvent;
 
 export interface BarTiming {
   /** Index into the flattened bar list. */

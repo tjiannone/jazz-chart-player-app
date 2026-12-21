@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { FEELS, getFeel, type FeelId, type Track } from "@jcp/core";
+import { SOUNDS, type SoundId } from "../audio/sounds";
 
 interface Props {
   playing: boolean;
@@ -15,6 +16,9 @@ interface Props {
   setCountIn: (n: number) => void;
   mute: Record<Track, boolean>;
   setMute: (m: Record<Track, boolean>) => void;
+  hasMelody: boolean;
+  melodySound: SoundId;
+  setMelodySound: (s: SoundId) => void;
 }
 
 const clampTempo = (n: number) => Math.max(30, Math.min(360, Math.round(n)));
@@ -97,12 +101,22 @@ export function Transport(p: Props) {
               </select>
             </label>
             <div className="mutes">
-              {(["piano", "bass", "drums"] as Track[]).map((t) => (
+              {((p.hasMelody ? ["melody", "piano", "bass", "drums"] : ["piano", "bass", "drums"]) as Track[]).map((t) => (
                 <button key={t} className={`chip ${p.mute[t] ? "off" : "on"}`} onClick={() => p.setMute({ ...p.mute, [t]: !p.mute[t] })}>
                   {t}
                 </button>
               ))}
             </div>
+            {p.hasMelody && (
+              <label className="inline-field">
+                Melody sound
+                <select value={p.melodySound} onChange={(e) => p.setMelodySound(e.target.value as SoundId)}>
+                  {SOUNDS.map((s) => (
+                    <option key={s.id} value={s.id}>{s.label}</option>
+                  ))}
+                </select>
+              </label>
+            )}
           </div>
         </div>
       )}

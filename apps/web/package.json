@@ -13,7 +13,8 @@
     "@jcp/core": "*",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
-    "tone": "^15.1.0"
+    "tone": "^15.1.0",
+    "vexflow": "^4.2.5"
   },
   "devDependencies": {
     "@types/react": "^19.2.0",

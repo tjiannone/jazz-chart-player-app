@@ -14,6 +14,7 @@ const ChartSchema = z.object({
       bars: z.array(
         z.object({
           chords: z.array(z.object({ symbol: z.string(), beats: z.number().int() })),
+          melody: z.array(z.object({ pitch: z.string().nullable(), beats: z.number(), tie: z.boolean() })),
         }),
       ),
     }),

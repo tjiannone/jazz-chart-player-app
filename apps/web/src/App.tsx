@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   arrange,
+  barTimeline,
   chordSlots,
   EXAMPLE_CHARTS,
   FEELS,
@@ -15,15 +16,19 @@ import {
   type ScaleOverrides,
   type Track,
 } from "@jcp/core";
-import { engine } from "./audio/engine";
+import { engine, type MelodyNow } from "./audio/engine";
+import { SOUNDS, type SoundId } from "./audio/sounds";
 import { ChartInput } from "./components/ChartInput";
 import { ChartView } from "./components/ChartView";
-import { ImprovPanel, type ImprovSettings } from "./components/ImprovPanel";
+import { ImprovPanel, type ImprovSettings, type MelodyReadout } from "./components/ImprovPanel";
+import { Sheet, useSheetHighlight, type NoteContext } from "./components/Sheet";
 import { ScalePicker, type OverrideScope } from "./components/ScalePicker";
 import { Transport } from "./components/Transport";
 import { usePersistentState } from "./lib/usePersistentState";
 
 const EMPTY_OVERRIDES: ScaleOverrides = { bySlot: {}, bySymbol: {} };
+
+type Mode = "practice" | "spectate";
 
 export default function App() {
   // --- chart ---
@@ -32,13 +37,19 @@ export default function App() {
   const chart = parsed.chart;
   const slots = useMemo(() => chordSlots(chart), [chart]);
   const chartId = chart.title ?? "untitled";
+  const timing = useMemo(() => barTimeline(chart).timing, [chart]);
+  const hasMelody = useMemo(() => chart.sections.some((s) => s.bars.some((b) => b.melody?.length)), [chart]);
+  const [mode, setMode] = usePersistentState<Mode>("mode", "practice");
+  const [showDegrees, setShowDegrees] = usePersistentState("showDegrees", true);
+  const [leadSound, setLeadSound] = usePersistentState<SoundId>("leadSound", "soft");
+  const [melodySound, setMelodySound] = usePersistentState<SoundId>("melodySound", "sax");
 
   // --- playback settings ---
   const [feel, setFeel] = usePersistentState<FeelId>("feel", "swing");
   const [tempo, setTempo] = usePersistentState("tempo", 140);
   const [swing, setSwing] = usePersistentState<number | null>("swing", null);
   const [countIn, setCountIn] = usePersistentState("countIn", 1);
-  const [mute, setMute] = usePersistentState<Record<Track, boolean>>("mute", { bass: false, piano: false, drums: false });
+  const [mute, setMute] = usePersistentState<Record<Track, boolean>>("mute", { bass: false, piano: false, drums: false, melody: false });
   const [showEditor, setShowEditor] = useState(false);
 
   // --- improv settings ---
@@ -63,13 +74,17 @@ export default function App() {
     [chart, feel, swing, countIn],
   );
 
+  const [melodyNow, setMelodyNow] = useState<MelodyNow | null>(null);
   useEffect(() => engine.onPosition(setBeat), []);
+  useEffect(() => engine.onMelody(setMelodyNow), []);
+  useEffect(() => engine.setSound("lead", leadSound), [leadSound]);
+  useEffect(() => engine.setSound("melody", melodySound), [melodySound]);
   useEffect(() => {
     if (playing) engine.load(arrangement);
   }, [arrangement, playing]);
   useEffect(() => engine.setTempo(tempo), [tempo]);
   useEffect(() => {
-    (Object.keys(mute) as Track[]).forEach((t) => (engine.mute[t] = mute[t]));
+    (["bass", "piano", "drums", "melody"] as Track[]).forEach((t) => (engine.mute[t] = !!mute[t]));
   }, [mute]);
 
   const play = async () => {
@@ -117,6 +132,46 @@ export default function App() {
     [focusSlot?.symbol, focusSlot?.barIndex, focusSlot?.slotIndex, improv.level, focusChoice?.scaleId, focusChoice?.root],
   );
 
+  /** A melody pitch described against the chord (and chosen scale) at that moment. */
+  const contextFor = useCallback(
+    (barIndex: number, beatInBar: number, midi: number): NoteContext | null => {
+      const t = timing[barIndex];
+      const slot = t ? slotAtBeat(slots, t.startBeat + beatInBar) : undefined;
+      const chord = slot ? parseChord(slot.symbol) : null;
+      if (!slot || !chord) return null;
+      const g = noteGuide(chord, "scale", resolveChoice(overrides, slot.barIndex, slot.slotIndex, slot.symbol));
+      const n = g.notes[midi % 12]!;
+      return { degree: n.degree, role: n.role };
+    },
+    [timing, slots, overrides],
+  );
+
+  const melodyReadout: MelodyReadout | null = useMemo(() => {
+    const id = melodyNow?.ids[0];
+    if (!id || !melodyNow) return null;
+    const [b, i] = id.split("-").map(Number) as [number, number];
+    const bars = chart.sections.flatMap((s) => s.bars);
+    const notes = bars[b]?.melody;
+    if (!notes?.[i]?.pitch) return null;
+    const beatInBar = notes.slice(0, i).reduce((a, n) => a + n.beats, 0);
+    const c = contextFor(b, beatInBar, melodyNow.midi);
+    return c ? { name: notes[i]!.pitch!, midi: melodyNow.midi, ...c } : null;
+  }, [melodyNow, chart, contextFor]);
+
+  // In Spectate, slide the keyboard so the melody note is always on screen.
+  const displayOctave = useMemo(() => {
+    if (mode !== "spectate" || !melodyReadout) return undefined;
+    const low = (improv.octave + 1) * 12;
+    const high = low + improv.octaves * 12;
+    const m = melodyReadout.midi;
+    if (m < low) return Math.floor(m / 12) - 1;
+    if (m > high) return Math.floor(m / 12) - 1 - (improv.octaves - 1);
+    return undefined;
+  }, [mode, melodyReadout, improv.octave, improv.octaves]);
+
+  const sheetScroll = useRef<HTMLElement>(null);
+  useSheetHighlight(sheetScroll, melodyNow?.ids ?? null, playing ? (playingSlot?.barIndex ?? -1) : -1, mode === "spectate");
+
   const applyOverride = (bar: number, slot: number, symbol: string, choice: ScaleChoice | null, scope: OverrideScope) => {
     const next: ScaleOverrides = { bySlot: { ...overrides.bySlot }, bySymbol: { ...overrides.bySymbol } };
     const key = slotKey(bar, slot);
@@ -148,7 +203,7 @@ export default function App() {
   const pickerChord = pickerSlot ? parseChord(pickerSlot.symbol) : null;
 
   return (
-    <div className="app">
+    <div className={`app ${mode === "spectate" && !showEditor ? "spectating" : ""}`}>
       <header className="top">
         <div className="title">
           <h1>{chart.title ?? "Untitled chart"}</h1>
@@ -159,10 +214,15 @@ export default function App() {
           </div>
         </div>
         <button className="btn" onClick={() => setShowEditor((v) => !v)}>
-          {showEditor ? "Done" : "Edit chart"}
+          {showEditor ? "Done" : "Edit"}
         </button>
       </header>
+      <div className="segmented mode-switch">
+        <button className={mode === "practice" ? "on" : ""} onClick={() => setMode("practice")}>Practice</button>
+        <button className={mode === "spectate" ? "on" : ""} onClick={() => setMode("spectate")}>Spectate</button>
+      </div>
 
+      {mode === "practice" || showEditor ? (
       <main className="scroll">
       {showEditor && <ChartInput text={text} setText={setText} warnings={parsed.warnings} onLoad={loadChart} />}
 
@@ -174,6 +234,42 @@ export default function App() {
         onSelect={(bar, slot) => setSelected({ bar, slot })}
       />
       </main>
+      ) : (
+        <main className="scroll sheet-scroll" ref={sheetScroll}>
+          <div className="sheet-tools">
+            <label className="toggle">
+              <input type="checkbox" checked={showDegrees} onChange={(e) => setShowDegrees(e.target.checked)} />
+              Degrees under notes
+            </label>
+            {hasMelody && (
+              <>
+                <select value={melodySound} onChange={(e) => setMelodySound(e.target.value as SoundId)} aria-label="Melody sound">
+                  {SOUNDS.map((x) => (
+                    <option key={x.id} value={x.id}>♪ {x.label}</option>
+                  ))}
+                </select>
+                <button className={`chip ${mute.melody ? "off" : "on"}`} onClick={() => setMute({ ...mute, melody: !mute.melody })}>
+                  melody {mute.melody ? "muted" : "on"}
+                </button>
+              </>
+            )}
+          </div>
+          {!hasMelody && (
+            <p className="hint sheet-empty">
+              This chart has no melody yet. Add <code>m|</code> lines under the chords (tap Edit), or read a lead-sheet screenshot that
+              includes the melody. Or try an example with a melody:
+              <span className="examples">
+                {EXAMPLE_CHARTS.filter((ex) => ex.text.includes("\nm|")).map((ex) => (
+                  <button key={ex.name} className="btn small" onClick={() => loadChart(ex.text)}>
+                    {ex.name}
+                  </button>
+                ))}
+              </span>
+            </p>
+          )}
+          <Sheet chart={chart} contextFor={contextFor} showDegrees={showDegrees} />
+        </main>
+      )}
 
       <div className="dock">
         <Transport
@@ -190,6 +286,9 @@ export default function App() {
           setCountIn={setCountIn}
           mute={mute}
           setMute={setMute}
+          hasMelody={hasMelody}
+          melodySound={melodySound}
+          setMelodySound={setMelodySound}
         />
         {!showEditor && <ImprovPanel
           settings={improv}
@@ -200,6 +299,11 @@ export default function App() {
           onChangeScale={() => focusSlot && setPicker({ bar: focusSlot.barIndex, slot: focusSlot.slotIndex })}
           onNoteOn={noteOn}
           onNoteOff={noteOff}
+          melody={melodyReadout}
+          displayOctave={displayOctave}
+          leadSound={leadSound}
+          setLeadSound={setLeadSound}
+          compact={mode === "spectate" && !showEditor}
         />}
       </div>
 

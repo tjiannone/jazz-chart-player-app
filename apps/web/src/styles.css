@@ -314,3 +314,67 @@ input[type="range"] { accent-color: var(--accent); }
 }
 .paste-target:focus { outline: 2px solid var(--accent); }
 .text-input { flex: 1; min-width: 0; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font-size: 16px; }
+
+/* --- mode switch --- */
+.mode-switch { flex: none; }
+
+/* --- spectate: sheet music --- */
+.sheet-scroll { gap: 8px; }
+.sheet-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 0.85rem; }
+.sheet-tools select { background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 4px 6px; }
+.sheet-empty .examples { margin-top: 8px; }
+.sheet-empty code { color: var(--text); background: var(--panel-2); padding: 0 4px; border-radius: 4px; }
+.sheet {
+  background: #fbfaf6;
+  color: #1b1b1b;
+  border-radius: var(--radius);
+  padding: 8px 4px 12px;
+  min-height: 120px;
+}
+.sheet-row svg { display: block; overflow: visible; }
+.sheet-chord { font: 700 15px/1 system-ui, -apple-system, "Segoe UI", sans-serif; fill: #1b1b1b; stroke: none; }
+.sheet-section { font: 800 11px/1 system-ui, sans-serif; fill: #a87700; stroke: none; }
+.sheet-bar { fill: transparent; stroke: none; transition: fill 0.12s; }
+.sheet-bar.playing { fill: #f2c14e33; }
+/* Karaoke: the sounding note glows, earlier notes in the row fade back. */
+.sheet g.now path, .sheet g.now rect { fill: #e8590c; stroke: #e8590c; }
+.sheet g.now { filter: drop-shadow(0 0 5px #e8590caa); }
+.sheet g.past { opacity: 0.4; }
+
+/* melody marker on the keyboard */
+.key.melody-now { box-shadow: inset 0 0 0 3px #e8590c, 0 0 14px #e8590c99; z-index: 3; }
+.key.melody-now::before {
+  content: "♪";
+  position: absolute;
+  top: 8%;
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: #e8590c;
+}
+.key.black.melody-now::before { color: #ffb38a; }
+.pad.melody-now { box-shadow: 0 0 0 3px #e8590c, 0 0 14px #e8590c99; }
+
+.melody-chip {
+  display: inline-flex; align-items: baseline; gap: 4px;
+  padding: 3px 8px; border-radius: 999px;
+  background: var(--panel-2); font-size: 0.85rem; white-space: nowrap;
+  border: 1px solid #e8590c88;
+}
+.melody-chip strong { font-size: 1rem; }
+.melody-chip.role-root strong { color: var(--root); }
+.melody-chip.role-chord strong { color: var(--chord); }
+.melody-chip.role-tension strong { color: var(--tension); }
+.melody-chip.role-scale strong { color: var(--scale); }
+.melody-chip.role-avoid strong, .melody-chip.role-outside strong { color: var(--avoid); }
+.melody-role { color: var(--muted); font-size: 0.75rem; }
+
+/* Spectate: the sheet is the main view. */
+.spectating .scroll { min-height: 38dvh; }
+.spectating .dock { gap: 6px; padding-top: 8px; }
+.spectating .play-btn { width: 42px; height: 42px; font-size: 1.1rem; }
+.improv.compact { gap: 6px; padding-top: 6px; }
+.improv.compact .keys { height: clamp(96px, 16dvh, 150px); }
+.improv.compact .pads { min-height: 0; }
+.improv.compact .now-symbol { font-size: 1.2rem; }
+.improv.compact .scale-btn { padding: 4px 8px; }
+.tools-toggle { align-self: flex-start; font-size: 0.8rem; padding: 0; }

@@ -16,6 +16,8 @@ You can:
 
    Tap the scale name to pick your own scale for a chord, for every chord with that symbol or for just one bar. The picker suggests scales for the chord first and lets you preview them. It can also build a scale on another root (for example, B♭ melodic minor over A7alt). Choose a **Piano** view (other keys locked or dimmed) or a **Pads** view that shows only the notes you can play, as big buttons for small screens.
 
+4. **Spectate the melody.** In **Spectate** mode the lead sheet is the main view, drawn as real notation with chord symbols above the staff. While the tune plays, the melody note lights up karaoke-style, earlier notes fade, and the page scrolls along. The chord-aware keyboard underneath marks the melody key (♪) and shows what the note is against the current chord, for example "E♭5 · b7 · chord tone". You can show colour-coded degrees under every note, mute the melody to follow silently, and pick the melody's sound (sax, flute, vibes, electric piano, muted trumpet, organ…). Your own keyboard sound is selectable too.
+
 ## Layout
 
 ```
@@ -25,9 +27,13 @@ packages/core   Pure TypeScript music engine (no DOM, fully unit-tested)
   voicing.ts      Piano voicings with voice leading
   arrange.ts      Feels -> bass / piano / drum events (walking bass, comping, ride)
   improv.ts       Scale library, chord->scale suggestions, note guides per level
+  melody.ts       Melody notes: pitch parsing, the m| text format, note ids
+  leadSheet.ts    Shared instructions + clean-up for reading lead-sheet images
 apps/web        React + Vite PWA, Tone.js audio
   audio/engine.ts   Schedules arrangements, loops choruses, hosts the lead synth
-  components/       ChartView, ChartInput (type / screenshot / tap), Transport,
+  audio/sounds.ts   Selectable instrument sounds for the melody and your keyboard
+  components/       ChartView, Sheet (VexFlow notation + karaoke highlight),
+                    ChartInput (type / screenshot / tap), Transport,
                     ImprovPanel + ImprovKeyboard, ScalePicker
 apps/server     Express API: POST /api/read-chart (lead-sheet image -> Chart JSON via Claude)
 ```
@@ -73,12 +79,14 @@ feel: swing
 
 [A]
 | Cm7 F7 | Bbmaj7 | Ebmaj7 | Am7b5 D7 |
+m| G4 A4 Bb4 C5 | D5:3 r | Eb5:1.5 D5:0.5 C5:2~ | C5 r:1 A4 F#4 |
 | Gm6 | % | C7 / / F7 | N.C. |
 ```
 
 - `|` separates bars. Chords in a bar share its beats evenly; `/` holds the previous chord one more beat.
 - `%` repeats the previous bar; `N.C.` is no chord; `[A]` starts a section.
 - A line with no `|` is read as one chord per bar (`Dm7 G7 Cmaj7`), which is quick to type on a phone.
+- A line starting with `m|` is the melody for the chord line above it, bar for bar. Notes are spelled pitches (`C4` is middle C). `:beats` sets a length (`Eb5:1.5`); notes without lengths share the bar evenly. `r` is a rest, a trailing `~` ties into the next note, and an empty bar has no melody. Off-beat eighths are swung in swing feels.
 - Lines starting with `# ` are comments. Notes from the screenshot reader about anything it was unsure of show up there.
 
 ## Roadmap ideas

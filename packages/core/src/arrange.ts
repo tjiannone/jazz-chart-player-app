@@ -1,7 +1,8 @@
 import { barTimeline } from "./chart";
 import { isNoChord, parseChord } from "./chord";
 import { mod12, nearestWithPc } from "./notes";
-import type { BarTiming, Chart, DrumEvent, DrumVoice, NoteEvent, ParsedChord, PerformanceEvent } from "./types";
+import { melodyNoteId, parsePitch } from "./melody";
+import type { Bar, BarTiming, Chart, DrumEvent, DrumVoice, MelodyEvent, NoteEvent, ParsedChord, PerformanceEvent } from "./types";
 import { BASS_HIGH, BASS_LOW, voiceChord } from "./voicing";
 
 export type FeelId = "swing" | "two-feel" | "ballad" | "bossa" | "even8";
@@ -82,6 +83,7 @@ export function arrange(chart: Chart, options: ArrangeOptions): Arrangement {
     events.push(...bassLine(ctx, feel.id));
     events.push(...pianoComp(ctx, feel.id));
     events.push(...drums(ctx, feel.id));
+    events.push(...melodyEvents(ctx, bars));
   }
   events.sort((a, b) => a.time - b.time);
 
@@ -310,6 +312,56 @@ function pianoComp(ctx: Ctx, feel: FeelId): NoteEvent[] {
       });
     }
   });
+  return out;
+}
+
+// --- Melody -------------------------------------------------------------
+
+/** Melody notes as played: swing applied to off-beat 8ths, tied notes merged. */
+function melodyEvents(ctx: Ctx, bars: Bar[]): MelodyEvent[] {
+  const out: MelodyEvent[] = [];
+  // The note still sounding because the previous one was tied into it.
+  let tied: { event: MelodyEvent; endStraight: number } | null = null;
+
+  bars.forEach((bar, barIndex) => {
+    let pos = ctx.timing[barIndex]!.startBeat;
+    if (!bar.melody) {
+      tied = null;
+      return;
+    }
+    bar.melody.forEach((note, i) => {
+      const start = pos;
+      pos += note.beats;
+      const id = melodyNoteId(barIndex, i);
+      const pitch = note.pitch ? parsePitch(note.pitch) : null;
+      if (!pitch) {
+        tied = null;
+        return;
+      }
+      const t: { event: MelodyEvent; endStraight: number } | null = tied;
+      if (t && t.event.midi === pitch.midi && Math.abs(t.endStraight - start) < 1e-6) {
+        t.event.ids.push(id);
+        t.endStraight = pos;
+        t.event.duration = sw(ctx, pos) - t.event.time;
+        tied = note.tie ? t : null;
+        return;
+      }
+      const time = sw(ctx, start);
+      const onBeat = Math.abs(start - Math.round(start)) < 1e-6;
+      const event: MelodyEvent = {
+        track: "melody",
+        time,
+        duration: sw(ctx, pos) - time,
+        midi: pitch.midi,
+        velocity: onBeat ? 0.8 : 0.72,
+        ids: [id],
+      };
+      out.push(event);
+      tied = note.tie ? { event, endStraight: pos } : null;
+    });
+  });
+  // Leave a hair of space so repeated notes re-attack audibly.
+  for (const e of out) e.duration = Math.max(0.1, e.duration - 0.03);
   return out;
 }
 

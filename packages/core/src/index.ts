@@ -7,3 +7,4 @@ export * from "./arrange";
 export * from "./improv";
 export * from "./examples";
 export * from "./leadSheet";
+export * from "./melody";

@@ -1,5 +1,12 @@
 import * as Tone from "tone";
 import type { Arrangement, DrumVoice, PerformanceEvent, Track } from "@jcp/core";
+import { createVoice, type SoundId, type Voice } from "./sounds";
+
+/** The melody note sounding right now (for the sheet highlight and keyboard). */
+export interface MelodyNow {
+  ids: string[];
+  midi: number;
+}
 
 /**
  * Plays an Arrangement with Tone.js and hosts the improv "lead" instrument.
@@ -15,7 +22,10 @@ export class Engine {
   private scheduled: number[] = [];
   private positionListeners = new Set<(beat: number) => void>();
   private arrangement: Arrangement | null = null;
-  readonly mute: Record<Track, boolean> = { bass: false, piano: false, drums: false };
+  private melodyListeners = new Set<(now: MelodyNow | null) => void>();
+  private melodyNow: MelodyNow | null = null;
+  private sounds: { lead: SoundId; melody: SoundId } = { lead: "soft", melody: "sax" };
+  readonly mute: Record<Track, boolean> = { bass: false, piano: false, drums: false, melody: false };
 
   /** Must be called from a user gesture (tap) to unlock audio on phones. */
   async init(): Promise<void> {
@@ -24,7 +34,28 @@ export class Engine {
     // Backing-track events are scheduled ahead of time, so a short look-ahead is plenty.
     // (Tone's default is 100 ms, which you'd hear as lag if it applied to live notes.)
     Tone.getContext().lookAhead = 0.05;
-    this.rig = createRig();
+    this.rig = createRig(this.sounds);
+  }
+
+  /** Choose the instrument sound for your keyboard ("lead") or the chart's melody. */
+  setSound(part: "lead" | "melody", id: SoundId): void {
+    if (this.sounds[part] === id && this.rig) return;
+    this.sounds[part] = id;
+    if (!this.rig) return;
+    const old = this.rig[part];
+    old.synth.releaseAll();
+    this.rig[part] = createVoice(id, this.rig.volumes[part]);
+    setTimeout(() => old.dispose(), 1500); // let release tails finish
+  }
+
+  onMelody(fn: (now: MelodyNow | null) => void): () => void {
+    this.melodyListeners.add(fn);
+    return () => this.melodyListeners.delete(fn);
+  }
+
+  private emitMelody(now: MelodyNow | null): void {
+    this.melodyNow = now;
+    this.melodyListeners.forEach((fn) => fn(now));
   }
 
   get ready(): boolean {
@@ -90,7 +121,9 @@ export class Engine {
     transport.stop();
     transport.ticks = 0;
     this.rig?.piano.releaseAll();
+    this.rig?.melody.synth.releaseAll();
     this.positionListeners.forEach((fn) => fn(-1));
+    this.emitMelody(null);
   }
 
   onPosition(fn: (beat: number) => void): () => void {
@@ -101,11 +134,11 @@ export class Engine {
   /** Improv keyboard: start a note right away. Uses `immediate()` (no look-ahead),
    *  not `now()`, so the sound follows your finger with no added delay. */
   leadOn(midi: number, velocity = 0.8): void {
-    this.rig?.lead.triggerAttack(Tone.Frequency(midi, "midi").toFrequency(), Tone.immediate(), velocity);
+    this.rig?.lead.synth.triggerAttack(Tone.Frequency(midi, "midi").toFrequency(), Tone.immediate(), velocity);
   }
 
   leadOff(midi: number): void {
-    this.rig?.lead.triggerRelease(Tone.Frequency(midi, "midi").toFrequency(), Tone.immediate());
+    this.rig?.lead.synth.triggerRelease(Tone.Frequency(midi, "midi").toFrequency(), Tone.immediate());
   }
 
   private clearScheduled(): void {
@@ -116,7 +149,22 @@ export class Engine {
 
   private trigger(e: PerformanceEvent, time: number, ticks: (b: number) => string): void {
     const rig = this.rig;
-    if (!rig || this.mute[e.track]) return;
+    if (!rig) return;
+    if (e.track === "melody") {
+      // The highlight runs even when the melody is muted, so you can follow along silently.
+      const now: MelodyNow = { ids: e.ids, midi: e.midi };
+      const draw = Tone.getDraw();
+      draw.schedule(() => this.emitMelody(now), time);
+      const end = time + Tone.Time(ticks(e.duration)).toSeconds();
+      draw.schedule(() => {
+        if (this.melodyNow === now) this.emitMelody(null);
+      }, end);
+      if (!this.mute.melody) {
+        rig.melody.synth.triggerAttackRelease(Tone.Frequency(e.midi, "midi").toFrequency(), ticks(e.duration), time, e.velocity);
+      }
+      return;
+    }
+    if (this.mute[e.track]) return;
     if (e.track === "drums") {
       rig.drum(e.voice, time, e.velocity);
       return;
@@ -130,12 +178,13 @@ export class Engine {
 interface Rig {
   piano: Tone.PolySynth;
   bass: Tone.MonoSynth;
-  lead: Tone.PolySynth;
+  lead: Voice;
+  melody: Voice;
   drum: (voice: DrumVoice, time: number, velocity: number) => void;
   volumes: Record<Track | "lead", Tone.Volume>;
 }
 
-function createRig(): Rig {
+function createRig(sounds: { lead: SoundId; melody: SoundId }): Rig {
   const reverb = new Tone.Reverb({ decay: 2.2, wet: 1 }).toDestination();
   const reverbSend = new Tone.Gain(0.22).connect(reverb);
   const vol = (db: number, toReverb = false) => {
@@ -148,6 +197,7 @@ function createRig(): Rig {
     bass: vol(-6),
     drums: vol(-14),
     lead: vol(-8, true),
+    melody: vol(-9, true),
   };
 
   // Soft electric-piano-ish comping voice.
@@ -169,12 +219,9 @@ function createRig(): Rig {
     filterEnvelope: { attack: 0.002, decay: 0.2, sustain: 0.3, release: 0.2, baseFrequency: 180, octaves: 2.6 },
   }).connect(volumes.bass);
 
-  // Lead voice for improvising: a little brighter so it sits on top.
-  const lead = new Tone.PolySynth(Tone.Synth, {
-    oscillator: { type: "fattriangle", count: 2, spread: 12 },
-    envelope: { attack: 0.005, decay: 0.3, sustain: 0.5, release: 0.4 },
-  }).connect(volumes.lead);
-  lead.maxPolyphony = 10;
+  // Your keyboard and the chart melody each get a selectable sound (see sounds.ts).
+  const lead = createVoice(sounds.lead, volumes.lead);
+  const melody = createVoice(sounds.melody, volumes.melody);
 
   // --- drums ---
   const ride = new Tone.MetalSynth({
@@ -212,7 +259,7 @@ function createRig(): Rig {
     }
   };
 
-  return { piano, bass, lead, drum, volumes };
+  return { piano, bass, lead, melody, drum, volumes };
 }
 
 export const engine = new Engine();
