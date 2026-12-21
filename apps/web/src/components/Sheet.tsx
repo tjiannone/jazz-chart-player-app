@@ -107,6 +107,45 @@ const ROLE_INK: Record<NoteRole, string> = {
 };
 
 const SVG_NS = "http://www.w3.org/2000/svg";
+
+/** A chord symbol waiting for its final place: where it would like to start, and how wide it is. */
+interface ChordLabel {
+  el: SVGTextElement;
+  x: number;
+  width: number;
+}
+const LABEL_GAP = 5;
+const CHORD_FONT_PX = 15;
+
+/**
+ * Place a bar's chord symbols between `lo` and `hi` so that none overlap:
+ * each starts where it wants to if there is room, later ones are pushed right,
+ * and a group that runs past the bar line is pushed back left. When the bar is
+ * too narrow for all of them, they are drawn smaller.
+ */
+function spreadLabels(labels: ChordLabel[], lo: number, hi: number): void {
+  if (!labels.length) return;
+  const gaps = LABEL_GAP * (labels.length - 1);
+  const total = labels.reduce((a, l) => a + l.width, 0);
+  if (total + gaps > hi - lo) {
+    const scale = Math.max(0.62, (hi - lo - gaps) / total);
+    for (const l of labels) {
+      l.width *= scale;
+      l.el.style.fontSize = `${Math.round(CHORD_FONT_PX * scale * 10) / 10}px`;
+    }
+  }
+  let right = lo - LABEL_GAP;
+  for (const l of labels) {
+    l.x = Math.max(l.x, right + LABEL_GAP);
+    right = l.x + l.width;
+  }
+  let limit = hi;
+  for (let i = labels.length - 1; i >= 0; i--) {
+    const l = labels[i]!;
+    if (l.x + l.width > limit) l.x = Math.max(lo, limit - l.width);
+    limit = l.x - LABEL_GAP;
+  }
+}
 /** Width the page view is drawn at before being scaled to fit the screen. */
 const PAGE_WIDTH = 880;
 /** On phones the page is drawn narrower (bars closer together) so notes end up larger on screen. */
@@ -195,6 +234,7 @@ export const Sheet = memo(function Sheet({ chart, contextFor, showDegrees, layou
       let x = 1;
       prevLast = null; // ties don't cross rows
       prevTie = false;
+      const rowLabels: ChordLabel[] = [];
 
       row.forEach((barIndex, j) => {
         const bar: Bar = bars[barIndex]!;
@@ -305,21 +345,41 @@ export const Sheet = memo(function Sheet({ chart, contextFor, showDegrees, layou
           );
         }
 
-        // Chord symbols above the staff, placed at the note sounding when the chord starts.
+        // Chord symbols above the staff. A chord that starts with a note sits over that note;
+        // one that changes under a held note sits part-way to the next note, by time.
+        const labels: ChordLabel[] = [];
         let beat = 0;
         bar.chords.forEach((c) => {
           if (bar.pickup && c.symbol === "N.C.") return;
-          let cx = stave.getNoteStartX() + 2 + (beat / barBeats) * (stave.getNoteEndX() - stave.getNoteStartX());
-          const idx = starts.findIndex((s) => s >= beat - 1e-6);
-          if (melody.length && idx >= 0) cx = notes[idx]!.getAbsoluteX() - 4;
+          const from = stave.getNoteStartX();
+          let cx = from + 2 + (beat / barBeats) * (stave.getNoteEndX() - from);
+          if (melody.length) {
+            const at = starts.findIndex((st) => Math.abs(st - beat) < 1e-6);
+            if (at >= 0) cx = notes[at]!.getAbsoluteX() - 4;
+            else {
+              let held = -1;
+              starts.forEach((st, k) => {
+                if (st <= beat) held = k;
+              });
+              const x0 = held >= 0 ? notes[held]!.getAbsoluteX() : from;
+              const b0 = held >= 0 ? starts[held]! : 0;
+              const x1 = held + 1 < notes.length ? notes[held + 1]!.getAbsoluteX() : x + w;
+              const b1 = held + 1 < notes.length ? starts[held + 1]! : barBeats;
+              cx = x0 + ((beat - b0) / Math.max(1e-6, b1 - b0)) * (x1 - x0) - 4;
+            }
+          }
           const t = document.createElementNS(SVG_NS, "text");
-          t.setAttribute("x", String(cx));
           t.setAttribute("y", "46"); // just above its own staff, clear of the row above
           t.setAttribute("class", "sheet-chord");
           t.textContent = prettySymbol(c.symbol);
           svg.appendChild(t);
+          const measured = t.getComputedTextLength?.() ?? 0;
+          labels.push({ el: t, x: cx, width: measured > 0 ? measured : t.textContent.length * 8.5 });
           beat += c.beats;
         });
+        // Stop short of the bar line, so it stays clear which bar a symbol belongs to.
+        spreadLabels(labels, stave.getNoteStartX() - 6, x + w - 8);
+        rowLabels.push(...labels);
 
         const label = sectionStarts.get(barIndex);
         if (label) {
@@ -332,6 +392,14 @@ export const Sheet = memo(function Sheet({ chart, contextFor, showDegrees, layou
         }
         x += w;
       });
+
+      // A bar too crowded to hold its own symbols spills over; keep even those apart.
+      let right = -Infinity;
+      for (const l of rowLabels) {
+        l.x = Math.max(l.x, right + LABEL_GAP);
+        right = l.x + l.width;
+        l.el.setAttribute("x", String(Math.round(l.x * 10) / 10));
+      }
     });
 
     // Page view: the page fills the screen's width (times the reader's zoom) and scrolls.
