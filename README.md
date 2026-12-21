@@ -1,6 +1,10 @@
 # Jazz Chart Player
 
-A phone-friendly practice app for jazz lead sheets. You can:
+A phone-friendly practice app for jazz lead sheets.
+
+<img src="docs/screenshot-phone.png" width="300" alt="The app on a phone: chart with the current bar highlighted, transport, and the chord-aware keyboard">
+
+You can:
 
 1. **Get the chords in** by typing them, tapping them in, or pasting a screenshot of a lead sheet (Claude reads the chords from the image).
 2. **Hear the changes played back** by a synthesized rhythm section (piano, bass, drums) at any tempo, in a feel you pick: swing, two feel, ballad, bossa or even 8ths, with adjustable swing amount and a count-in.
