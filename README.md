@@ -1,0 +1,85 @@
+# Jazz Chart Player
+
+A phone-friendly practice app for jazz lead sheets. You can:
+
+1. **Get the chords in** by typing them, tapping them in, or pasting a screenshot of a lead sheet (Claude reads the chords from the image).
+2. **Hear the changes played back** by a synthesized rhythm section (piano, bass, drums) at any tempo, in a feel you pick: swing, two feel, ballad, bossa or even 8ths, with adjustable swing amount and a count-in.
+3. **Improvise on top** with a touch keyboard that changes colour with every chord. You choose how much help it gives:
+   - **Chord tones**: root, 3rd, 5th, 7th
+   - **+ Extensions**: adds the 9ths, 11ths, 13ths and alterations that fit
+   - **Full scale**: the scale that best fits each chord (Dorian on m7, altered on 7alt, Locrian on m7b5, and so on)
+   - **All notes**: chromatic, with the chord colours still shown
+
+   Tap the scale name to pick your own scale for a chord, for every chord with that symbol or for just one bar. The picker suggests scales for the chord first and lets you preview them. It can also build a scale on another root (for example, B♭ melodic minor over A7alt). Choose a **Piano** view (other keys locked or dimmed) or a **Pads** view that shows only the notes you can play, as big buttons for small screens.
+
+## Layout
+
+```
+packages/core   Pure TypeScript music engine (no DOM, fully unit-tested)
+  chord.ts        Chord-symbol parser (Cm7, Bb7#11, F/A, Cø, C7alt, ...)
+  chart.ts        Text chart format <-> Chart model, bar timeline
+  voicing.ts      Piano voicings with voice leading
+  arrange.ts      Feels -> bass / piano / drum events (walking bass, comping, ride)
+  improv.ts       Scale library, chord->scale suggestions, note guides per level
+apps/web        React + Vite PWA, Tone.js audio
+  audio/engine.ts   Schedules arrangements, loops choruses, hosts the lead synth
+  components/       ChartView, ChartInput (type / screenshot / tap), Transport,
+                    ImprovPanel + ImprovKeyboard, ScalePicker
+apps/server     Express API: POST /api/read-chart (lead-sheet image -> Chart JSON via Claude)
+```
+
+The `Chart` type in `packages/core/src/types.ts` is the contract between everything: every input method produces one, and the arranger and improv guide consume it.
+
+## Running it
+
+Requires Node 22+.
+
+```bash
+npm install
+cp .env.example .env      # add ANTHROPIC_API_KEY to enable screenshot reading
+npm run dev               # web on :5173, API on :8787
+```
+
+Open the address Vite prints under "Network" on your phone (same Wi-Fi) to use it there. Everything except screenshot reading works without an API key.
+
+For screenshot reading, the server needs Anthropic credentials: either `ant auth login` on your machine, or `ANTHROPIC_API_KEY` in `.env`. The key is used only on the server; the phone never sees it.
+
+Other scripts:
+
+```bash
+npm test                  # core engine unit tests (vitest)
+npm run typecheck         # all workspaces
+npm run build && npm start   # production: the server also serves the built web app
+```
+
+> **iPhone tip:** Web audio is silenced by the ring/silent switch. Flip it to ring if you hear nothing.
+
+## The text chart format
+
+```
+title: Autumn Changes
+key: G minor
+time: 4/4
+tempo: 160
+feel: swing
+
+[A]
+| Cm7 F7 | Bbmaj7 | Ebmaj7 | Am7b5 D7 |
+| Gm6 | % | C7 / / F7 | N.C. |
+```
+
+- `|` separates bars. Chords in a bar share its beats evenly; `/` holds the previous chord one more beat.
+- `%` repeats the previous bar; `N.C.` is no chord; `[A]` starts a section.
+- A line with no `|` is read as one chord per bar (`Dm7 G7 Cmaj7`), which is quick to type on a phone.
+- Lines starting with `# ` are comments. Notes from the screenshot reader about anything it was unsure of show up there.
+
+## Roadmap ideas
+
+- Sampled piano / upright bass (swap synths in `createRig()` for `Tone.Sampler`)
+- Repeat signs and 1st/2nd endings in the text format (the image reader already expands them)
+- Fresh comping/walking choices on each chorus (re-seed `arrange()` per loop)
+- Transpose, and practice loops over a range of bars
+- Tempo ramp ("speed trainer")
+- Look-ahead on the keyboard: show the next chord's tones in the last beat before a change
+- Record and play back your improvisation; MIDI keyboard input (Web MIDI)
+- Offline PWA (service worker) and saved chart library

@@ -1,0 +1,135 @@
+import { useRef } from "react";
+import { pcToName, type GuideNote, type NoteGuide } from "@jcp/core";
+
+export type KeyboardView = "keys" | "pads";
+
+interface Props {
+  guide: NoteGuide | null;
+  view: KeyboardView;
+  /** Lowest MIDI note shown (should be a C). */
+  low: number;
+  octaves: number;
+  /** When true, notes outside the current level can't be played. */
+  lock: boolean;
+  onNoteOn: (midi: number) => void;
+  onNoteOff: (midi: number) => void;
+}
+
+const BLACK = new Set([1, 3, 6, 8, 10]);
+
+/**
+ * Touch keyboard that re-colours itself for the chord being played.
+ * Supports multi-touch and sliding a finger across keys (glissando).
+ */
+export function ImprovKeyboard({ guide, view, low, octaves, lock, onNoteOn, onNoteOff }: Props) {
+  const active = useRef(new Map<number, number>()); // pointerId -> midi
+  const high = low + octaves * 12;
+
+  const noteInfo = (midi: number): GuideNote | undefined => guide?.notes[midi % 12];
+  const playable = (midi: number) => !lock || !guide || noteInfo(midi)?.enabled === true;
+
+  const midiFromPoint = (x: number, y: number): number | null => {
+    const el = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-midi]");
+    return el ? Number(el.dataset.midi) : null;
+  };
+
+  const start = (pointerId: number, midi: number | null) => {
+    if (midi === null || !playable(midi)) return;
+    active.current.set(pointerId, midi);
+    onNoteOn(midi);
+  };
+  const end = (pointerId: number) => {
+    const midi = active.current.get(pointerId);
+    if (midi !== undefined) onNoteOff(midi);
+    active.current.delete(pointerId);
+  };
+
+  const handlers = {
+    onPointerDown: (e: React.PointerEvent) => {
+      e.preventDefault();
+      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+      start(e.pointerId, midiFromPoint(e.clientX, e.clientY));
+    },
+    onPointerMove: (e: React.PointerEvent) => {
+      if (!active.current.has(e.pointerId)) return;
+      const midi = midiFromPoint(e.clientX, e.clientY);
+      if (midi !== null && midi !== active.current.get(e.pointerId) && playable(midi)) {
+        end(e.pointerId);
+        start(e.pointerId, midi);
+      }
+    },
+    onPointerUp: (e: React.PointerEvent) => end(e.pointerId),
+    onPointerCancel: (e: React.PointerEvent) => end(e.pointerId),
+  };
+
+  if (view === "pads") {
+    const pads: number[] = [];
+    for (let m = low; m <= high; m++) if (!guide || noteInfo(m)?.enabled) pads.push(m);
+    return (
+      <div className="pads" {...handlers}>
+        {pads.map((m) => {
+          const info = noteInfo(m);
+          return (
+            <div key={m} data-midi={m} className={`pad role-${info?.role ?? "scale"}`}>
+              <span className="pad-name">{pcToName(m % 12)}</span>
+              <span className="pad-degree">{info?.degree}</span>
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
+
+  const whites: number[] = [];
+  for (let m = low; m <= high; m++) if (!BLACK.has(m % 12)) whites.push(m);
+  const whiteWidth = 100 / whites.length;
+
+  return (
+    <div className="keys" {...handlers}>
+      {whites.map((m) => (
+        <Key key={m} midi={m} info={noteInfo(m)} playable={playable(m)} guided={!!guide} style={{ width: `${whiteWidth}%` }} />
+      ))}
+      {Array.from({ length: high - low + 1 }, (_, i) => low + i)
+        .filter((m) => BLACK.has(m % 12))
+        .map((m) => {
+          const whiteIndex = whites.findIndex((w) => w > m);
+          return (
+            <Key
+              key={m}
+              midi={m}
+              black
+              info={noteInfo(m)}
+              playable={playable(m)}
+              guided={!!guide}
+              style={{ left: `${whiteIndex * whiteWidth - whiteWidth * 0.32}%`, width: `${whiteWidth * 0.64}%` }}
+            />
+          );
+        })}
+    </div>
+  );
+}
+
+function Key({
+  midi,
+  black,
+  info,
+  playable,
+  guided,
+  style,
+}: {
+  midi: number;
+  black?: boolean;
+  info?: GuideNote;
+  playable: boolean;
+  guided: boolean;
+  style: React.CSSProperties;
+}) {
+  const lit = guided && info?.enabled;
+  const cls = ["key", black ? "black" : "white", lit ? `lit role-${info!.role}` : "", playable ? "" : "disabled"].join(" ");
+  return (
+    <div data-midi={midi} className={cls} style={style}>
+      {lit && <span className="key-degree">{info!.degree}</span>}
+      {!black && midi % 12 === 0 && <span className="key-c">C{Math.floor(midi / 12) - 1}</span>}
+    </div>
+  );
+}

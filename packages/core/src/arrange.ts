@@ -16,10 +16,10 @@ export interface FeelInfo {
 }
 
 export const FEELS: FeelInfo[] = [
-  { id: "swing", label: "Swing (walking 4)", description: "Walking bass, ride cymbal, comping piano", defaultTempo: 160, defaultSwing: 0.64 },
+  { id: "swing", label: "Swing", description: "Walking 4 bass, ride cymbal, comping piano", defaultTempo: 160, defaultSwing: 0.64 },
   { id: "two-feel", label: "Two feel", description: "Bass in half notes, light swing", defaultTempo: 130, defaultSwing: 0.64 },
   { id: "ballad", label: "Ballad", description: "Sustained chords, brushes, half-note bass", defaultTempo: 66, defaultSwing: 0.62 },
-  { id: "bossa", label: "Bossa nova", description: "Straight 8ths, clave rim, root-fifth bass", defaultTempo: 140, defaultSwing: 0.5 },
+  { id: "bossa", label: "Bossa", description: "Straight 8ths, clave rim, root-fifth bass", defaultTempo: 140, defaultSwing: 0.5 },
   { id: "even8", label: "Even 8ths", description: "Straight-eighth groove, backbeat", defaultTempo: 110, defaultSwing: 0.5 },
 ];
 

@@ -213,3 +213,40 @@ export function barTimeline(chart: Chart): { bars: Bar[]; timing: BarTiming[]; t
   }
   return { bars, timing, totalBeats: beat };
 }
+
+export interface ChordSlotInfo {
+  barIndex: number;
+  slotIndex: number;
+  symbol: string;
+  startBeat: number;
+  beats: number;
+}
+
+/** Every chord in the chart in order, with its absolute start beat. */
+export function chordSlots(chart: Chart): ChordSlotInfo[] {
+  const { bars, timing } = barTimeline(chart);
+  const out: ChordSlotInfo[] = [];
+  bars.forEach((bar, barIndex) => {
+    let beat = timing[barIndex]!.startBeat;
+    bar.chords.forEach((c, slotIndex) => {
+      out.push({ barIndex, slotIndex, symbol: c.symbol, startBeat: beat, beats: c.beats });
+      beat += c.beats;
+    });
+  });
+  return out;
+}
+
+/** The slot sounding at `beat` (binary search over `chordSlots` output). */
+export function slotAtBeat(slots: ChordSlotInfo[], beat: number): ChordSlotInfo | undefined {
+  let lo = 0;
+  let hi = slots.length - 1;
+  let found: ChordSlotInfo | undefined;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (slots[mid]!.startBeat <= beat) {
+      found = slots[mid];
+      lo = mid + 1;
+    } else hi = mid - 1;
+  }
+  return found;
+}

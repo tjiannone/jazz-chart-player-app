@@ -67,3 +67,13 @@ tempo: 160
     expect(t.timing.map((b) => b.startBeat)).toEqual([0, 4, 8]);
   });
 });
+
+import { chordSlots, slotAtBeat } from "../src";
+describe("chordSlots", () => {
+  it("finds the chord at a beat", () => {
+    const slots = chordSlots(parseChartText("| C F | G7 |").chart);
+    expect(slots.map((s) => s.startBeat)).toEqual([0, 2, 4]);
+    expect(slotAtBeat(slots, 3)?.symbol).toBe("F");
+    expect(slotAtBeat(slots, 7)?.symbol).toBe("G7");
+  });
+});

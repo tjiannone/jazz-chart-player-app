@@ -1,0 +1,210 @@
+import * as Tone from "tone";
+import type { Arrangement, DrumVoice, PerformanceEvent, Track } from "@jcp/core";
+
+/**
+ * Plays an Arrangement with Tone.js and hosts the improv "lead" instrument.
+ *
+ * Times in the arrangement are in beats; we schedule them in Transport ticks so
+ * tempo changes apply live. The count-in plays once, then the chorus loops.
+ *
+ * Instruments are synthesized (no downloads) so it works offline. Swapping the
+ * piano/bass for sampled instruments is a contained change in `createRig()`.
+ */
+export class Engine {
+  private rig: Rig | null = null;
+  private scheduled: number[] = [];
+  private positionListeners = new Set<(beat: number) => void>();
+  private arrangement: Arrangement | null = null;
+  readonly mute: Record<Track, boolean> = { bass: false, piano: false, drums: false };
+
+  /** Must be called from a user gesture (tap) to unlock audio on phones. */
+  async init(): Promise<void> {
+    if (this.rig) return;
+    await Tone.start();
+    this.rig = createRig();
+  }
+
+  get isPlaying(): boolean {
+    return Tone.getTransport().state === "started";
+  }
+
+  setTempo(bpm: number): void {
+    Tone.getTransport().bpm.value = bpm;
+  }
+
+  setVolume(track: Track | "lead", db: number): void {
+    this.rig?.volumes[track].volume.rampTo(db, 0.05);
+  }
+
+  /** (Re)schedule an arrangement. Safe to call while playing: position is kept. */
+  load(arrangement: Arrangement, loop = true): void {
+    const transport = Tone.getTransport();
+    this.arrangement = arrangement;
+    this.clearScheduled();
+    const ppq = transport.PPQ;
+    const ticks = (beats: number) => `${Math.round(beats * ppq)}i`;
+    const offset = arrangement.countInBeats;
+
+    for (const e of arrangement.countIn) {
+      this.scheduled.push(transport.schedule((time) => this.trigger(e, time, ticks), ticks(e.time)));
+    }
+    for (const e of arrangement.events) {
+      this.scheduled.push(transport.schedule((time) => this.trigger(e, time, ticks), ticks(e.time + offset)));
+    }
+
+    // Beat clock for the UI (bar highlight, improv keyboard).
+    this.scheduled.push(
+      transport.scheduleRepeat(
+        (time) => {
+          const beat = Math.round(transport.getTicksAtTime(time) / ppq) - offset;
+          Tone.getDraw().schedule(() => this.positionListeners.forEach((fn) => fn(beat)), time);
+        },
+        "4n",
+        0,
+      ),
+    );
+
+    transport.loop = loop;
+    transport.loopStart = ticks(offset);
+    transport.loopEnd = ticks(offset + arrangement.totalBeats);
+    transport.timeSignature = arrangement.beatsPerBar;
+  }
+
+  play(fromBeat = 0): void {
+    if (!this.arrangement) return;
+    const transport = Tone.getTransport();
+    const start = fromBeat > 0 ? this.arrangement.countInBeats + fromBeat : 0;
+    transport.ticks = Math.round(start * transport.PPQ);
+    transport.start("+0.05");
+  }
+
+  stop(): void {
+    const transport = Tone.getTransport();
+    transport.stop();
+    transport.ticks = 0;
+    this.rig?.piano.releaseAll();
+    this.positionListeners.forEach((fn) => fn(-1));
+  }
+
+  onPosition(fn: (beat: number) => void): () => void {
+    this.positionListeners.add(fn);
+    return () => this.positionListeners.delete(fn);
+  }
+
+  /** Improv keyboard: start a note now. */
+  leadOn(midi: number, velocity = 0.8): void {
+    this.rig?.lead.triggerAttack(Tone.Frequency(midi, "midi").toFrequency(), Tone.now(), velocity);
+  }
+
+  leadOff(midi: number): void {
+    this.rig?.lead.triggerRelease(Tone.Frequency(midi, "midi").toFrequency(), Tone.now());
+  }
+
+  private clearScheduled(): void {
+    const transport = Tone.getTransport();
+    for (const id of this.scheduled) transport.clear(id);
+    this.scheduled = [];
+  }
+
+  private trigger(e: PerformanceEvent, time: number, ticks: (b: number) => string): void {
+    const rig = this.rig;
+    if (!rig || this.mute[e.track]) return;
+    if (e.track === "drums") {
+      rig.drum(e.voice, time, e.velocity);
+      return;
+    }
+    const freqs = e.midi.map((m) => Tone.Frequency(m, "midi").toFrequency());
+    if (e.track === "bass") rig.bass.triggerAttackRelease(freqs[0]!, ticks(e.duration), time, e.velocity);
+    else rig.piano.triggerAttackRelease(freqs, ticks(e.duration), time, e.velocity);
+  }
+}
+
+interface Rig {
+  piano: Tone.PolySynth;
+  bass: Tone.MonoSynth;
+  lead: Tone.PolySynth;
+  drum: (voice: DrumVoice, time: number, velocity: number) => void;
+  volumes: Record<Track | "lead", Tone.Volume>;
+}
+
+function createRig(): Rig {
+  const reverb = new Tone.Reverb({ decay: 2.2, wet: 1 }).toDestination();
+  const reverbSend = new Tone.Gain(0.22).connect(reverb);
+  const vol = (db: number, toReverb = false) => {
+    const v = new Tone.Volume(db).toDestination();
+    if (toReverb) v.connect(reverbSend);
+    return v;
+  };
+  const volumes = {
+    piano: vol(-12, true),
+    bass: vol(-6),
+    drums: vol(-14),
+    lead: vol(-8, true),
+  };
+
+  // Soft electric-piano-ish comping voice.
+  const piano = new Tone.PolySynth(Tone.FMSynth, {
+    harmonicity: 3,
+    modulationIndex: 2.5,
+    oscillator: { type: "sine" },
+    modulation: { type: "sine" },
+    envelope: { attack: 0.004, decay: 1.4, sustain: 0.25, release: 0.9 },
+    modulationEnvelope: { attack: 0.002, decay: 0.4, sustain: 0.1, release: 0.5 },
+  }).connect(volumes.piano);
+  piano.maxPolyphony = 24;
+
+  // Round, plucky upright-ish bass.
+  const bass = new Tone.MonoSynth({
+    oscillator: { type: "triangle" },
+    filter: { type: "lowpass", Q: 1, rolloff: -24 },
+    envelope: { attack: 0.005, decay: 0.35, sustain: 0.45, release: 0.15 },
+    filterEnvelope: { attack: 0.002, decay: 0.2, sustain: 0.3, release: 0.2, baseFrequency: 180, octaves: 2.6 },
+  }).connect(volumes.bass);
+
+  // Lead voice for improvising: a little brighter so it sits on top.
+  const lead = new Tone.PolySynth(Tone.Synth, {
+    oscillator: { type: "fattriangle", count: 2, spread: 12 },
+    envelope: { attack: 0.005, decay: 0.3, sustain: 0.5, release: 0.4 },
+  }).connect(volumes.lead);
+  lead.maxPolyphony = 10;
+
+  // --- drums ---
+  const ride = new Tone.MetalSynth({
+    envelope: { attack: 0.001, decay: 0.9, release: 0.3 },
+    harmonicity: 5.1,
+    modulationIndex: 24,
+    resonance: 5200,
+    octaves: 1.2,
+  }).connect(volumes.drums);
+  ride.frequency.value = 340;
+  const hat = new Tone.MetalSynth({
+    envelope: { attack: 0.001, decay: 0.06, release: 0.02 },
+    harmonicity: 5.1,
+    modulationIndex: 32,
+    resonance: 7000,
+    octaves: 1,
+  }).connect(volumes.drums);
+  hat.frequency.value = 250;
+  const kick = new Tone.MembraneSynth({ pitchDecay: 0.03, octaves: 5, envelope: { attack: 0.001, decay: 0.35, sustain: 0 } }).connect(volumes.drums);
+  const snare = new Tone.NoiseSynth({ noise: { type: "white" }, envelope: { attack: 0.001, decay: 0.14, sustain: 0 } }).connect(volumes.drums);
+  const brushFilter = new Tone.Filter(2500, "bandpass").connect(volumes.drums);
+  const brush = new Tone.NoiseSynth({ noise: { type: "pink" }, envelope: { attack: 0.03, decay: 0.3, sustain: 0 } }).connect(brushFilter);
+  const rim = new Tone.MembraneSynth({ pitchDecay: 0.005, octaves: 1.5, envelope: { attack: 0.001, decay: 0.05, sustain: 0 } }).connect(volumes.drums);
+  const stick = new Tone.MembraneSynth({ pitchDecay: 0.004, octaves: 1, envelope: { attack: 0.001, decay: 0.04, sustain: 0 } }).connect(volumes.drums);
+
+  const drum = (voice: DrumVoice, time: number, v: number) => {
+    switch (voice) {
+      case "ride": ride.triggerAttackRelease("32n", time, v * 0.5); break;
+      case "hihat": hat.triggerAttackRelease("32n", time, v * 0.6); break;
+      case "kick": kick.triggerAttackRelease("C1", "8n", time, v); break;
+      case "snare": snare.triggerAttackRelease("16n", time, v * 0.6); break;
+      case "brush": brush.triggerAttackRelease("8n", time, v * 0.7); break;
+      case "rim": rim.triggerAttackRelease("E5", "32n", time, v); break;
+      case "stick": stick.triggerAttackRelease("G5", "32n", time, v); break;
+    }
+  };
+
+  return { piano, bass, lead, drum, volumes };
+}
+
+export const engine = new Engine();

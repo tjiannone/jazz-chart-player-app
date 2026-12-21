@@ -1,0 +1,111 @@
+import { useRef, useState } from "react";
+import { FEELS, getFeel, type FeelId, type Track } from "@jcp/core";
+
+interface Props {
+  playing: boolean;
+  onPlay: () => void;
+  onStop: () => void;
+  tempo: number;
+  setTempo: (n: number) => void;
+  feel: FeelId;
+  setFeel: (f: FeelId) => void;
+  swing: number | null;
+  setSwing: (n: number | null) => void;
+  countIn: number;
+  setCountIn: (n: number) => void;
+  mute: Record<Track, boolean>;
+  setMute: (m: Record<Track, boolean>) => void;
+}
+
+const clampTempo = (n: number) => Math.max(30, Math.min(360, Math.round(n)));
+
+export function Transport(p: Props) {
+  const taps = useRef<number[]>([]);
+  const tap = () => {
+    const now = performance.now();
+    taps.current = [...taps.current.filter((t) => now - t < 2500), now].slice(-6);
+    if (taps.current.length >= 2) {
+      const gaps = taps.current.slice(1).map((t, i) => t - taps.current[i]!);
+      p.setTempo(clampTempo(60000 / (gaps.reduce((a, b) => a + b, 0) / gaps.length)));
+    }
+  };
+  const swingValue = p.swing ?? getFeel(p.feel).defaultSwing;
+  const [open, setOpen] = useState(false);
+
+  return (
+    <div className="transport">
+      <div className="transport-row">
+        <button className={`play-btn ${p.playing ? "on" : ""}`} onClick={p.playing ? p.onStop : p.onPlay} aria-label={p.playing ? "Stop" : "Play"}>
+          {p.playing ? "■" : "▶"}
+        </button>
+        <div className="tempo">
+          <button className="icon-btn" onClick={() => p.setTempo(clampTempo(p.tempo - 5))} aria-label="Slower">−</button>
+          <div className="tempo-value">
+            <input
+              type="number"
+              inputMode="numeric"
+              value={p.tempo}
+              onChange={(e) => p.setTempo(clampTempo(Number(e.target.value) || p.tempo))}
+              aria-label="Tempo in bpm"
+            />
+            <span>bpm</span>
+          </div>
+          <button className="icon-btn" onClick={() => p.setTempo(clampTempo(p.tempo + 5))} aria-label="Faster">+</button>
+        </div>
+        <select className="feel-select" value={p.feel} onChange={(e) => p.setFeel(e.target.value as FeelId)} aria-label="Feel">
+          {FEELS.map((f) => (
+            <option key={f.id} value={f.id}>{f.label}</option>
+          ))}
+        </select>
+        <button className={`icon-btn ${open ? "active" : ""}`} onClick={() => setOpen((v) => !v)} aria-label="More playback settings">⚙</button>
+      </div>
+      {open && (
+        <div className="transport-more">
+          <div className="transport-row">
+            <input
+              className="tempo-slider"
+              type="range"
+              min={30}
+              max={360}
+              value={p.tempo}
+              onChange={(e) => p.setTempo(Number(e.target.value))}
+              aria-label="Tempo"
+            />
+            <button className="btn small" onClick={tap}>Tap tempo</button>
+          </div>
+          <div className="transport-row wrap">
+            <label className="inline-field">
+              Swing
+              <input
+                type="range"
+                min={0.5}
+                max={0.75}
+                step={0.01}
+                value={swingValue}
+                onChange={(e) => p.setSwing(Number(e.target.value))}
+                aria-label="Swing amount"
+              />
+              <span className="hint">{swingValue <= 0.52 ? "straight" : swingValue < 0.62 ? "light" : swingValue < 0.69 ? "medium" : "heavy"}</span>
+              {p.swing !== null && <button className="link-btn" onClick={() => p.setSwing(null)}>auto</button>}
+            </label>
+            <label className="inline-field">
+              Count-in
+              <select value={p.countIn} onChange={(e) => p.setCountIn(Number(e.target.value))}>
+                <option value={0}>none</option>
+                <option value={1}>1 bar</option>
+                <option value={2}>2 bars</option>
+              </select>
+            </label>
+            <div className="mutes">
+              {(["piano", "bass", "drums"] as Track[]).map((t) => (
+                <button key={t} className={`chip ${p.mute[t] ? "off" : "on"}`} onClick={() => p.setMute({ ...p.mute, [t]: !p.mute[t] })}>
+                  {t}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
