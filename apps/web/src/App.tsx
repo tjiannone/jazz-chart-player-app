@@ -110,7 +110,12 @@ export default function App() {
 
   const focusChord = focusSlot ? parseChord(focusSlot.symbol) : null;
   const focusChoice = focusSlot ? choiceFor(focusSlot.barIndex, focusSlot.slotIndex, focusSlot.symbol) : undefined;
-  const guide = focusChord ? noteGuide(focusChord, improv.level, focusChoice) : null;
+  // Memoized so the keyboard only re-renders when the chord (or settings) change, not every beat.
+  const guide = useMemo(
+    () => (focusChord ? noteGuide(focusChord, improv.level, focusChoice) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [focusSlot?.symbol, focusSlot?.barIndex, focusSlot?.slotIndex, improv.level, focusChoice?.scaleId, focusChoice?.root],
+  );
 
   const applyOverride = (bar: number, slot: number, symbol: string, choice: ScaleChoice | null, scope: OverrideScope) => {
     const next: ScaleOverrides = { bySlot: { ...overrides.bySlot }, bySymbol: { ...overrides.bySymbol } };
@@ -125,10 +130,11 @@ export default function App() {
     setOverridesByChart({ ...overridesByChart, [chartId]: next });
   };
 
-  const noteOn = async (midi: number) => {
-    await engine.init();
-    engine.leadOn(midi);
-  };
+  const noteOn = useCallback((midi: number) => {
+    if (engine.ready) engine.leadOn(midi);
+    else void engine.init().then(() => engine.leadOn(midi));
+  }, []);
+  const noteOff = useCallback((midi: number) => engine.leadOff(midi), []);
 
   const previewScale = async (notes: number[]) => {
     await engine.init();
@@ -193,7 +199,7 @@ export default function App() {
           isCustom={!!focusChoice}
           onChangeScale={() => focusSlot && setPicker({ bar: focusSlot.barIndex, slot: focusSlot.slotIndex })}
           onNoteOn={noteOn}
-          onNoteOff={(m) => engine.leadOff(m)}
+          onNoteOff={noteOff}
         />}
       </div>
 

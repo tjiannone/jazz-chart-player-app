@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { memo, useRef } from "react";
 import { pcToName, type GuideNote, type NoteGuide } from "@jcp/core";
 
 export type KeyboardView = "keys" | "pads";
@@ -21,7 +21,7 @@ const BLACK = new Set([1, 3, 6, 8, 10]);
  * Touch keyboard that re-colours itself for the chord being played.
  * Supports multi-touch and sliding a finger across keys (glissando).
  */
-export function ImprovKeyboard({ guide, view, low, octaves, lock, onNoteOn, onNoteOff }: Props) {
+export const ImprovKeyboard = memo(function ImprovKeyboard({ guide, view, low, octaves, lock, onNoteOn, onNoteOff }: Props) {
   const active = useRef(new Map<number, number>()); // pointerId -> midi
   const high = low + octaves * 12;
 
@@ -60,6 +60,7 @@ export function ImprovKeyboard({ guide, view, low, octaves, lock, onNoteOn, onNo
     },
     onPointerUp: (e: React.PointerEvent) => end(e.pointerId),
     onPointerCancel: (e: React.PointerEvent) => end(e.pointerId),
+    onContextMenu: (e: React.MouseEvent) => e.preventDefault(),
   };
 
   if (view === "pads") {
@@ -107,7 +108,7 @@ export function ImprovKeyboard({ guide, view, low, octaves, lock, onNoteOn, onNo
         })}
     </div>
   );
-}
+});
 
 function Key({
   midi,

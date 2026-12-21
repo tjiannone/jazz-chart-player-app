@@ -21,7 +21,14 @@ export class Engine {
   async init(): Promise<void> {
     if (this.rig) return;
     await Tone.start();
+    // Backing-track events are scheduled ahead of time, so a short look-ahead is plenty.
+    // (Tone's default is 100 ms, which you'd hear as lag if it applied to live notes.)
+    Tone.getContext().lookAhead = 0.05;
     this.rig = createRig();
+  }
+
+  get ready(): boolean {
+    return this.rig !== null;
   }
 
   get isPlaying(): boolean {
@@ -91,13 +98,14 @@ export class Engine {
     return () => this.positionListeners.delete(fn);
   }
 
-  /** Improv keyboard: start a note now. */
+  /** Improv keyboard: start a note right away. Uses `immediate()` (no look-ahead),
+   *  not `now()`, so the sound follows your finger with no added delay. */
   leadOn(midi: number, velocity = 0.8): void {
-    this.rig?.lead.triggerAttack(Tone.Frequency(midi, "midi").toFrequency(), Tone.now(), velocity);
+    this.rig?.lead.triggerAttack(Tone.Frequency(midi, "midi").toFrequency(), Tone.immediate(), velocity);
   }
 
   leadOff(midi: number): void {
-    this.rig?.lead.triggerRelease(Tone.Frequency(midi, "midi").toFrequency(), Tone.now());
+    this.rig?.lead.triggerRelease(Tone.Frequency(midi, "midi").toFrequency(), Tone.immediate());
   }
 
   private clearScheduled(): void {
