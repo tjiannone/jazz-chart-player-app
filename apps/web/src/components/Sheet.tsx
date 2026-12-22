@@ -203,9 +203,11 @@ export const Sheet = memo(function Sheet({ chart, contextFor, showDegrees, layou
     if (stage) {
       // Start from a comfortable size, see how many lines that fits, then size the notation
       // so that exactly that many fill the height: no line is ever cut in half.
+      // (A little paper is left under the last line, for degree labels that hang below low notes.)
+      const room = stageHeight - 12;
       const comfortable = perRow === 4 ? (box.width - 8) / pageWidth : 1.12;
-      const lines = Math.max(1, Math.round(stageHeight / (rowHeight * comfortable)));
-      const scale = Math.min(1.7, Math.max(0.45, stageHeight / (lines * rowHeight)));
+      const lines = Math.max(1, Math.round(room / (rowHeight * comfortable)));
+      const scale = Math.min(1.7, Math.max(0.45, room / (lines * rowHeight)));
       width = Math.round((box.width - 8) / scale);
     }
     const key = parseKey(chart.key);
@@ -513,8 +515,9 @@ export function useSheetHighlight(
   follow: boolean,
   /** Changes whenever the sheet is redrawn (its elements are new and need their highlights back). */
   drawn: number,
-  /** Where the playing line is kept: the middle of the view, or its top (the lines to come below it). */
-  align: "center" | "top" = "center",
+  /** Where the playing line is kept: the middle of the view, or this many lines down from its top
+   *  (the lines to come below it). */
+  align: "center" | number = "center",
 ) {
   const lastRow = useRef<Element | null>(null);
 
@@ -529,7 +532,7 @@ export function useSheetHighlight(
       // Scroll only our own container (scrollIntoView could also move the page hosting the app).
       const r = row.getBoundingClientRect();
       const c = root.getBoundingClientRect();
-      const top = root.scrollTop + (r.top - c.top) - (align === "top" ? 0 : Math.max(0, (c.height - r.height) / 2));
+      const top = root.scrollTop + (r.top - c.top) - (align === "center" ? Math.max(0, (c.height - r.height) / 2) : align * r.height);
       root.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
     }
     // Zoomed-in page: keep the playing bar in view sideways too.

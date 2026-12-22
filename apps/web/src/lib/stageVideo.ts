@@ -1,4 +1,5 @@
 import { pcToName, type GuideNote, type NoteGuide, type NoteRole } from "@jcp/core";
+import { prettySymbol } from "../components/ChartView";
 import { SAFE } from "./shortsLayout";
 
 /**
@@ -55,6 +56,8 @@ export interface SheetAssets {
   lines: number;
 }
 
+/** Kept below each line, in the sheet's own units: degree labels under low notes hang into the next line's margin. */
+const OVERHANG = 28;
 const ROW_CSS = `.sheet-chord{font:700 15px/1 ${FONT};fill:${INK};stroke:none}.sheet-section{font:800 11px/1 system-ui,sans-serif;fill:#a87700;stroke:none}.sheet-bar{fill:none;stroke:none}`;
 
 /**
@@ -78,12 +81,12 @@ export async function captureSheet(host: HTMLElement): Promise<SheetAssets> {
     const w = Number(svg.getAttribute("width"));
     const h = Number(svg.getAttribute("height"));
     const pxW = Math.round(w * scale);
-    const pxH = Math.round(h * scale);
-    rowHeight = pxH;
+    const pxH = Math.round((h + OVERHANG) * scale);
+    rowHeight = Math.round(h * scale);
 
     const clone = svg.cloneNode(true) as SVGSVGElement;
     clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
-    clone.setAttribute("viewBox", `0 0 ${w} ${h}`);
+    clone.setAttribute("viewBox", `0 0 ${w} ${h + OVERHANG}`);
     clone.setAttribute("width", String(pxW));
     clone.setAttribute("height", String(pxH));
     clone.removeAttribute("style");
@@ -98,10 +101,8 @@ export async function captureSheet(host: HTMLElement): Promise<SheetAssets> {
     const bitmap = document.createElement("canvas");
     bitmap.width = pxW;
     bitmap.height = pxH;
-    const ctx = bitmap.getContext("2d")!;
-    ctx.fillStyle = PAPER;
-    ctx.fillRect(0, 0, pxW, pxH);
-    ctx.drawImage(img, 0, 0, pxW, pxH);
+    // No paper behind it: the lines are laid over one sheet of paper, each free to hang into the next.
+    bitmap.getContext("2d")!.drawImage(img, 0, 0, pxW, pxH);
 
     const bars = new Map<number, Box>();
     for (const r of svg.querySelectorAll<SVGRectElement>("rect.sheet-bar")) {
@@ -213,7 +214,7 @@ export class StageRenderer {
     ctx.textAlign = "left";
     ctx.fillStyle = ROLE.chord;
     ctx.font = `700 ${24.8 * u}px ${FONT}`;
-    const symbol = g ? pretty(g.chordSymbol) : "–";
+    const symbol = g ? prettySymbol(g.chordSymbol) : "–";
     ctx.fillText(symbol, lx, lineY);
     let used = ctx.measureText(symbol).width + 10 * u;
     const chip = s.melody ? `♪ ${s.melody.name.replace(/b(?=\d)/, "♭").replace(/#/, "♯")} · ` : "";
@@ -251,8 +252,10 @@ export class StageRenderer {
     const { ctx, sheet } = this;
     const row = s.bar >= 0 ? (sheet.rowOfBar.get(s.bar) ?? 0) : 0;
     const last = Math.max(0, sheet.rows.length - sheet.lines);
+    // A page of several lines keeps the line before the playing one in view; two big lines don't.
+    const above = sheet.lines >= 3 ? 1 : 0;
     // Between bars (before the start, after the end) the sheet stays where it is.
-    const target = s.bar >= 0 ? Math.min(row, last) : this.scrollTo;
+    const target = s.bar >= 0 ? Math.min(Math.max(0, row - above), last) : this.scrollTo;
     if (target !== this.scrollTo) {
       this.scrollFrom = this.scroll;
       this.scrollTo = target;
@@ -282,7 +285,7 @@ export class StageRenderer {
         if (until > r.firstNoteX) {
           ctx.globalAlpha = 0.6;
           ctx.fillStyle = PAPER;
-          ctx.fillRect(left + r.firstNoteX - 2 * UNIT, top + r.bandTop, until - r.firstNoteX + 2 * UNIT, sheet.rowHeight - r.bandTop);
+          ctx.fillRect(left + r.firstNoteX - 2 * UNIT, top + r.bandTop, until - r.firstNoteX + 2 * UNIT, r.bitmap.height - r.bandTop);
           ctx.globalAlpha = 1;
         }
       }
@@ -370,16 +373,6 @@ export class StageRenderer {
     ctx.font = `400 ${15 * u}px ${FONT}`;
     ctx.fillText("♪", x + w / 2, y + h * at + 5 * u);
   }
-}
-
-function pretty(symbol: string): string {
-  return symbol
-    .replace(/^([A-G])b/, "$1♭")
-    .replace(/^([A-G])#/, "$1♯")
-    .replace(/\/([A-G])b/, "/$1♭")
-    .replace(/\/([A-G])#/, "/$1♯")
-    .replace(/maj7/, "Δ7")
-    .replace(/m7b5/, "ø7");
 }
 
 function fitText(ctx: CanvasRenderingContext2D, text: string, max: number): string {

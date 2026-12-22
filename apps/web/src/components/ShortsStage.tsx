@@ -202,9 +202,9 @@ export function ShortsStage(p: Props) {
             <button className="btn" onClick={p.onExit}>Exit</button>
           </div>
           <div className="shorts-controls-row">
-            <div className="segmented small" role="group" aria-label="Bars on each line">
-              <button className={p.barsPerRow === 2 ? "on" : ""} onClick={() => p.setBarsPerRow(2)}>2 bars a line</button>
-              <button className={p.barsPerRow === 4 ? "on" : ""} onClick={() => p.setBarsPerRow(4)}>4 bars</button>
+            <div className="segmented small" role="group" aria-label="How much of the sheet is shown">
+              <button className={p.barsPerRow === 4 ? "on" : ""} onClick={() => p.setBarsPerRow(4)}>Full sheet</button>
+              <button className={p.barsPerRow === 2 ? "on" : ""} onClick={() => p.setBarsPerRow(2)}>Large notes</button>
             </div>
             <label className="toggle">
               <input type="checkbox" checked={p.showDegrees} onChange={(e) => p.setShowDegrees(e.target.checked)} />

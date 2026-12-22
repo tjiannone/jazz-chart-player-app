@@ -71,7 +71,8 @@ export default function App() {
   const [played, setPlayed] = useState(false);
   /** Shorts video: the chorus goes round (pickup included) instead of playing once. */
   const [looping, setLooping] = useState(false);
-  const [shortsBars, setShortsBars] = usePersistentState<2 | 4>("shortsBars", 2);
+  // Four bars a line shows the sheet like a page; two makes the notes large.
+  const [shortsBars, setShortsBars] = usePersistentState<2 | 4>("shortsView", 4);
   const [sheetLayout, setSheetLayout] = usePersistentState<SheetLayout>("sheetLayout", "follow");
   const [pageKeys, setPageKeys] = usePersistentState("pageKeys", false);
   const [sheetZoom, setSheetZoom] = usePersistentState("sheetZoom", 1);
@@ -419,7 +420,8 @@ export default function App() {
     playing ? (playingSlot?.barIndex ?? -1) : -1,
     mode === "spectate",
     sheetDrawn,
-    shorts ? "top" : "center",
+    // On the stage the playing line sits at the top, or one line down when the page shows several.
+    shorts ? (shortsBars === 4 ? 1 : 0) : "center",
   );
 
   const applyOverride = (bar: number, slot: number, symbol: string, choice: ScaleChoice | null, scope: OverrideScope) => {
