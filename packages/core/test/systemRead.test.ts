@@ -146,18 +146,17 @@ describe("pairing what was read with what was measured", () => {
     // In particular the two notes hanging below the first ledger line (Bb), next to the C on it.
     expect(pitchesOf(r).slice(7, 9)).toEqual(["G4 Eb4 Bb3", "Bb3 C4 Gb4"]);
     expect(r.uncertainties.filter((u) => /couldn't be measured|sits between/.test(u))).toEqual([]);
-    // The measurement also picked up a sharp sign and a beam as noteheads. They are left out, and mentioned.
-    expect(r.uncertainties.filter((u) => /noteheads/.test(u))).toEqual([
-      "Line 4, bar 1: the page seems to show 5 noteheads but 4 were read; check for a missing note.",
-      "Line 6, bar 1: the page seems to show 6 noteheads but 5 were read; check for a missing note.",
-    ]);
+    // The measurement also picked up a sharp sign and a beam as noteheads (lines 4 and 6). A sign
+    // in front of a note that has one, and a mark whose height fits no line or space, are set
+    // aside without a warning: only a clean head that went unread would be worth one.
+    expect(measured[3]!.notes.length + measured[5]!.notes.length).toBeGreaterThan(11 + 15);
+    expect(r.uncertainties.filter((u) => /noteheads/.test(u))).toEqual([]);
     expect(r.chart.key).toBe("Bb");
     expect(parseChartText(chartToText(r.chart)).chart).toEqual(r.chart);
   });
 
-  it("gives the same pitches however far off the model's own guesses are, except where it says to check", () => {
+  it("gives the same pitches however far off the model's own guesses are", () => {
     const names = ["ledger below 2", "below ledger 1", "ledger below 1", "below red", "on red", "red-orange", "on orange", "orange-green", "on green", "green-blue", "on blue", "blue-purple", "on purple", "above purple", "ledger above 1", "above ledger 1"];
-    let barsThatDiffered = 0;
     for (let seed = 1; seed <= 20; seed++) {
       const rng = mulberry32(seed);
       const scramble = (reply: unknown) => {
@@ -174,16 +173,28 @@ describe("pairing what was read with what was measured", () => {
         }
         return copy;
       };
+      // Even in the two bars where the measurement holds a stray, the stray is the one set aside.
       const r = buildChartFromLines([scramble(linesA), scramble(linesB)], { measured, linesPerReply: [4, 3] });
-      const differs = pitchesOf(r).map((p, i) => (p === ON_THE_PAGE[i] ? -1 : i)).filter((i) => i >= 0);
-      barsThatDiffered += differs.length;
-      // The one bar that can go wrong is line 6, bar 1, where a beam was measured as an extra
-      // notehead: with the model's guesses this far off, nothing says which head is the stray.
-      // The reader flags exactly that bar for checking.
-      for (const i of differs) expect(i).toBe(21);
-      expect(r.uncertainties).toContain("Line 6, bar 1: the page seems to show 6 noteheads but 5 were read; check for a missing note.");
+      expect(pitchesOf(r)).toEqual(ON_THE_PAGE);
     }
-    expect(barsThatDiffered).toBeLessThanOrEqual(10); // of 20 x 29
+  });
+
+  it("sets aside a mark that doesn't sit on a line or space rather than a clean head", () => {
+    // Three notes read, four heads measured; the model's guesses are all a step or two out.
+    const got = pairNotes(
+      [{ step: 6, hollow: false }, { step: 6, hollow: false }, { step: 9, hollow: false }],
+      [m(5, false, 10), m(6, false, 13), { x: 14.8, step: 1, residual: 0.42, hollow: false }, m(9, false, 15.5)],
+    );
+    expect(got.map((g) => g?.step)).toEqual([5, 6, 9]);
+  });
+
+  it("finds its lines again when a reply leaves one out", () => {
+    // The page has an empty staff behind the title; it was sent with the first four lines and the
+    // reply skipped it. Going by position, every line would take the measurements of the one above.
+    const titleStaff: MeasuredLine = { hasClef: false, barLines: [], notes: [5, 5.5, 7, 8.5].map((x, k) => ({ x, step: k * 2, residual: 0.4, hollow: false })) };
+    const r = buildChartFromLines([linesA, linesB], { measured: [titleStaff, ...measured], linesPerReply: [5, 3] });
+    expect(pitchesOf(r)).toEqual(ON_THE_PAGE);
+    expect(r.uncertainties.join(" ")).toMatch(/5 lines of the page were sent together but 4 came back/);
   });
 
   it("falls back to the model's estimate, and says so, where a head wasn't measured", () => {

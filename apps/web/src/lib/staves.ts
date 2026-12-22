@@ -273,7 +273,12 @@ export function lineThickness(g: Gray, staff: Staff): number {
 
 /** Columns where ink spans the whole staff height: bar lines. Returned as centre x positions. */
 export function findBarlines(g: Gray, staff: Staff): number[] {
-  const out: number[] = [];
+  return barlineStrokes(g, staff).map((b) => b.x);
+}
+
+/** Bar lines with how thick each is drawn, in pixels (the two strokes of a double bar count as one). */
+export function barlineStrokes(g: Gray, staff: Staff): { x: number; width: number }[] {
+  const out: { x: number; width: number }[] = [];
   let runStart = -1;
   for (let x = staff.left; x <= staff.right + 1; x++) {
     let full = false;
@@ -298,12 +303,12 @@ export function findBarlines(g: Gray, staff: Staff): number[] {
     if (full && runStart < 0) runStart = x;
     if (!full && runStart >= 0) {
       // Bar lines are thin; a wide block is a beam or a filled notehead.
-      if (x - runStart <= staff.spacing * 1.2) out.push(Math.round((runStart + x - 1) / 2));
+      if (x - runStart <= staff.spacing * 1.2) out.push({ x: Math.round((runStart + x - 1) / 2), width: x - runStart });
       runStart = -1;
     }
   }
   // Merge the two strokes of a double bar.
-  return out.filter((x, k) => k === 0 || x - out[k - 1]! > staff.spacing * 1.5);
+  return out.filter((b, k) => k === 0 || b.x - out[k - 1]!.x > staff.spacing * 1.5);
 }
 
 /**

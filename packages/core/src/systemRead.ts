@@ -197,6 +197,55 @@ export interface BuildOptions {
 }
 
 /**
+ * Whether a measured head is probably not a notehead at all: its height didn't settle on a
+ * line or a space, or it is squeezed against a neighbour (two notes of a melody are never
+ * closer than a head's width) and is the less tidy of the two. Flat and sharp signs, the
+ * pocket under a flag and blots of ink all measure like this.
+ */
+function isDoubtful(heads: MeasuredNote[], j: number): boolean {
+  const h = heads[j]!;
+  if (Math.abs(h.residual) >= 0.3) return true;
+  for (const k of [j - 1, j + 1]) {
+    const other = heads[k];
+    if (other && Math.abs(other.x - h.x) < 1.15 && Math.abs(h.residual) > Math.abs(other.residual)) return true;
+  }
+  return false;
+}
+
+/**
+ * When a reply covers fewer lines than it was sent (the model left one out, say an empty
+ * staff), decide which of the lines sent each of its lines is: the ones whose bars and
+ * noteheads fit best, keeping the order. Returns an index into the lines sent for each line read.
+ */
+function alignLines(read: unknown[], sent: (MeasuredLine | undefined)[]): number[] {
+  const n = read.length;
+  const m = sent.length;
+  if (n >= m || n === 0) return read.map((_, i) => i);
+  const shape = (line: unknown) => {
+    const bars = arr(obj(line).bars).filter((b) => arr(obj(b).notes).length || arr(obj(b).chords).length);
+    const notes = bars.flatMap((b) => arr(obj(b).notes)).filter((x) => String(obj(x).pos).toLowerCase().trim() !== "rest");
+    return { bars: bars.length, notes: notes.length, hollow: notes.filter((x) => Number(obj(x).beats) >= 2).length };
+  };
+  const cost = (i: number, j: number) => {
+    const a = shape(read[i]);
+    const b = sent[j];
+    if (!b) return 0;
+    return Math.abs(a.bars - (b.barLines.length + 1)) + 0.3 * Math.abs(a.notes - b.notes.length) + 0.5 * Math.abs(a.hollow - b.notes.filter((x) => x.hollow).length);
+  };
+  // best[i][j]: least cost of placing the first i lines read among the first j lines sent.
+  const best: number[][] = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(Infinity));
+  for (let j = 0; j <= m; j++) best[0]![j] = 0;
+  for (let i = 1; i <= n; i++) {
+    for (let j = i; j <= m; j++) best[i]![j] = Math.min(best[i]![j - 1]!, best[i - 1]![j - 1]! + cost(i - 1, j - 1));
+  }
+  const at = new Array<number>(n).fill(0);
+  for (let i = n, j = m; i > 0; j--) {
+    if (best[i]![j] !== best[i]![j - 1]) at[--i] = j - 1;
+  }
+  return at;
+}
+
+/**
  * Pair the notes the model read in one stretch of music with the noteheads measured
  * there. Returns, for each model note, the measurement it matches (or null).
  */
@@ -210,21 +259,22 @@ export function pairNotes(
   // and the model to contain notes the measurement missed.
   const n = model.length;
   const m = measured.length;
-  const SKIP_MEASURED = 1.0;
   const SKIP_MODEL = 2.4;
+  // Setting a measured head aside costs less when it looks like a stray anyway.
+  const skip = measured.map((_, j) => (isDoubtful(measured, j) ? 0.35 : 1.0));
   const cost = (i: number, j: number) => {
     const a = model[i]!;
     const b = measured[j]!;
     // Whether a head is hollow or solid is read reliably on both sides, so a mismatch there
     // weighs heavily. The model's idea of the height is only a rough guide.
-    return (a.step === null ? 0.8 : 0.4 * Math.min(Math.abs(a.step - b.step), 3)) + (a.hollow !== b.hollow ? 2.0 : 0);
+    return (a.step === null ? 0.8 : 0.4 * Math.min(Math.abs(a.step - b.step), 3)) + (a.hollow !== b.hollow ? 2.0 : 0) + (skip[j]! < 1 ? 0.5 : 0);
   };
   const D: number[][] = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0));
   for (let i = 1; i <= n; i++) D[i]![0] = i * SKIP_MODEL;
-  for (let j = 1; j <= m; j++) D[0]![j] = j * SKIP_MEASURED;
+  for (let j = 1; j <= m; j++) D[0]![j] = D[0]![j - 1]! + skip[j - 1]!;
   for (let i = 1; i <= n; i++) {
     for (let j = 1; j <= m; j++) {
-      D[i]![j] = Math.min(D[i - 1]![j - 1]! + cost(i - 1, j - 1), D[i - 1]![j]! + SKIP_MODEL, D[i]![j - 1]! + SKIP_MEASURED);
+      D[i]![j] = Math.min(D[i - 1]![j - 1]! + cost(i - 1, j - 1), D[i - 1]![j]! + SKIP_MODEL, D[i]![j - 1]! + skip[j - 1]!);
     }
   }
   const out: (MeasuredNote | null)[] = new Array<MeasuredNote | null>(n).fill(null);
@@ -235,7 +285,7 @@ export function pairNotes(
       out[i - 1] = measured[j - 1]!;
       i--;
       j--;
-    } else if (Math.abs(D[i]![j]! - (D[i]![j - 1]! + SKIP_MEASURED)) < 1e-9) j--;
+    } else if (Math.abs(D[i]![j]! - (D[i]![j - 1]! + skip[j - 1]!)) < 1e-9) j--;
     else i--;
   }
   return out;
@@ -270,8 +320,14 @@ export function buildChartFromLines(replies: unknown[], options: BuildOptions = 
       uncertainties.push(u.trim());
     }
 
-    for (const line of arr(r.lines)) {
-      lineNo++;
+    const linesRead = arr(r.lines);
+    const placed =
+      sent !== undefined && options.measured?.length ? alignLines(linesRead, options.measured.slice(replyStart, replyStart + sent)) : linesRead.map((_, i) => i);
+    if (sent !== undefined && linesRead.length < sent && linesRead.length > 0) {
+      uncertainties.push(`${sent} lines of the page were sent together but ${linesRead.length} came back; they were matched to the page by their bars and notes. Check that no line is missing.`);
+    }
+    for (const [lineIndex, line] of linesRead.entries()) {
+      lineNo = replyStart + placed[lineIndex]! + 1;
       let kept = 0;
       arr(obj(line).bars).forEach((b, barInLine) => {
         const bo = obj(b);
@@ -390,10 +446,22 @@ export function buildChartFromLines(replies: unknown[], options: BuildOptions = 
           uncertainties.push(`${g.where}: a note sits between ${nameOf(hit.step)} and ${nameOf(other)} on the page; used ${nameOf(hit.step)}.`);
         }
       });
-      const surplus = g.found.length - g.notes.length;
-      if (surplus > 0) {
+      // Heads measured here that no note was read for. Most are not notes: a flat or sharp sign
+      // in front of a note that has one, the pocket of ink where a flag meets a bar line, a blot.
+      // Only a clean, free-standing head that went unread is worth a warning.
+      const used = new Set(g.pairs.filter((h): h is MeasuredNote => h !== null));
+      const signed = g.notes.flatMap((n, k) => (g.pairs[k] && (n.acc === "flat" || n.acc === "sharp" || n.acc === "natural") ? [g.pairs[k]!] : []));
+      const unexplained = g.found.filter((h, j) => {
+        if (used.has(h)) return false;
+        if (isDoubtful(g.found, j)) return false;
+        if (m.barLines.some((x) => Math.abs(x - h.x) < 1.3)) return false;
+        if (signed.some((s) => s.x - h.x > 0.4 && s.x - h.x < 2.8)) return false;
+        return true;
+      }).length;
+      if (unexplained > 0) {
+        const seen = g.notes.length + unexplained;
         uncertainties.push(
-          `${g.where}: the page seems to show ${g.found.length} noteheads but ${g.notes.length} ${g.notes.length === 1 ? "was" : "were"} read; check for a missing note.`,
+          `${g.where}: the page seems to show ${seen} noteheads but ${g.notes.length} ${g.notes.length === 1 ? "was" : "were"} read; check for a missing note.`,
         );
       }
     }

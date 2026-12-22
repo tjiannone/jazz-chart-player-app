@@ -1,5 +1,5 @@
 import type { MeasuredLine, MeasuredNote } from "@jcp/core";
-import { findBarlines, lineThickness, lineY, spacingAt, type Gray, type Staff } from "./staves";
+import { barlineStrokes, findBarlines, lineThickness, lineY, spacingAt, type Gray, type Staff } from "./staves";
 
 /**
  * Measuring noteheads with image processing.
@@ -529,10 +529,19 @@ export function measureLine(strict: Gray, lenient: Gray, staff: Staff): { line: 
   const sp = staff.spacing;
   const heads = findNoteheads(strict, lenient, staff);
   // Bar lines away from the two ends divide the line into bars. A stem that crosses the
-  // whole staff looks like a bar line, but it has a notehead on it.
-  const barLines = findBarlines(lenient, staff).filter(
-    (x) => x > staff.left + 1.5 * sp && x < staff.right - 1.5 * sp && !heads.some((h) => Math.abs(h.x - x) < h.width / 2 + 0.6 * sp),
-  );
+  // whole staff looks like a bar line, but it has a notehead on it. A stroke far thicker than
+  // a stem is a bar line whatever is beside it: hand-written sheets draw them heavy, and a
+  // tied note often sits right against one.
+  const barLines = barlineStrokes(lenient, staff)
+    .filter(
+      (b) =>
+        // (No bar is narrower than a notehead and its air, so nothing within 2.5 spaces of either
+        // end divides the line: that is the line's own edge, or the thin stroke of a final double bar.)
+        b.x > staff.left + 2.5 * sp &&
+        b.x < staff.right - 2.5 * sp &&
+        (b.width >= 0.3 * sp || !heads.some((h) => Math.abs(h.x - b.x) < h.width / 2 + 0.6 * sp)),
+    )
+    .map((b) => b.x);
   const toSp = (x: number) => Math.round(((x - staff.left) / sp) * 10) / 10;
   const notes: MeasuredNote[] = heads.map((h) => ({
     x: toSp(h.x),

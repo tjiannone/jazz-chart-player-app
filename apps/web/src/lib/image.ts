@@ -148,13 +148,19 @@ async function systemCloseUps(
 ): Promise<{ systems: Blob[]; header?: Blob; measured: MeasuredLine[]; spacing: number; debug: { scale: number; heads: Notehead[][] } } | null> {
   const analysis = analysePage(page);
   if (!analysis) return null;
-  const { canvas, staves, gray, rgba } = analysis;
+  const { canvas, gray, rgba } = analysis;
   const { width: w } = canvas;
 
   // Measure the noteheads (before the lines are tinted), at two ink thresholds.
   const strict = toGray(rgba.data, canvas.width, canvas.height, 0.36);
   const lenient = toGray(rgba.data, canvas.width, canvas.height, 0.2);
-  const lines = staves.map((staff) => measureLine(strict, lenient, staff));
+  const everyLine = analysis.staves.map((staff) => ({ staff, ...measureLine(strict, lenient, staff) }));
+  // A staff with no clef and not one bar line is not a line of music: hand-written fake books
+  // draw an empty staff behind the title. Counting it would shift every line that follows.
+  const withMusic = everyLine.filter((l) => l.line.hasClef || l.line.barLines.length > 0);
+  const kept = withMusic.length ? withMusic : everyLine;
+  const staves = kept.map((l) => l.staff);
+  const lines = kept.map(({ line, heads }) => ({ line, heads }));
 
   // Colour the lines on a copy of the page, then cut close-ups from it.
   const tinted = document.createElement("canvas");
