@@ -23,6 +23,7 @@ export class Engine {
   private rig: Rig | null = null;
   private scheduled: number[] = [];
   private positionListeners = new Set<(beat: number) => void>();
+  private endedListeners = new Set<() => void>();
   private arrangement: Arrangement | null = null;
   private melodyListeners = new Set<(now: MelodyNow | null) => void>();
   private melodyNow: MelodyNow | null = null;
@@ -209,10 +210,26 @@ export class Engine {
       ),
     );
 
+    // Played once: say when it is over, a bar after the last one so the final chord can ring.
+    if (!loop) {
+      this.scheduled.push(
+        transport.schedule(
+          (time) => Tone.getDraw().schedule(() => this.endedListeners.forEach((fn) => fn()), time),
+          ticks(offset + arrangement.totalBeats + arrangement.beatsPerBar),
+        ),
+      );
+    }
+
     transport.loop = loop;
     transport.loopStart = ticks(lead);
     transport.loopEnd = ticks(offset + arrangement.totalBeats);
     transport.timeSignature = arrangement.beatsPerBar;
+  }
+
+  /** Called when an arrangement loaded without looping has played through. */
+  onEnded(fn: () => void): () => void {
+    this.endedListeners.add(fn);
+    return () => this.endedListeners.delete(fn);
   }
 
   play(fromBeat = 0): void {

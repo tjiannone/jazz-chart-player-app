@@ -493,3 +493,28 @@ input[type="range"] { accent-color: var(--accent); }
 .tune-details { color: var(--muted); font-size: 0.78rem; }
 .btn.danger { background: var(--avoid); color: #2a0e0e; border-color: transparent; font-weight: 600; }
 .tunes-status { margin: 0; font-size: 0.78rem; }
+
+/* --- Shorts: a bare stage for screen-recording. Only the sheet and the keys, placed
+   clear of where YouTube draws its own buttons and captions (see ShortsStage.tsx). --- */
+.shorts { position: fixed; inset: 0; background: #0d0f14; overflow: hidden; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
+.shorts > * { position: absolute; }
+.shorts-title { left: 10px; right: 10px; display: flex; align-items: baseline; gap: 10px; white-space: nowrap; overflow: hidden; }
+.shorts-title strong { font-size: 1.02rem; letter-spacing: 0.01em; overflow: hidden; text-overflow: ellipsis; }
+.shorts-title span { color: var(--muted); font-size: 0.8rem; flex: none; }
+.shorts-sheet { left: 0; right: 0; overflow: hidden; background: #fbfaf6; }
+.shorts-sheet .notation.stage { padding: 0 4px; border-radius: 0; min-height: 0; overflow: hidden; }
+.shorts-lower { left: 8px; display: flex; flex-direction: column; gap: 6px; }
+.shorts-now { display: flex; align-items: baseline; gap: 10px; min-height: 34px; white-space: nowrap; overflow: hidden; }
+.shorts-now .now-symbol { font-size: 1.55rem; line-height: 1.1; }
+.shorts-scale { color: var(--text); font-size: 0.92rem; font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+.shorts-now .melody-chip { margin-left: auto; flex: none; font-size: 0.9rem; }
+.shorts .keys { flex: 1 1 0; height: auto; min-height: 0; }
+.shorts .key-degree { font-size: 0.82rem; }
+.shorts .key.black .key-degree { font-size: 0.7rem; }
+.shorts-controls { left: 10px; right: 10px; bottom: 8px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px; }
+.shorts-controls-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 0.85rem; }
+.shorts-start { flex: 1; padding: 11px 12px; font-size: 1.05rem; }
+.shorts-controls .hint { margin: 0; font-size: 0.76rem; line-height: 1.35; }
+.shorts-guides { inset: 0; pointer-events: none; }
+.shorts-guides > div { position: absolute; background: repeating-linear-gradient(45deg, #ff4d4d55, #ff4d4d55 8px, #ff4d4d2b 8px, #ff4d4d2b 16px); outline: 1px dashed #ff8080; display: flex; align-items: flex-end; justify-content: center; }
+.shorts-guides span { font-size: 0.7rem; color: #fff; background: #000a; padding: 1px 6px; border-radius: 6px; margin: 4px; }

@@ -21,8 +21,11 @@ export interface NoteContext {
   role: NoteRole;
 }
 
-/** "follow": big notation that scrolls with the music. "page": the whole sheet scaled to fit the screen. */
-export type SheetLayout = "follow" | "page";
+/**
+ * "follow": big notation that scrolls with the music. "page": the whole sheet scaled to fit the screen.
+ * "stage": for recording: scaled so that a whole number of lines exactly fills a given height.
+ */
+export type SheetLayout = "follow" | "page" | "stage";
 
 interface Props {
   chart: Chart;
@@ -32,6 +35,10 @@ interface Props {
   layout: SheetLayout;
   /** Page view only: 1 fits the page to the screen's width; larger zooms in (and scrolls sideways). */
   zoom?: number;
+  /** Stage only: bars on each line (2 is large, 4 shows more of the tune). */
+  barsPerRow?: 2 | 4;
+  /** Stage only: the height to fill with whole lines, in pixels. */
+  stageHeight?: number;
   /** Called after every redraw, so highlights can be re-applied to the new elements. */
   onDraw?: () => void;
   /** The note being edited, marked on the sheet and kept in view. */
@@ -156,7 +163,7 @@ const PAGE_WIDTH_NARROW = 700;
  * ("vf-n<bar>-<note>-<piece>") so `useSheetHighlight` can light them up while
  * playing without redrawing.
  */
-export const Sheet = memo(function Sheet({ chart, contextFor, showDegrees, layout, zoom = 1, onDraw, selected, onNoteTap }: Props) {
+export const Sheet = memo(function Sheet({ chart, contextFor, showDegrees, layout, zoom = 1, barsPerRow = 2, stageHeight = 0, onDraw, selected, onNoteTap }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const inner = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState({ width: 0 });
@@ -179,13 +186,26 @@ export const Sheet = memo(function Sheet({ chart, contextFor, showDegrees, layou
     const el = inner.current;
     if (!el || box.width < 100) return;
     el.innerHTML = "";
-    const page = layout === "page";
-    const width = page ? (box.width < 560 ? PAGE_WIDTH_NARROW : PAGE_WIDTH) : box.width - 8;
+    const stage = layout === "stage";
+    if (stage && stageHeight < 60) return; // not measured yet
+    /** Drawn at a width of its own choosing, then scaled to the space. */
+    const page = layout === "page" || stage;
     const { bars, timing } = barTimeline(chart);
-    const perRow = page ? 4 : width < 560 ? 2 : 4;
+    const perRow = stage ? barsPerRow : layout === "page" ? 4 : box.width - 8 < 560 ? 2 : 4;
     const beatsPerBar = chart.timeSignature.beats;
-    // The page view packs rows a little tighter, like a printed sheet.
-    const rowHeight = page ? (showDegrees ? 140 : 120) : showDegrees ? 150 : 132;
+    // Four bars to a line are packed a little tighter, like a printed sheet.
+    const tight = layout === "page" || (stage && perRow === 4);
+    const rowHeight = tight ? (showDegrees ? 140 : 120) : showDegrees ? 150 : 132;
+    const pageWidth = box.width < 560 ? PAGE_WIDTH_NARROW : PAGE_WIDTH;
+    let width = layout === "page" ? pageWidth : box.width - 8;
+    if (stage) {
+      // Start from a comfortable size, see how many lines that fits, then size the notation
+      // so that exactly that many fill the height: no line is ever cut in half.
+      const comfortable = perRow === 4 ? (box.width - 8) / pageWidth : 1.12;
+      const lines = Math.max(1, Math.round(stageHeight / (rowHeight * comfortable)));
+      const scale = Math.min(1.7, Math.max(0.45, stageHeight / (lines * rowHeight)));
+      width = Math.round((box.width - 8) / scale);
+    }
     const key = parseKey(chart.key);
     const keySpec = key?.signature ?? "C";
     const keyExtra = key ? Math.abs(key.accidentals) * 11 : 0;
@@ -405,7 +425,7 @@ export const Sheet = memo(function Sheet({ chart, contextFor, showDegrees, layou
     // Page view: the page fills the screen's width (times the reader's zoom) and scrolls.
     const totalHeight = rows.length * rowHeight;
     if (page) {
-      const scale = ((box.width - 8) / width) * zoom;
+      const scale = ((box.width - 8) / width) * (stage ? 1 : zoom);
       el.style.width = `${width}px`;
       el.style.height = `${totalHeight}px`;
       el.style.transform = `scale(${scale})`;
@@ -418,7 +438,7 @@ export const Sheet = memo(function Sheet({ chart, contextFor, showDegrees, layou
     }
     onDraw?.();
     setDrawn((n) => n + 1);
-  }, [chart, box, showDegrees, contextFor, layout, zoom, onDraw]);
+  }, [chart, box, showDegrees, contextFor, layout, zoom, barsPerRow, stageHeight, onDraw]);
 
   // Mark the note being edited and bring it into view.
   const selectedId = selected ? melodyNoteId(selected.bar, selected.note) : null;
@@ -481,6 +501,8 @@ export function useSheetHighlight(
   follow: boolean,
   /** Changes whenever the sheet is redrawn (its elements are new and need their highlights back). */
   drawn: number,
+  /** Where the playing line is kept: the middle of the view, or its top (the lines to come below it). */
+  align: "center" | "top" = "center",
 ) {
   const lastRow = useRef<Element | null>(null);
 
@@ -495,7 +517,7 @@ export function useSheetHighlight(
       // Scroll only our own container (scrollIntoView could also move the page hosting the app).
       const r = row.getBoundingClientRect();
       const c = root.getBoundingClientRect();
-      const top = root.scrollTop + (r.top - c.top) - Math.max(0, (c.height - r.height) / 2);
+      const top = root.scrollTop + (r.top - c.top) - (align === "top" ? 0 : Math.max(0, (c.height - r.height) / 2));
       root.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
     }
     // Zoomed-in page: keep the playing bar in view sideways too.
@@ -509,7 +531,7 @@ export function useSheetHighlight(
       }
     }
     lastRow.current = row;
-  }, [container, bar, follow, drawn]);
+  }, [container, bar, follow, drawn, align]);
 
   useEffect(() => {
     const root = container.current;

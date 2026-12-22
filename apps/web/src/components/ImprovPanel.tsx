@@ -12,7 +12,7 @@ export interface MelodyReadout {
   role: NoteRole;
 }
 
-const ROLE_WORDS: Record<NoteRole, string> = {
+export const ROLE_WORDS: Record<NoteRole, string> = {
   root: "root",
   chord: "chord tone",
   tension: "extension",

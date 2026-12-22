@@ -34,6 +34,7 @@ import { ChartView, prettySymbol } from "./components/ChartView";
 import { ImprovPanel, type ImprovSettings, type MelodyReadout } from "./components/ImprovPanel";
 import { Sheet, useSheetHighlight, type NoteContext, type SheetLayout } from "./components/Sheet";
 import { ScalePicker, type OverrideScope } from "./components/ScalePicker";
+import { ShortsStage } from "./components/ShortsStage";
 import { NoteEditor } from "./components/NoteEditor";
 import { Transport } from "./components/Transport";
 import { TunesSheet } from "./components/TunesSheet";
@@ -63,6 +64,9 @@ export default function App() {
   const hasMelody = useMemo(() => chart.sections.some((s) => s.bars.some((b) => b.melody?.length)), [chart]);
   const musicKey = useMemo(() => parseKey(chart.key), [chart.key]);
   const [mode, setMode] = usePersistentState<Mode>("mode", "practice");
+  // Shorts: a bare stage for screen-recording (sheet and keys only). The tune plays once, with no count-in.
+  const [shorts, setShorts] = useState(false);
+  const [shortsBars, setShortsBars] = usePersistentState<2 | 4>("shortsBars", 2);
   const [sheetLayout, setSheetLayout] = usePersistentState<SheetLayout>("sheetLayout", "follow");
   const [pageKeys, setPageKeys] = usePersistentState("pageKeys", false);
   const [sheetZoom, setSheetZoom] = usePersistentState("sheetZoom", 1);
@@ -128,8 +132,8 @@ export default function App() {
   const [picker, setPicker] = useState<{ bar: number; slot: number } | null>(null);
 
   const arrangement = useMemo(
-    () => arrange(chart, { feel, swing: swing ?? undefined, countInBars: countIn, seed: 1, drums, harmony, key: musicKey }),
-    [chart, feel, swing, countIn, drums, harmony, musicKey],
+    () => arrange(chart, { feel, swing: swing ?? undefined, countInBars: shorts ? 0 : countIn, seed: 1, drums, harmony, key: musicKey }),
+    [chart, feel, swing, countIn, shorts, drums, harmony, musicKey],
   );
 
   const [melodyNow, setMelodyNow] = useState<MelodyNow | null>(null);
@@ -145,8 +149,16 @@ export default function App() {
   useEffect(() => engine.setSound("lead", leadSound), [leadSound]);
   useEffect(() => engine.setSound("melody", melodySound), [melodySound]);
   useEffect(() => {
-    if (playing) engine.load(arrangement);
-  }, [arrangement, playing]);
+    if (playing) engine.load(arrangement, !shorts);
+  }, [arrangement, playing, shorts]);
+  useEffect(
+    () =>
+      engine.onEnded(() => {
+        engine.stop();
+        setPlaying(false);
+      }),
+    [],
+  );
   useEffect(() => engine.setTempo(tempo), [tempo]);
   useEffect(() => {
     (["bass", "piano", "drums", "melody"] as Track[]).forEach((t) => (engine.mute[t] = !!mute[t]));
@@ -155,7 +167,7 @@ export default function App() {
   const play = async () => {
     await engine.init();
     engine.setTempo(tempo);
-    engine.load(arrangement);
+    engine.load(arrangement, !shorts);
     engine.play();
     setPlaying(true);
   };
@@ -293,9 +305,15 @@ export default function App() {
   };
 
   // --- which chord the keyboard follows ---
-  const playingSlot = playing && beat >= 0 ? slotAtBeat(slots, beat % Math.max(1, arrangement.totalBeats)) : undefined;
+  // Looping, the beat wraps round; played once, the last chord stays while the final bar rings out.
+  const formBeats = Math.max(1, arrangement.totalBeats);
+  const playingSlot = !playing || beat < 0 ? undefined : shorts && beat >= formBeats ? slots[slots.length - 1] : slotAtBeat(slots, beat % formBeats);
+  const pointedSlot = playingSlot ?? slots.find((s) => s.barIndex === selected.bar && s.slotIndex === selected.slot) ?? slots[0];
+  // On the Shorts stage the keyboard is never blank: over a bar with no chord (a pickup) it shows the chord coming up.
   const focusSlot =
-    playingSlot ?? slots.find((s) => s.barIndex === selected.bar && s.slotIndex === selected.slot) ?? slots[0];
+    shorts && pointedSlot && !parseChord(pointedSlot.symbol)
+      ? (slots.slice(slots.indexOf(pointedSlot) + 1).find((s) => parseChord(s.symbol)) ?? pointedSlot)
+      : pointedSlot;
   const nextSlot = focusSlot ? slots[(slots.indexOf(focusSlot) + 1) % slots.length] : undefined;
   const playingBar = playingSlot?.barIndex ?? -1;
 
@@ -372,6 +390,7 @@ export default function App() {
     playing ? (playingSlot?.barIndex ?? -1) : -1,
     mode === "spectate",
     sheetDrawn,
+    shorts ? "top" : "center",
   );
 
   const applyOverride = (bar: number, slot: number, symbol: string, choice: ScaleChoice | null, scope: OverrideScope) => {
@@ -404,6 +423,45 @@ export default function App() {
   const pickerSlot = picker ? slots.find((s) => s.barIndex === picker.bar && s.slotIndex === picker.slot) : undefined;
   const pickerChord = pickerSlot ? parseChord(pickerSlot.symbol) : null;
 
+  const enterShorts = () => {
+    stop();
+    closeNoteEditor();
+    setShowEditor(false);
+    setMode("spectate");
+    setShorts(true);
+  };
+  if (shorts) {
+    return (
+      <ShortsStage
+        chart={chart}
+        title={title}
+        subtitle={[chart.key && `Key of ${chart.key}`, `${tempo} bpm`].filter(Boolean).join(" · ")}
+        contextFor={contextFor}
+        showDegrees={showDegrees}
+        setShowDegrees={setShowDegrees}
+        barsPerRow={shortsBars}
+        setBarsPerRow={setShortsBars}
+        guide={guide}
+        melody={melodyReadout}
+        low={((displayOctave ?? improv.octave) + 1) * 12}
+        octaves={improv.octaves}
+        lock={improv.lock}
+        onNoteOn={noteOn}
+        onNoteOff={noteOff}
+        playing={playing}
+        onPrepare={() => void engine.init()}
+        onPlay={play}
+        onStop={stop}
+        onExit={() => {
+          stop();
+          setShorts(false);
+        }}
+        sheetScroll={sheetScroll}
+        onSheetDraw={onSheetDraw}
+      />
+    );
+  }
+
   return (
     <div className={`app ${mode === "spectate" && !showEditor ? `spectating ${sheetLayout === "page" ? "page-view" : ""}` : ""}`}>
       <header className="top">
@@ -425,6 +483,7 @@ export default function App() {
       <div className="segmented mode-switch">
         <button className={mode === "practice" ? "on" : ""} onClick={() => (closeNoteEditor(), setMode("practice"))}>Practice</button>
         <button className={mode === "spectate" ? "on" : ""} onClick={() => setMode("spectate")}>Spectate</button>
+        <button onClick={enterShorts} title="A bare stage for recording a YouTube Short">Shorts</button>
       </div>
 
       {mode === "practice" || showEditor ? (

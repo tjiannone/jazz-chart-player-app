@@ -22,6 +22,8 @@ You can:
 
 5. **Keep your tunes.** The **Tunes** button lists saved charts. A tune read from a screenshot is saved by itself; any other chart can be saved with one tap, and changes to an open tune (notes, text, tempo, feel) are saved as you make them. Tunes are kept in the browser's storage; when the app runs as a claude.ai artifact they are also kept in the artifact's private per-person storage, so they follow you between devices.
 
+6. **Record a Short.** **Shorts** opens a bare stage for screen-recording a vertical video: only the tune's title, the sheet and the chord-aware keyboard, laid out to stay clear of where YouTube Shorts draws its top bar, its column of buttons and its caption. The sheet shows whole lines (two bars a line, or four) with the playing line on top. Tap Start and the controls disappear, the tune plays once with no count-in, and a tap on the sheet stops it. A guide can show where YouTube's overlays will fall.
+
 ## Layout
 
 ```
