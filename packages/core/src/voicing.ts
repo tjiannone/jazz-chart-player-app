@@ -50,14 +50,10 @@ export function voicingPitchClasses(chord: ParsedChord, maxNotes = 4): number[] 
 }
 
 /**
- * Lay out pitch classes as a close-position voicing inside [low, high],
- * choosing the inversion that moves least from the previous voicing.
+ * Every way to lay a chord's comping notes out inside [low, high]: each inversion,
+ * stacked upward, in each octave that fits.
  */
-export function voiceChord(
-  chord: ParsedChord,
-  previous: number[] | null,
-  opts: VoicingOptions = {},
-): number[] {
+export function chordVoicings(chord: ParsedChord, opts: VoicingOptions = {}): number[][] {
   const low = opts.low ?? 50; // D3
   const high = opts.high ?? 76; // E5
   const pcs = voicingPitchClasses(chord, opts.maxNotes ?? 4);
@@ -80,8 +76,24 @@ export function voiceChord(
     // Range too tight for a close voicing: just stack from low.
     const notes = [pcAtOrAbove(pcs[0]!, low)];
     for (const pc of pcs.slice(1)) notes.push(pcAtOrAbove(pc, notes[notes.length - 1]! + 1));
-    return notes;
+    return [notes];
   }
+  return candidates;
+}
+
+/**
+ * Lay out pitch classes as a close-position voicing inside [low, high],
+ * choosing the inversion that moves least from the previous voicing.
+ */
+export function voiceChord(
+  chord: ParsedChord,
+  previous: number[] | null,
+  opts: VoicingOptions = {},
+): number[] {
+  const low = opts.low ?? 50; // D3
+  const high = opts.high ?? 76; // E5
+  const candidates = chordVoicings(chord, opts);
+  if (candidates.length <= 1) return candidates[0] ?? [];
 
   const target = previous && previous.length ? previous : null;
   const center = (low + high) / 2 - 2;

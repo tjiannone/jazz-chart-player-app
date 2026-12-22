@@ -21,6 +21,7 @@ import {
   type Chart,
   type DrumStyle,
   type FeelId,
+  HARMONY_MODES,
   type HarmonyMode,
   type NoteEdit,
   type NoteRef,
@@ -80,7 +81,8 @@ export default function App() {
   const [backing, setBacking] = usePersistentState<"real" | "synth">("backing", "real");
   const [backingState, setBackingState] = useState<BackingState>("synth");
   const [drums, setDrums] = usePersistentState<DrumStyle>("drums", "auto");
-  const [harmony, setHarmony] = usePersistentState<HarmonyMode>("harmony", "standard");
+  const [storedHarmony, setHarmony] = usePersistentState<HarmonyMode>("harmony", "standard");
+  const harmony: HarmonyMode = HARMONY_MODES.some((m) => m.id === storedHarmony) ? storedHarmony : "standard";
   const [levels, setLevels] = usePersistentState<Record<Part, number>>("levels", { melody: 75, piano: 75, bass: 75, drums: 75, lead: 75 });
   const [showDegrees, setShowDegrees] = usePersistentState("showDegrees", true);
   const [leadSound, setLeadSound] = usePersistentState<SoundId>("leadSound", "soft");

@@ -5,7 +5,8 @@ import type { ParsedKey } from "./key";
 import { mod12, nearestWithPc } from "./notes";
 import { melodyNoteId, parsePitch } from "./melody";
 import type { Bar, BarTiming, Chart, DrumEvent, DrumVoice, MelodyEvent, NoteEvent, ParsedChord, PerformanceEvent } from "./types";
-import { BASS_HIGH, BASS_LOW, voiceChord } from "./voicing";
+import { fullVoicings, GUIDE_ZONE, guideVoicings, type GuideVoicing, type VoicingZone } from "./guideVoicing";
+import { BASS_HIGH, BASS_LOW } from "./voicing";
 
 export type FeelId = "swing" | "two-feel" | "ballad" | "bossa" | "even8";
 
@@ -45,7 +46,19 @@ export const DRUM_STYLES: { id: DrumStyle; label: string }[] = [
 ];
 
 /** How the piano comps. "quartal": stacked fourths over open fifths, in the manner of McCoy Tyner. */
-export type HarmonyMode = "standard" | "quartal";
+export type HarmonyMode = "standard" | "quartal" | GuideVoicing;
+
+/** The piano styles, in the order they are offered. */
+export const HARMONY_MODES: { id: HarmonyMode; label: string; hint: string }[] = [
+  { id: "standard", label: "Standard voicings", hint: "Full comping chords, three or four notes" },
+  { id: "quartal", label: "Quartal (stacked 4ths)", hint: "Open fifths below, fourths sliding through the mode above" },
+  { id: "shell", label: "Shell (3rd & 7th)", hint: "Only the two notes that say what the chord is" },
+  { id: "shell-ext", label: "Shell + extensions", hint: "3rd and 7th with a colour tone on top" },
+  { id: "rootless", label: "Rootless", hint: "3rd, 7th and the extensions that fit; no root, no fifth" },
+];
+
+/** Square waves and the like are set a little higher. */
+const LEAN_ZONE: VoicingZone = { low: 53, high: 64, top: 79 };
 
 export interface ArrangeOptions {
   feel: FeelId;
@@ -143,11 +156,12 @@ export function arrange(chart: Chart, options: ArrangeOptions): Arrangement {
     }
   });
 
-  const ctx: Ctx = { grid, timing: formTiming, beatsPerBar, swing, rng, totalBeats: totalBeats - pickupBeats, lean: options.voicing === "lean" };
+  const ctx: Ctx = { grid, timing: formTiming, beatsPerBar, swing, rng, totalBeats: totalBeats - pickupBeats, lean: options.voicing === "lean", key: options.key ?? null };
   const events: PerformanceEvent[] = [];
   if (grid.length > 0) {
     events.push(...bassLine(ctx, feel.id));
-    events.push(...(options.harmony === "quartal" ? quartalComp(ctx, options.key) : pianoComp(ctx, feel.id)));
+    const harmony = options.harmony ?? "standard";
+    events.push(...(harmony === "quartal" ? quartalComp(ctx, options.key) : pianoComp(ctx, feel.id, harmony === "standard" ? null : harmony)));
     events.push(...drums(ctx, drumPattern(options.drums ?? "auto", feel.id)));
     for (const e of events) e.time += pickupBeats;
   }
@@ -177,6 +191,7 @@ interface Ctx {
   rng: () => number;
   totalBeats: number;
   lean: boolean;
+  key: ParsedKey | null;
 }
 
 function sw(ctx: Ctx, t: number): number {
@@ -325,9 +340,34 @@ const BOSSA_CELLS: Cell[] = [
 ];
 const EVEN8_CELLS: Cell[] = [[[0, 0.9], [1.5, 0.4], [2.5, 0.9]], [[0, 0.4], [1, 0.4], [2.5, 1]]];
 
-function pianoComp(ctx: Ctx, feel: FeelId): NoteEvent[] {
+/**
+ * The chords of the form in order, one entry for each change (a chord repeated in the
+ * next bar is the same entry), and which of them each beat of the form belongs to.
+ */
+function chordRun(ctx: Ctx): { chords: ParsedChord[]; at: number[] } {
+  const chords: ParsedChord[] = [];
+  const at = ctx.grid.map((beat) => {
+    if (!beat.chord) return -1;
+    if (chords.length === 0 || chords[chords.length - 1]!.symbol !== beat.chord.symbol) chords.push(beat.chord);
+    return chords.length - 1;
+  });
+  return { chords, at };
+}
+
+function pianoComp(ctx: Ctx, feel: FeelId, guided: GuideVoicing | null): NoteEvent[] {
   const out: NoteEvent[] = [];
-  let prevVoicing: number[] | null = null;
+  // The whole chorus is voiced at once, so that every change is led smoothly, the last
+  // chord back into the first included.
+  const run = chordRun(ctx);
+  const planned = guided
+    ? guideVoicings(run.chords, guided, ctx.key, ctx.lean ? LEAN_ZONE : GUIDE_ZONE)
+    : fullVoicings(
+        run.chords,
+        ctx.lean
+          ? { maxNotes: 3, low: 53, high: 74 } // F3..D5
+          : { maxNotes: feel === "ballad" ? 5 : 4, low: feel === "ballad" ? 48 : 50 },
+      );
+  const gridIndex = (beat: number) => ((Math.floor(beat) % ctx.grid.length) + ctx.grid.length) % ctx.grid.length;
   const four = ctx.beatsPerBar === 4;
   const three = ctx.beatsPerBar === 3;
 
@@ -365,15 +405,9 @@ function pianoComp(ctx: Ctx, feel: FeelId): NoteEvent[] {
       const isPush = pos % 1 !== 0 && ahead.isChange;
       const info = isPush ? ahead : beatAt(ctx, abs);
       if (!info.chord) continue;
-      const voicing = voiceChord(
-        info.chord,
-        prevVoicing,
-        ctx.lean
-          ? { maxNotes: 3, low: 53, high: 74 } // F3..D5
-          : { maxNotes: feel === "ballad" ? 5 : 4, low: feel === "ballad" ? 48 : 50 },
-      );
-      prevVoicing = voicing;
-      const base = feel === "ballad" ? 0.45 : 0.6;
+      const voicing = planned[run.at[gridIndex(isPush ? abs + 0.5 : abs)]!]!;
+      // Two or three notes carry less than four: lean on them a little.
+      const base = (feel === "ballad" ? 0.45 : 0.6) + (guided ? Math.max(0, 4 - voicing.length) * 0.04 : 0);
       out.push({
         track: "piano",
         time: sw(ctx, abs),

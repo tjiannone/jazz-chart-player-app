@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { DRUM_STYLES, FEELS, getFeel, type DrumStyle, type FeelId, type HarmonyMode, type Track } from "@jcp/core";
+import { DRUM_STYLES, FEELS, getFeel, HARMONY_MODES, type DrumStyle, type FeelId, type HarmonyMode, type Track } from "@jcp/core";
 import type { Part } from "../audio/engine";
 import { SOUNDS, VIBES, type SoundId, type Vibe } from "../audio/sounds";
 
@@ -189,10 +189,14 @@ export function Transport(p: Props) {
             <label className="inline-field">
               Piano style
               <select value={p.harmony} onChange={(e) => p.setHarmony(e.target.value as HarmonyMode)}>
-                <option value="standard">Standard voicings</option>
-                <option value="quartal">Quartal (stacked 4ths)</option>
+                {HARMONY_MODES.map((m) => (
+                  <option key={m.id} value={m.id}>{m.label}</option>
+                ))}
               </select>
             </label>
+            <span className="hint harmony-hint">{HARMONY_MODES.find((m) => m.id === p.harmony)?.hint}</span>
+          </div>
+          <div className="transport-row wrap">
             <label className="inline-field">
               Drums
               <select value={p.drums} onChange={(e) => p.setDrums(e.target.value as DrumStyle)}>

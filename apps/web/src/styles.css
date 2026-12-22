@@ -202,6 +202,7 @@ input[type="range"] { accent-color: var(--accent); }
 .vibe-name { font-size: 0.85rem; color: var(--muted); }
 .vibe .segmented { flex: 1; min-width: 220px; }
 .vibe > .hint { flex-basis: 100%; font-size: 0.78rem; }
+.harmony-hint { flex-basis: 100%; font-size: 0.78rem; margin-top: -2px; }
 .tempo-value input::-webkit-inner-spin-button { display: none; }
 .levels button { font-size: 0.8rem; padding: 6px 4px; }
 .mutes { display: flex; gap: 6px; margin-left: auto; }
