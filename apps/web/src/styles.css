@@ -367,6 +367,8 @@ input[type="range"] { accent-color: var(--accent); }
 .notation g.now path, .notation g.now rect { fill: #e8590c; stroke: #e8590c; }
 .notation g.now { filter: drop-shadow(0 0 5px #e8590caa); }
 .notation g.past { opacity: 0.4; }
+/* The sounding note's degree, under the staff: a marker-pen stripe behind it. */
+.notation g.now text.sheet-degree { paint-order: stroke fill; stroke: #ffcf70; stroke-width: 5px; stroke-linejoin: round; }
 
 /* melody marker on the keyboard */
 /* The highlight stays inside the key: a white key must never cover the black keys beside it. */

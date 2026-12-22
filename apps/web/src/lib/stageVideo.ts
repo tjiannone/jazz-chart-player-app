@@ -1,5 +1,6 @@
 import { pcToName, type GuideNote, type NoteGuide, type NoteRole } from "@jcp/core";
 import { prettySymbol } from "../components/ChartView";
+import { SHEET_ROW } from "../components/Sheet";
 import { SAFE } from "./shortsLayout";
 
 /**
@@ -40,6 +41,8 @@ export interface RowAsset {
   bars: Map<number, Box>;
   /** Note id ("bar-note") to the boxes of its heads and stems. */
   notes: Map<string, Box[]>;
+  /** Note id to the box of its degree, written under the staff. */
+  labels: Map<string, Box>;
   /** Left edge of the first note, where the "already played" wash starts. */
   firstNoteX: number;
   /** Top of the staff-and-notes band: the chord symbols above it are never washed out. */
@@ -111,6 +114,7 @@ export async function captureSheet(host: HTMLElement): Promise<SheetAssets> {
       rowOfBar.set(bar, index);
     }
     const notes = new Map<string, Box[]>();
+    const labels = new Map<string, Box>();
     let firstNoteX = Infinity;
     let bandTop = Infinity;
     for (const g of svg.querySelectorAll<SVGGElement>('g.vf-stavenote[id^="vf-n"]')) {
@@ -126,11 +130,14 @@ export async function captureSheet(host: HTMLElement): Promise<SheetAssets> {
       if (x0 === Infinity) continue;
       const box = { x: x0 * scale, y: y0 * scale, w: (x1 - x0) * scale, h: (y1 - y0) * scale };
       notes.set(m[1]!, [...(notes.get(m[1]!) ?? []), box]);
+      const degree = g.querySelector<SVGTextElement>("text.sheet-degree")?.getBBox();
+      if (degree?.width) labels.set(m[1]!, { x: degree.x * scale, y: degree.y * scale, w: degree.width * scale, h: degree.height * scale });
       firstNoteX = Math.min(firstNoteX, box.x);
       bandTop = Math.min(bandTop, box.y);
     }
-    // Chord symbols sit on a baseline 46 units down; the band starts just under them.
-    rows.push({ bitmap, bars, notes, firstNoteX: firstNoteX === Infinity ? 0 : firstNoteX, bandTop: Math.max(52 * scale, Math.min(bandTop, 70 * scale) - 4) });
+    // The band of notes starts just under the chord symbols.
+    const under = (SHEET_ROW.chordBaseline + 6) * scale;
+    rows.push({ bitmap, bars, notes, labels, firstNoteX: firstNoteX === Infinity ? 0 : firstNoteX, bandTop: Math.max(under, Math.min(bandTop, (SHEET_ROW.staffTop - 4) * scale) - 4) });
   }
   const lines = Math.max(1, Math.round((SHEET_BOX.height * UNIT) / rowHeight));
   return { rows, rowHeight, rowOfBar, lines };
@@ -293,6 +300,15 @@ export class StageRenderer {
       ctx.globalCompositeOperation = "screen";
       ctx.fillStyle = "#e8590c";
       for (const b of boxes) ctx.fillRect(left + b.x - 1.5 * UNIT, top + b.y - 1.5 * UNIT, b.w + 3 * UNIT, b.h + 3 * UNIT);
+      // Its degree, written under the staff, gets a marker-pen stripe behind it.
+      ctx.globalCompositeOperation = "multiply";
+      ctx.fillStyle = "#ffcf70";
+      for (const id of s.nowIds) {
+        const b = r.labels.get(id);
+        if (!b) continue;
+        roundRect(ctx, left + b.x - 2.5 * UNIT, top + b.y - 0.5 * UNIT, b.w + 5 * UNIT, b.h + 1 * UNIT, 3 * UNIT);
+        ctx.fill();
+      }
       // The bar being played: a warm tint over everything, which leaves the ink as it is.
       const bar = r.bars.get(s.bar);
       if (bar) {

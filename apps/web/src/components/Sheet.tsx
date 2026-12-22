@@ -1,8 +1,6 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   Accidental,
-  Annotation,
-  AnnotationVerticalJustify,
   Beam,
   Dot,
   Formatter,
@@ -110,7 +108,7 @@ const ROLE_INK: Record<NoteRole, string> = {
   tension: "#6c3fd1",
   scale: "#4f5f74",
   avoid: "#c0392b",
-  outside: "#8a8f99",
+  outside: "#6b7280",
 };
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -122,9 +120,45 @@ interface ChordLabel {
   width: number;
 }
 const LABEL_GAP = 5;
-/** Where chord symbols are written, in a line's own units from its top. */
-const CHORD_BASELINE = 46;
+/**
+ * A line's own measurements, from its top: the staff's five lines run from 66 to 106, with
+ * the chord symbols written above them and the degree of each note on a line of its own below.
+ * Nothing is drawn in the top 24 units, which is where the line above may hang into this one.
+ */
+const STAVE_Y = 26;
+export const SHEET_ROW = { chordBaseline: STAVE_Y + 12, staffTop: STAVE_Y + 40, staffBottom: STAVE_Y + 80 };
+const CHORD_BASELINE = SHEET_ROW.chordBaseline;
 const CHORD_FONT_PX = 15;
+const DEGREE_FONT_PX = 12.5;
+const DEGREE_FONT = "Helvetica, Arial, sans-serif";
+/** What a bar line and the padding inside it take, whatever the bar holds. */
+const BAR_OVERHEAD = 26;
+/**
+ * How far below the width its notes ask for a bar can be set. On a page of four bars to a
+ * line, crowding starts early; in the larger views notes can sit closer before they collide.
+ */
+const CLOSEST_SETTING = 0.86;
+const CLOSEST_SETTING_LARGE = 0.6;
+
+/** One bar's notes, built and measured before it is known where the bar will go. */
+interface BarModel {
+  notes: StaveNote[];
+  /** Beat offset of each written note within the bar. */
+  starts: number[];
+  ties: [StaveNote, StaveNote][];
+  tuplets: Tuplet[];
+  beams: Beam[];
+  voice: Voice | null;
+  formatter: Formatter | null;
+  degrees: { note: StaveNote; text: string; role: NoteRole }[];
+  /** The least width the notes can be set in, and the width the chord symbols want. */
+  noteNeed: number;
+  chordNeed: number;
+  /** For a tie over the bar line: the note it would land on, and the note it would leave from. */
+  first: StaveNote | null;
+  last: StaveNote | null;
+  tieOut: boolean;
+}
 
 /**
  * Place a bar's chord symbols between `lo` and `hi` so that none overlap:
@@ -155,6 +189,48 @@ function spreadLabels(labels: ChordLabel[], lo: number, hi: number): void {
     limit = l.x - LABEL_GAP;
   }
 }
+/**
+ * Write the degree of each note of a line under the staff, the way words are set under a
+ * tune: on one level line below everything drawn (the lowest stem, beam or ledger note),
+ * each centred under its note. Where two would touch, the second drops to a line beneath,
+ * so a run of eighth notes reads as two staggered rows rather than one smudge.
+ *
+ * Each label is put inside its note's own group, so it lights up and fades with the note.
+ */
+function placeDegrees(svg: SVGSVGElement, degrees: { x: number; text: string; role: NoteRole; note: StaveNote }[]): void {
+  if (!degrees.length) return;
+  let lowest = SHEET_ROW.staffBottom + 6;
+  for (const g of svg.querySelectorAll<SVGGraphicsElement>("g.vf-stavenote, g.vf-beam, g.vf-stavetie")) {
+    const b = g.getBBox?.();
+    if (b && (b.width || b.height)) lowest = Math.max(lowest, b.y + b.height);
+  }
+  const top = lowest + 3;
+  const tiers = [-Infinity, -Infinity, -Infinity]; // where the last label on each line ends
+  for (const d of [...degrees].sort((a, b) => a.x - b.x)) {
+    const t = document.createElementNS(SVG_NS, "text");
+    t.setAttribute("class", "sheet-degree");
+    t.setAttribute("text-anchor", "middle");
+    t.setAttribute("font-family", DEGREE_FONT);
+    t.setAttribute("font-weight", "700");
+    t.setAttribute("font-size", String(DEGREE_FONT_PX));
+    t.setAttribute("fill", ROLE_INK[d.role]);
+    t.setAttribute("stroke", "none");
+    t.textContent = d.text;
+    // Looked up inside this line's own drawing: another copy of the sheet may be on the page
+    // (the one a video is made from), with notes of the same ids.
+    (svg.querySelector(`[id="vf-${d.note.getAttribute("id")}"]`) ?? svg).appendChild(t);
+    const measured = t.getComputedTextLength?.() ?? 0;
+    const width = measured > 0 ? measured : d.text.length * 6.6;
+    const left = d.x - width / 2;
+    // The first line with room; failing that, the one where it overlaps least.
+    let tier = tiers.findIndex((end) => left >= end + 2.5);
+    if (tier < 0) tier = tiers.indexOf(Math.min(...tiers));
+    tiers[tier] = d.x + width / 2;
+    t.setAttribute("x", String(Math.round(d.x * 10) / 10));
+    t.setAttribute("y", String(Math.round((top + DEGREE_FONT_PX * 0.8 + tier * (DEGREE_FONT_PX + 1)) * 10) / 10));
+  }
+}
+
 /** Width the page view is drawn at before being scaled to fit the screen. */
 const PAGE_WIDTH = 880;
 /** On phones the page is drawn narrower (bars closer together) so notes end up larger on screen. */
@@ -203,8 +279,9 @@ export const Sheet = memo(function Sheet({ chart, contextFor, showDegrees, layou
     if (stage) {
       // Start from a comfortable size, see how many lines that fits, then size the notation
       // so that exactly that many fill the height: no line is ever cut in half.
-      // (A little paper is left under the last line, for degree labels that hang below low notes.)
-      const room = stageHeight - 12;
+      // (A little paper is left under the last line, for degree labels that hang below low notes:
+      // less than the empty top of the line that follows, so none of that line shows.)
+      const room = stageHeight - 10;
       const comfortable = perRow === 4 ? (box.width - 8) / pageWidth : 1.12;
       const lines = Math.max(1, Math.round(room / (rowHeight * comfortable)));
       const scale = Math.min(1.7, Math.max(0.45, room / (lines * rowHeight)));
@@ -223,24 +300,120 @@ export const Sheet = memo(function Sheet({ chart, contextFor, showDegrees, layou
       }
     }
 
-    // Rows of bar indices. A pickup rides in front of the first row so the form stays aligned.
+    // Build every bar's notes first, and measure them: the width a bar gets, and how many
+    // bars share a line, depend on what is in it.
+    const models: BarModel[] = bars.map((bar: Bar, barIndex) => {
+      const m: BarModel = { notes: [], starts: [], ties: [], tuplets: [], beams: [], voice: null, formatter: null, degrees: [], noteNeed: 0, chordNeed: 0, first: null, last: null, tieOut: false };
+      const melody = bar.melody ?? [];
+      const barBeats = timing[barIndex]!.beats;
+      m.chordNeed = bar.chords.reduce((a, c) => a + (bar.pickup && c.symbol === "N.C." ? 0 : prettySymbol(c.symbol).length * 8.5 + LABEL_GAP), 0);
+
+      if (melody.length === 0) {
+        if (!bar.pickup) {
+          // An empty bar's rest can be tapped like any note, to write something there.
+          const rest = new StaveNote({ keys: ["b/4"], duration: "wr", align_center: true });
+          rest.setAttribute("id", `n${melodyNoteId(barIndex, 0)}-0`);
+          m.notes.push(rest);
+          m.starts.push(0);
+        }
+      } else {
+        const groups = tripletGroups(melody);
+        const groupNotes = new Map<number, StaveNote[]>();
+        let pos = 0;
+        let prevLast: StaveNote | null = null;
+        let prevTie = false;
+        melody.forEach((n, i) => {
+          const pitch = n.pitch ? parsePitch(n.pitch) : null;
+          const keyName = pitch ? `${pitch.letter.toLowerCase()}${pitch.accidental}/${pitch.octave}` : "b/4";
+          const inTriplet = groups[i]! >= 0;
+          // Inside a triplet a note is written as 3/2 of its sounding length (1/3 beat -> an eighth).
+          const drawn = inTriplet ? [pieces(n.beats * 1.5)[0]!] : pieces(n.beats);
+          let firstPiece: StaveNote | null = null;
+          let lastPiece: StaveNote | null = null;
+          let piecePos = pos;
+          drawn.forEach(([dur, dots], k) => {
+            const sn = new StaveNote({ keys: [keyName], duration: pitch ? dur : `${dur}r`, dots, auto_stem: true });
+            if (dots) Dot.buildAndAttach([sn], { all: true });
+            sn.setAttribute("id", `n${melodyNoteId(barIndex, i)}-${k}`);
+            if (pitch && k === 0 && showDegrees) {
+              const c = contextFor(barIndex, pos, pitch.midi);
+              if (c) m.degrees.push({ note: sn, text: c.degree, role: c.role });
+            }
+            if (lastPiece && pitch) m.ties.push([lastPiece, sn]);
+            firstPiece ??= sn;
+            lastPiece = sn;
+            m.notes.push(sn);
+            m.starts.push(piecePos);
+            piecePos += inTriplet ? n.beats : (DURATIONS.find(([, d, dd]) => d === dur && dd === dots)?.[0] ?? 0.25);
+            if (inTriplet) {
+              // Stems up, so the beam and the "3" sit above the staff.
+              sn.setStemDirection(1);
+              groupNotes.set(groups[i]!, [...(groupNotes.get(groups[i]!) ?? []), sn]);
+            }
+          });
+          if (i === 0) m.first = pitch ? firstPiece : null;
+          if (prevTie && prevLast && pitch && firstPiece) m.ties.push([prevLast, firstPiece]);
+          prevLast = pitch ? lastPiece : null;
+          prevTie = !!n.tie;
+          pos += n.beats;
+        });
+        m.last = prevLast;
+        m.tieOut = prevTie;
+        for (const g of groupNotes.values()) m.tuplets.push(new Tuplet(g, { num_notes: 3, notes_occupied: 2, bracketed: true, ratioed: false }));
+      }
+
+      if (m.notes.length) {
+        const voice = new Voice({ num_beats: barBeats, beat_value: 4 }).setMode(Voice.Mode.SOFT);
+        voice.addTickables(m.notes);
+        // Accidentals follow the key signature: only notes outside the key (and naturals) are marked.
+        Accidental.applyAccidentals([voice], keySpec);
+        const inTuplet = new Set(m.tuplets.flatMap((t) => t.getNotes()));
+        m.beams = [
+          ...Beam.generateBeams(m.notes.filter((n) => !n.isRest() && !inTuplet.has(n)), { beam_rests: false }),
+          ...m.tuplets.flatMap((t) => {
+            const group = (t.getNotes() as StaveNote[]).filter((n) => !n.isRest());
+            return group.length > 1 ? Beam.generateBeams(group, { maintain_stem_directions: true }) : [];
+          }),
+        ];
+        m.voice = voice;
+        m.formatter = new Formatter().joinVoices([voice]);
+        m.noteNeed = m.formatter.preCalculateMinTotalWidth([voice]);
+      }
+      return m;
+    });
+
+    // The least a bar can be given: its notes at their closest setting, or its chord symbols, whichever is wider.
+    const closest = tight ? CLOSEST_SETTING : CLOSEST_SETTING_LARGE;
+    const notesOf = (bi: number) => models[bi]!.noteNeed * closest + BAR_OVERHEAD;
+    const leastOf = (bi: number) => Math.max(notesOf(bi), models[bi]!.chordNeed + 14, bars[bi]!.pickup ? 34 : 46);
+    const leadOf = (rowIndex: number) => 34 + keyExtra + (rowIndex === 0 ? 26 : 0); // clef, key signature, time signature
+
+    // Lines of bars. A pickup rides in front of the first line so the form stays aligned.
+    // `share` is how much of the width the line takes: a last line that is short of bars stays short.
     const first = bars[0]?.pickup ? 1 : 0;
-    const rows: number[][] = [];
+    const rows: { bars: number[]; share: number }[] = [];
     // On a narrow follow view the pickup takes a bar's place in the first row, to keep notes readable.
     const firstRowBars = first && perRow <= 2 ? perRow - 1 : perRow;
     for (let i = first; i < bars.length; ) {
       const n = i === first ? firstRowBars : perRow;
-      const row = Array.from({ length: Math.min(n, bars.length - i) }, (_, k) => i + k);
-      if (i === first && first) row.unshift(0);
-      rows.push(row);
+      const group = Array.from({ length: Math.min(n, bars.length - i) }, (_, k) => i + k);
+      const withPickup = i === first && first ? [0, ...group] : group;
+      // A line holds its bars only if they fit. Where the notes would be set too close (four
+      // bars solid with eighth notes; in the larger views, bars of sixteenths) it is cut in two.
+      const room = width - 2 - leadOf(rows.length);
+      const crowded = withPickup.reduce((a, bi) => a + notesOf(bi), 0) > room;
+      if (crowded && group.length > 1) {
+        const half = Math.ceil(group.length / 2);
+        rows.push({ bars: i === first && first ? [0, ...group.slice(0, half)] : group.slice(0, half), share: 1 });
+        rows.push({ bars: group.slice(half), share: 1 });
+      } else {
+        rows.push({ bars: withPickup, share: Math.min(1, group.length / n) });
+      }
       i += n;
     }
-    if (rows.length === 0 && first) rows.push([0]);
+    if (rows.length === 0 && first) rows.push({ bars: [0], share: 0.4 });
 
-    let prevLast: StaveNote | null = null; // for ties across bar lines
-    let prevTie = false;
-
-    rows.forEach((row, rowIndex) => {
+    rows.forEach(({ bars: row, share }, rowIndex) => {
       const rowDiv = document.createElement("div");
       rowDiv.className = "sheet-row";
       el.appendChild(rowDiv);
@@ -249,21 +422,24 @@ export const Sheet = memo(function Sheet({ chart, contextFor, showDegrees, layou
       const ctx = renderer.getContext();
       const svg = rowDiv.querySelector("svg")!;
 
-      // Width units: a full bar is 1, a pickup is narrower.
-      const unitOf = (bi: number) => (bars[bi]!.pickup ? (perRow <= 2 ? 0.45 : 0.25) + 0.5 * (timing[bi]!.beats / beatsPerBar) : 1);
-      const lead = 34 + keyExtra + (rowIndex === 0 ? 26 : 0); // clef, key signature, time signature
-      const rowUnits = row.reduce((a, bi) => a + unitOf(bi), 0);
-      const units = row.includes(0) && first ? rowUnits : Math.max(perRow, rowUnits);
-      const unitWidth = (width - 2 - lead) / units;
+      // Each bar's width: first what it needs at the least, then the room left over, half of it
+      // shared evenly and half in proportion to what the bars hold. A bar of eighth notes is
+      // then not as cramped as the bar of one long note beside it is empty.
+      const lead = leadOf(rowIndex);
+      const room = (width - 2 - lead) * share;
+      const least = row.map(leastOf);
+      const leastSum = least.reduce((a, b) => a + b, 0);
+      const spare = room - leastSum;
+      const widths = least.map((w) => (spare <= 0 ? (room * w) / leastSum : w + spare * (0.5 / row.length + (0.5 * w) / leastSum)));
       let x = 1;
-      prevLast = null; // ties don't cross rows
-      prevTie = false;
       const rowLabels: ChordLabel[] = [];
+      const rowDegrees: { x: number; text: string; role: NoteRole; note: StaveNote }[] = [];
 
       row.forEach((barIndex, j) => {
         const bar: Bar = bars[barIndex]!;
-        const w = unitWidth * unitOf(barIndex) + (j === 0 ? lead : 0);
-        const stave = new Stave(x, 34, w);
+        const m = models[barIndex]!;
+        const w = widths[j]! + (j === 0 ? lead : 0);
+        const stave = new Stave(x, STAVE_Y, w);
         if (j === 0) {
           stave.addClef("treble");
           if (key && key.accidentals !== 0) stave.addKeySignature(keySpec);
@@ -271,102 +447,35 @@ export const Sheet = memo(function Sheet({ chart, contextFor, showDegrees, layou
         if (rowIndex === 0 && j === 0) stave.addTimeSignature(`${chart.timeSignature.beats}/${chart.timeSignature.unit}`);
         stave.setContext(ctx).draw();
 
-        // Background for the "current bar" highlight, behind everything.
+        // Background for the "current bar" highlight, behind everything. It reaches a little
+        // below the line, to take in the degrees written under low notes.
         const bg = document.createElementNS(SVG_NS, "rect");
         bg.setAttribute("x", String(stave.getNoteStartX() - 4));
-        bg.setAttribute("y", "4");
+        bg.setAttribute("y", "3");
         bg.setAttribute("width", String(x + w - stave.getNoteStartX() + 4));
-        bg.setAttribute("height", String(rowHeight - 8));
+        bg.setAttribute("height", String(rowHeight + 2));
         bg.setAttribute("rx", "6");
         bg.setAttribute("class", "sheet-bar");
         bg.setAttribute("id", `sheet-bar-${barIndex}`);
         svg.insertBefore(bg, svg.firstChild);
 
-        const notes: StaveNote[] = [];
-        const starts: number[] = []; // beat offset of each StaveNote within the bar
-        const ties: [StaveNote, StaveNote][] = [];
-        const tuplets: Tuplet[] = [];
+        const { notes, starts, tuplets } = m;
         const melody = bar.melody ?? [];
         const barBeats = timing[barIndex]!.beats;
 
-        if (melody.length === 0) {
-          if (!bar.pickup) {
-            // An empty bar's rest can be tapped like any note, to write something there.
-            const rest = new StaveNote({ keys: ["b/4"], duration: "wr", align_center: true });
-            rest.setAttribute("id", `n${melodyNoteId(barIndex, 0)}-0`);
-            notes.push(rest);
-            starts.push(0);
-          }
-          prevLast = null;
-          prevTie = false;
-        } else {
-          const groups = tripletGroups(melody);
-          const groupNotes = new Map<number, StaveNote[]>();
-          let pos = 0;
-          melody.forEach((n, i) => {
-            const pitch = n.pitch ? parsePitch(n.pitch) : null;
-            const keyName = pitch ? `${pitch.letter.toLowerCase()}${pitch.accidental}/${pitch.octave}` : "b/4";
-            const inTriplet = groups[i]! >= 0;
-            // Inside a triplet a note is written as 3/2 of its sounding length (1/3 beat -> an eighth).
-            const drawn = inTriplet ? [pieces(n.beats * 1.5)[0]!] : pieces(n.beats);
-            let firstPiece: StaveNote | null = null;
-            let lastPiece: StaveNote | null = null;
-            let piecePos = pos;
-            drawn.forEach(([dur, dots], k) => {
-              const sn = new StaveNote({ keys: [keyName], duration: pitch ? dur : `${dur}r`, dots, auto_stem: true });
-              if (dots) Dot.buildAndAttach([sn], { all: true });
-              sn.setAttribute("id", `n${melodyNoteId(barIndex, i)}-${k}`);
-              if (pitch && k === 0 && showDegrees) {
-                const c = contextFor(barIndex, pos, pitch.midi);
-                if (c) {
-                  const a = new Annotation(c.degree)
-                    .setVerticalJustification(AnnotationVerticalJustify.BOTTOM)
-                    .setFont("Helvetica, Arial, sans-serif", 11, "bold");
-                  a.setStyle({ fillStyle: ROLE_INK[c.role], strokeStyle: ROLE_INK[c.role] });
-                  sn.addModifier(a, 0);
-                }
-              }
-              if (lastPiece && pitch) ties.push([lastPiece, sn]);
-              firstPiece ??= sn;
-              lastPiece = sn;
-              notes.push(sn);
-              starts.push(piecePos);
-              piecePos += inTriplet ? n.beats : (DURATIONS.find(([, d, dd]) => d === dur && dd === dots)?.[0] ?? 0.25);
-              if (inTriplet) {
-                // Stems up, so the beam and the "3" sit above and the degree labels stay clear below.
-                sn.setStemDirection(1);
-                groupNotes.set(groups[i]!, [...(groupNotes.get(groups[i]!) ?? []), sn]);
-              }
-            });
-            // Tie from the previous written note (including across the bar line).
-            if (prevTie && prevLast && pitch && firstPiece) ties.push([prevLast, firstPiece]);
-            prevLast = pitch ? lastPiece : null;
-            prevTie = !!n.tie;
-            pos += n.beats;
-          });
-          for (const g of groupNotes.values()) tuplets.push(new Tuplet(g, { num_notes: 3, notes_occupied: 2, bracketed: true, ratioed: false }));
-        }
-
-        if (notes.length) {
-          const voice = new Voice({ num_beats: barBeats, beat_value: 4 }).setMode(Voice.Mode.SOFT);
-          voice.addTickables(notes);
-          // Accidentals follow the key signature: only notes outside the key (and naturals) are marked.
-          Accidental.applyAccidentals([voice], keySpec);
-          const inTuplet = new Set(tuplets.flatMap((t) => t.getNotes()));
-          const beams = [
-            ...Beam.generateBeams(notes.filter((n) => !n.isRest() && !inTuplet.has(n)), { beam_rests: false }),
-            ...tuplets.flatMap((t) => {
-              const group = (t.getNotes() as StaveNote[]).filter((n) => !n.isRest());
-              return group.length > 1 ? Beam.generateBeams(group, { maintain_stem_directions: true }) : [];
-            }),
-          ];
-          new Formatter().joinVoices([voice]).formatToStave([voice], stave);
-          voice.draw(ctx, stave);
-          beams.forEach((b) => b.setContext(ctx).draw());
+        if (m.voice && m.formatter) {
+          m.formatter.formatToStave([m.voice], stave);
+          m.voice.draw(ctx, stave);
+          m.beams.forEach((b) => b.setContext(ctx).draw());
           tuplets.forEach((t) => t.setContext(ctx).draw());
+          const ties = [...m.ties];
+          // A tie over the bar line, from the bar before on this line. (Ties don't cross lines.)
+          const before = j > 0 ? models[row[j - 1]!]! : null;
+          if (before?.tieOut && before.last && m.first) ties.unshift([before.last, m.first]);
           ties.forEach(([a, b]) =>
             new StaveTie({ first_note: a, last_note: b, first_indices: [0], last_indices: [0] }).setContext(ctx).draw(),
           );
+          for (const d of m.degrees) rowDegrees.push({ ...d, x: (d.note.getNoteHeadBeginX() + d.note.getNoteHeadEndX()) / 2 });
         }
 
         // Chord symbols above the staff. A chord that starts with a note sits over that note;
@@ -412,14 +521,14 @@ export const Sheet = memo(function Sheet({ chart, contextFor, showDegrees, layou
           const reaches = at.y_pos - 9 < CHORD_BASELINE + 5;
           if (reaches && labels.some((l) => l.x < centre + 12 && l.x + l.width > centre - 12)) baseline = Math.min(baseline, at.y_pos - 11);
         }
-        if (baseline < CHORD_BASELINE) for (const l of labels) l.el.setAttribute("y", String(Math.max(20, Math.round(baseline))));
+        if (baseline < CHORD_BASELINE) for (const l of labels) l.el.setAttribute("y", String(Math.max(12, Math.round(baseline))));
         rowLabels.push(...labels);
 
         const label = sectionStarts.get(barIndex);
         if (label) {
           const t = document.createElementNS(SVG_NS, "text");
           t.setAttribute("x", String(x + 2));
-          t.setAttribute("y", "28");
+          t.setAttribute("y", "17");
           t.setAttribute("class", "sheet-section");
           t.textContent = label;
           svg.appendChild(t);
@@ -434,6 +543,8 @@ export const Sheet = memo(function Sheet({ chart, contextFor, showDegrees, layou
         right = l.x + l.width;
         l.el.setAttribute("x", String(Math.round(l.x * 10) / 10));
       }
+
+      placeDegrees(svg, rowDegrees);
     });
 
     // Page view: the page fills the screen's width (times the reader's zoom) and scrolls.
