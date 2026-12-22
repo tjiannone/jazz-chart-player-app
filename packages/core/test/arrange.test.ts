@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { arrange, EXAMPLE_CHARTS, FEELS, parseChartText, parseChord, voiceChord, BASS_HIGH, BASS_LOW } from "../src";
+import { arrange, EXAMPLE_CHARTS, FEELS, parseChartText, parseChord, voiceChord, voicingPitchClasses, BASS_HIGH, BASS_LOW } from "../src";
 
 const blues = parseChartText(EXAMPLE_CHARTS[0]!.text).chart;
 
@@ -104,5 +104,40 @@ describe("drum styles", () => {
     if (style === "brushes") expect(voices.has("brush")).toBe(true);
     if (style === "auto" || style === "ride") expect(voices.has("ride")).toBe(true);
     if (style === "backbeat") expect(voices.has("snare")).toBe(true);
+  });
+});
+
+describe("lean comping, for sounds that muddy when stacked", () => {
+  const chart = parseChartText("| Fm7 C7#5 | Dbmaj7 C7b9 | F13 | Bb7#11 | Cmaj9 | Gm7b5 C7 | F6 | F |\n").chart;
+  const piano = (voicing: "full" | "lean", harmony: "standard" | "quartal" = "standard") =>
+    arrange(chart, { feel: "swing", countInBars: 0, seed: 3, voicing, harmony }).events.flatMap((e) => (e.track === "piano" ? [e] : []));
+
+  it("plays three notes a chord, from F3 to D5, on the same rhythm as the full voicing", () => {
+    const lean = piano("lean");
+    const full = piano("full");
+    expect(lean.map((e) => [e.time, e.duration])).toEqual(full.map((e) => [e.time, e.duration]));
+    expect(full.some((e) => e.midi.length === 4)).toBe(true);
+    for (const e of lean) {
+      expect(e.midi).toHaveLength(3);
+      expect(Math.min(...e.midi)).toBeGreaterThanOrEqual(53);
+      expect(Math.max(...e.midi)).toBeLessThanOrEqual(74);
+    }
+  });
+
+  it("keeps the notes that say what the chord is: the 3rd, the 7th, and the tension it is named for", () => {
+    const pcs = (symbol: string) => voicingPitchClasses(parseChord(symbol)!, 3).slice().sort((a, b) => a - b);
+    expect(pcs("Fm7")).toEqual([0, 3, 8]); // Ab, Eb and the fifth, C
+    expect(pcs("C7b9")).toEqual([1, 4, 10]); // E, Bb, Db
+    expect(pcs("F13")).toEqual([2, 3, 9]); // A, Eb and the 13th, D (not the 9th)
+    expect(pcs("C7#5")).toEqual([4, 8, 10]); // E, Bb, G#
+    expect(pcs("Cmaj9")).toEqual([2, 4, 11]); // E, B, D
+    expect(pcs("F")).toEqual([0, 5, 9]); // a plain triad stays a triad
+  });
+
+  it("in quartal comping lifts the left hand out of the growl and thins both hands", () => {
+    const lean = piano("lean", "quartal");
+    expect(Math.min(...lean.flatMap((e) => e.midi))).toBeGreaterThanOrEqual(44); // Ab2: an octave above the full left hand
+    expect(Math.max(...lean.map((e) => e.midi.length))).toBeLessThanOrEqual(3);
+    expect(Math.min(...piano("full", "quartal").flatMap((e) => e.midi))).toBeLessThan(44);
   });
 });

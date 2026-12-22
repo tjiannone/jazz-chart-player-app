@@ -161,17 +161,29 @@ function coarseNoise(hold: number): Tone.ToneAudioBuffer {
   return Tone.ToneAudioBuffer.fromArray(data);
 }
 
+const CHIP_CHORD_DB = -5;
+const CHIP_RELEASE = 0.09;
+/** The shortest a chord sounds, in seconds. */
+const CHIP_SHORTEST = 0.17;
+
 function chipKit(out: KitOut): Kit {
   const { own, dispose } = owner();
 
-  const chordOut = own(new Tone.Volume(-4)).connect(out.piano);
-  const channels = [0, 1, 2].map(() => ({
+  // Chords are struck whole, every note at once, the way a keyboard plays them: racing one
+  // voice through the notes (the classic trick for a chip with three voices) leaves the ear
+  // to piece a jazz chord together, and it can't. Each note is a plain square wave, which
+  // keeps the console sound; a gentle low-pass takes the fizz off, so that three of them
+  // together read as one chord and leave the top of the spectrum to the melody.
+  const chordOut = own(new Tone.Volume(CHIP_CHORD_DB)).connect(out.piano);
+  const soften = own(new Tone.Filter({ type: "lowpass", frequency: 2600, rolloff: -12, Q: 0.6 })).connect(chordOut);
+  const voices = Array.from({ length: 12 }, () => ({
     synth: own(
       new Tone.Synth({
-        oscillator: { type: "pulse", width: 0.5 } as Tone.OmniOscillatorOptions,
-        envelope: { attack: 0.002, decay: 0.06, sustain: 0.75, release: 0.03 },
+        oscillator: { type: "square" },
+        // Struck, then settling: the start of each chord is clear and a held one doesn't drone.
+        envelope: { attack: 0.003, decay: 0.3, sustain: 0.6, release: CHIP_RELEASE },
       }),
-    ).connect(chordOut),
+    ).connect(soften),
     busyUntil: 0,
   }));
 
@@ -202,17 +214,17 @@ function chipKit(out: KitOut): Kit {
   return {
     sampledIn: null,
     chord(freqs, seconds, time, v) {
-      if (!freqs.length) return;
-      const free = channels.find((c) => c.busyUntil <= time);
-      const channel = free ?? channels.reduce((a, b) => (a.busyUntil < b.busyUntil ? a : b));
-      // Short stabs run through the chord once, quickly; held chords keep cycling.
-      const step = Math.min(0.055, Math.max(0.028, seconds / freqs.length));
-      const length = Math.max(seconds, step * freqs.length);
-      const steps = Math.min(160, Math.round(length / step));
-      channel.synth.frequency.cancelScheduledValues(time);
-      channel.synth.triggerAttackRelease(freqs[0]!, length, time, v);
-      for (let i = 1; i < steps; i++) channel.synth.frequency.setValueAtTime(freqs[i % freqs.length]!, time + i * step);
-      channel.busyUntil = time + length;
+      // However short the stab, the notes sound together long enough to be heard as a chord.
+      const length = Math.max(seconds, CHIP_SHORTEST);
+      const top = freqs.length - 1;
+      freqs.forEach((freq, i) => {
+        const voice = voices.find((c) => c.busyUntil <= time) ?? voices.reduce((x, y) => (x.busyUntil < y.busyUntil ? x : y));
+        // The top note leads a little, as it does under a pianist's hand, and notes below
+        // middle C are eased back: a low square wave is all buzz, and would bury the rest.
+        const weight = (i === top ? 1 : 0.8) * Math.min(1, Math.sqrt(freq / 262));
+        voice.synth.triggerAttackRelease(freq, length, time, v * weight);
+        voice.busyUntil = time + length + CHIP_RELEASE;
+      });
     },
     bass: (freq, seconds, time, v) => bass.triggerAttackRelease(freq, seconds, time, v),
     drum(voice, time, v) {
@@ -228,8 +240,7 @@ function chipKit(out: KitOut): Kit {
     },
     releaseAll() {
       const now = Tone.now();
-      for (const c of channels) {
-        c.synth.frequency.cancelScheduledValues(now);
+      for (const c of voices) {
         c.synth.triggerRelease(now);
         c.busyUntil = 0;
       }

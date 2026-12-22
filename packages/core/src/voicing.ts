@@ -38,7 +38,10 @@ export function voicingPitchClasses(chord: ParsedChord, maxNotes = 4): number[] 
   } else {
     // Altered fifths are characteristic: keep them before tensions.
     if (fifth === 6 || fifth === 8) add(fifth);
-    for (const t of tensions) add(t);
+    // When there isn't room for every tension, keep the highest: it is the one the chord
+    // is named for (the 13th of a 13 chord), and it implies those below it.
+    const room = Math.max(0, maxNotes - pick.length);
+    for (const t of tensions.slice(Math.max(0, tensions.length - room))) add(t);
     // Fill out thin voicings.
     if (pick.length < 3 && fifth !== undefined) add(fifth);
     if (pick.length < 3) add(0);

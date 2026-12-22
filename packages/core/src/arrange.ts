@@ -55,6 +55,12 @@ export interface ArrangeOptions {
   harmony?: HarmonyMode;
   /** The tune's key, used to choose the mode quartal voicings move through. */
   key?: ParsedKey | null;
+  /**
+   * How full the comping chords are. "lean" keeps three notes (the two that say what the
+   * chord is, and one colour) and sets them a little higher. It is for bright, buzzy sounds
+   * such as square waves, which turn to mud when four or five are stacked low.
+   */
+  voicing?: VoicingStyle;
   /** Override the swing ratio (0.5 straight .. 0.75 hard swing). */
   swing?: number;
   /** Bars of count-in clicks before the tune. */
@@ -62,6 +68,8 @@ export interface ArrangeOptions {
   /** Seed for the comping/walking choices, so a chorus is reproducible. */
   seed?: number;
 }
+
+export type VoicingStyle = "full" | "lean";
 
 export interface Arrangement {
   /** Events for one chorus, times in beats from the top of the chorus. */
@@ -135,7 +143,7 @@ export function arrange(chart: Chart, options: ArrangeOptions): Arrangement {
     }
   });
 
-  const ctx: Ctx = { grid, timing: formTiming, beatsPerBar, swing, rng, totalBeats: totalBeats - pickupBeats };
+  const ctx: Ctx = { grid, timing: formTiming, beatsPerBar, swing, rng, totalBeats: totalBeats - pickupBeats, lean: options.voicing === "lean" };
   const events: PerformanceEvent[] = [];
   if (grid.length > 0) {
     events.push(...bassLine(ctx, feel.id));
@@ -168,6 +176,7 @@ interface Ctx {
   swing: number;
   rng: () => number;
   totalBeats: number;
+  lean: boolean;
 }
 
 function sw(ctx: Ctx, t: number): number {
@@ -356,10 +365,13 @@ function pianoComp(ctx: Ctx, feel: FeelId): NoteEvent[] {
       const isPush = pos % 1 !== 0 && ahead.isChange;
       const info = isPush ? ahead : beatAt(ctx, abs);
       if (!info.chord) continue;
-      const voicing = voiceChord(info.chord, prevVoicing, {
-        maxNotes: feel === "ballad" ? 5 : 4,
-        low: feel === "ballad" ? 48 : 50,
-      });
+      const voicing = voiceChord(
+        info.chord,
+        prevVoicing,
+        ctx.lean
+          ? { maxNotes: 3, low: 53, high: 74 } // F3..D5
+          : { maxNotes: feel === "ballad" ? 5 : 4, low: feel === "ballad" ? 48 : 50 },
+      );
       prevVoicing = voicing;
       const base = feel === "ballad" ? 0.45 : 0.6;
       out.push({
@@ -427,12 +439,13 @@ function quartalComp(ctx: Ctx, key: ParsedKey | null | undefined): NoteEvent[] {
       while (i + span < bar.beats && !beatAt(ctx, bar.startBeat + i + span).isChange) span++;
       let low = 36 + mod12(info.chord.bass); // C2..B2
       if (low > 43) low -= 12; // keep it down in the growl register
+      if (ctx.lean) low += 12; // ...unless the sound would only buzz down there
       const fifth = info.chord.intervals.includes(6) && !info.chord.intervals.includes(7) ? 6 : info.chord.intervals.includes(8) && !info.chord.intervals.includes(7) ? 8 : 7;
       out.push({
         track: "piano",
         time: bar.startBeat + i,
         duration: span - 0.05,
-        midi: [low, low + fifth, low + 12],
+        midi: ctx.lean ? [low, low + fifth] : [low, low + fifth, low + 12],
         velocity: clamp(0.88 + (ctx.rng() - 0.5) * 0.1, 0.2, 1),
       });
     }
@@ -475,7 +488,8 @@ function quartalComp(ctx: Ctx, key: ParsedKey | null | undefined): NoteEvent[] {
         }
         ladderIndex = clamp(ladderIndex, min, max);
       }
-      const voicing = stackFourths(ladder, ladder[ladderIndex]!, ctx.rng() < 0.6 ? 4 : 3);
+      const size = ctx.rng() < 0.6 ? 4 : 3;
+      const voicing = stackFourths(ladder, ladder[ladderIndex]!, ctx.lean ? 3 : size);
       if (voicing.length < 3) continue;
       out.push({
         track: "piano",

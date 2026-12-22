@@ -25,7 +25,7 @@ export type Vibe = "default" | "chiptune" | "lofi";
 
 export const VIBES: { id: Vibe; label: string; hint: string; sounds: { melody: SoundId; lead: SoundId } }[] = [
   { id: "default", label: "Default", hint: "Piano, double bass and drums", sounds: { melody: "sax", lead: "soft" } },
-  { id: "chiptune", label: "Chiptune", hint: "Pulse-wave arpeggios, triangle bass, noise drums", sounds: { melody: "pulse", lead: "square" } },
+  { id: "chiptune", label: "Chiptune", hint: "Square-wave chords, triangle bass, noise drums", sounds: { melody: "pulse", lead: "square" } },
   { id: "lofi", label: "Lo-fi", hint: "Tape piano, soft bass, dusty drums, vinyl crackle", sounds: { melody: "tape", lead: "lofi" } },
 ];
 

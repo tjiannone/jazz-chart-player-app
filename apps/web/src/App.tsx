@@ -138,8 +138,13 @@ export default function App() {
   const [picker, setPicker] = useState<{ bar: number; slot: number } | null>(null);
 
   const arrangement = useMemo(
-    () => arrange(chart, { feel, swing: swing ?? undefined, countInBars: shorts ? 0 : countIn, seed: 1, drums, harmony, key: musicKey }),
-    [chart, feel, swing, countIn, shorts, drums, harmony, musicKey],
+    () =>
+      arrange(chart, {
+        feel, swing: swing ?? undefined, countInBars: shorts ? 0 : countIn, seed: 1, drums, harmony, key: musicKey,
+        // Square waves want fewer notes, set higher, for a chord to come through.
+        voicing: vibe === "chiptune" ? "lean" : "full",
+      }),
+    [chart, feel, swing, countIn, shorts, drums, harmony, musicKey, vibe],
   );
 
   const [melodyNow, setMelodyNow] = useState<MelodyNow | null>(null);
