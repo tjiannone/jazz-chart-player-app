@@ -368,8 +368,25 @@ export const Sheet = memo(function Sheet({ chart, contextFor, showDegrees, layou
         // Accidentals follow the key signature: only notes outside the key (and naturals) are marked.
         Accidental.applyAccidentals([voice], keySpec);
         const inTuplet = new Set(m.tuplets.flatMap((t) => t.getNotes()));
+        // Beams join the notes of one beat that follow each other directly. A rest ends a beam:
+        // two eighth notes with a rest between them each keep their flag, and nothing is drawn
+        // through the rest.
+        const beamed: StaveNote[][] = [];
+        let run: StaveNote[] = [];
+        let runBeat = -1;
+        m.notes.forEach((n, k) => {
+          const beamable = !n.isRest() && !inTuplet.has(n) && ["8", "16", "32"].includes(n.getDuration());
+          const beat = Math.floor(m.starts[k]! + 1e-6);
+          if (!beamable || beat !== runBeat) {
+            if (run.length > 1) beamed.push(run);
+            run = [];
+          }
+          if (beamable) run.push(n);
+          runBeat = beamable ? beat : -1;
+        });
+        if (run.length > 1) beamed.push(run);
         m.beams = [
-          ...Beam.generateBeams(m.notes.filter((n) => !n.isRest() && !inTuplet.has(n)), { beam_rests: false }),
+          ...beamed.map((group) => new Beam(group, true)),
           ...m.tuplets.flatMap((t) => {
             const group = (t.getNotes() as StaveNote[]).filter((n) => !n.isRest());
             return group.length > 1 ? Beam.generateBeams(group, { maintain_stem_directions: true }) : [];
@@ -659,26 +676,47 @@ export function useSheetHighlight(
     lastRow.current = row;
   }, [container, bar, follow, drawn, align]);
 
+  // The last note that sounded: how far the tune has got while nothing is sounding.
+  const reached = useRef<{ bar: number; note: number } | null>(null);
+
   useEffect(() => {
     const root = container.current;
     if (!root) return;
     root.querySelectorAll("g.now").forEach((e) => e.classList.remove("now"));
-    root.querySelectorAll("g.past").forEach((e) => e.classList.remove("past"));
-    if (!ids?.length) return;
     let first: Element | null = null;
-    for (const id of ids) {
+    for (const id of ids ?? []) {
       root.querySelectorAll(`g[id^="vf-n${id}-"]`).forEach((g) => {
         g.classList.add("now");
         first ??= g;
       });
     }
-    // Karaoke: dim what's already been sung in this row.
-    const row = (first as Element | null)?.closest(".sheet-row");
-    if (row && first) {
+    if (bar < 0) reached.current = null;
+    else if (ids?.length) {
+      const [b, n] = ids[ids.length - 1]!.split("-").map(Number);
+      reached.current = { bar: b!, note: n! };
+    }
+
+    // Karaoke: dim what has already been sung on this line. It stays dimmed through rests and
+    // the gaps between notes; only the note sounding now is lit.
+    const playing = (first as Element | null) ?? (bar >= 0 ? root.querySelector(`#sheet-bar-${bar}`) : null);
+    const row = playing?.closest(".sheet-row") ?? null;
+    const at = reached.current;
+    const past = new Set<Element>();
+    if (row) {
       for (const g of row.querySelectorAll("g.vf-stavenote")) {
-        if (g === first) break;
-        if (!g.classList.contains("now")) g.classList.add("past");
+        if (g.classList.contains("now")) continue;
+        if (first) {
+          if (g.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING) past.add(g);
+          continue;
+        }
+        const m = /^vf-n(\d+)-(\d+)-/.exec(g.id);
+        if (!m) continue;
+        const b = Number(m[1]);
+        // Nothing sounding: every bar before the one being played, and this bar up to the note that just ended.
+        if (b < bar || (at !== null && at.bar === b && b <= bar && Number(m[2]) <= at.note)) past.add(g);
       }
     }
-  }, [container, ids, drawn]);
+    root.querySelectorAll("g.past").forEach((g) => !past.has(g) && g.classList.remove("past"));
+    past.forEach((g) => g.classList.add("past"));
+  }, [container, ids, bar, drawn]);
 }

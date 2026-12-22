@@ -170,6 +170,8 @@ export class StageRenderer {
   private scrollFrom = 0;
   private scrollTo = 0;
   private scrollStart = 0;
+  /** How far along which line the tune has got: the "already played" wash only ever moves forward. */
+  private played = { row: -1, bar: -1, until: -Infinity, lastEnd: -Infinity };
 
   constructor(
     private canvas: HTMLCanvasElement,
@@ -283,18 +285,29 @@ export class StageRenderer {
       if (top >= y + h) break;
       const r = sheet.rows[i]!;
       ctx.drawImage(r.bitmap, left, top);
+      if (s.bar < 0) this.played = { row: -1, bar: -1, until: -Infinity, lastEnd: -Infinity };
       if (i !== row || s.bar < 0) continue;
 
       const boxes = s.nowIds.flatMap((id) => r.notes.get(id) ?? []);
-      // Karaoke: wash out what has been played on this line, up to the note sounding now.
+      const playing = r.bars.get(s.bar);
+      // Karaoke: wash out what has been played on this line. The wash is kept from frame to
+      // frame and only moves forward, so it holds through rests and the gaps between notes
+      // (when no note is sounding) instead of blinking off: every bar before the one being
+      // played, then up to the note sounding now, or just past the one that has ended.
+      if (this.played.row !== row || s.bar < this.played.bar) this.played = { row, bar: s.bar, until: -Infinity, lastEnd: -Infinity };
+      this.played.bar = s.bar;
+      let until = this.played.until;
+      if (playing) until = Math.max(until, playing.x - 1 * UNIT);
       if (boxes.length) {
-        const until = Math.min(...boxes.map((b) => b.x)) - 3 * UNIT;
-        if (until > r.firstNoteX) {
-          ctx.globalAlpha = 0.6;
-          ctx.fillStyle = PAPER;
-          ctx.fillRect(left + r.firstNoteX - 2 * UNIT, top + r.bandTop, until - r.firstNoteX + 2 * UNIT, r.bitmap.height - r.bandTop);
-          ctx.globalAlpha = 1;
-        }
+        until = Math.min(...boxes.map((b) => b.x)) - 3 * UNIT; // up to the note that is sounding, never over it
+        this.played.lastEnd = Math.max(...boxes.map((b) => b.x + b.w));
+      } else if (this.played.lastEnd > -Infinity) until = Math.max(until, this.played.lastEnd + 2 * UNIT);
+      this.played.until = until;
+      if (until > r.firstNoteX) {
+        ctx.globalAlpha = 0.6;
+        ctx.fillStyle = PAPER;
+        ctx.fillRect(left + r.firstNoteX - 2 * UNIT, top + r.bandTop, until - r.firstNoteX + 2 * UNIT, r.bitmap.height - r.bandTop);
+        ctx.globalAlpha = 1;
       }
       // The note sounding now, in orange: "screen" turns the black ink orange and leaves the paper alone.
       ctx.globalCompositeOperation = "screen";
