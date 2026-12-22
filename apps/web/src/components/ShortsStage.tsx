@@ -29,6 +29,8 @@ interface Props {
   /** Bar being played (-1 when stopped) and the melody note sounding, for the video. */
   playingBar: number;
   nowIds: string[] | null;
+  /** The mix that will be heard and recorded, as set in the settings: "Melody 75 · Piano 60 · …". */
+  mix: string;
   /** How long one chorus lasts, in seconds. */
   seconds: number;
   /** For the video: the beat a looping chorus is recorded from (the pickup, if there is one), the
@@ -215,6 +217,7 @@ export function ShortsStage(p: Props) {
               Guide
             </label>
           </div>
+          <p className="hint shorts-mix">Mix: {p.mix} <span>(change it in the settings before coming here)</span></p>
           <p className="hint">
             {canFilm ? "Save video records exactly one chorus, so the Short loops in time, and gives you the finished file. Or record the screen yourself: " : ""}
             Start your screen recording, then tap Start. This panel disappears, the tune plays once, and a tap on the sheet stops it. Upload the

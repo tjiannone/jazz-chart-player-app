@@ -518,6 +518,8 @@ input[type="range"] { accent-color: var(--accent); }
 .shorts-controls-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 0.85rem; }
 .shorts-start { flex: 1; padding: 11px 12px; font-size: 1.05rem; }
 .shorts-controls .hint { margin: 0; font-size: 0.76rem; line-height: 1.35; }
+.shorts-controls .shorts-mix { color: var(--text); }
+.shorts-controls .shorts-mix span { color: var(--muted); }
 .shorts-guides { inset: 0; pointer-events: none; }
 .shorts-guides > div { position: absolute; background: repeating-linear-gradient(45deg, #ff4d4d55, #ff4d4d55 8px, #ff4d4d2b 8px, #ff4d4d2b 16px); outline: 1px dashed #ff8080; display: flex; align-items: flex-end; justify-content: center; }
 .shorts-guides span { font-size: 0.7rem; color: #fff; background: #000a; padding: 1px 6px; border-radius: 6px; margin: 4px; }

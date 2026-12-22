@@ -41,7 +41,8 @@ import { NoteEditor } from "./components/NoteEditor";
 import { Transport } from "./components/Transport";
 import { TunesSheet } from "./components/TunesSheet";
 import { library, newTuneId, useLibrary, type Tune } from "./lib/library";
-import { usePersistentState } from "./lib/usePersistentState";
+import { settings } from "./lib/settings";
+import { usePersistentState, useTuneToRestore } from "./lib/usePersistentState";
 
 const EMPTY_OVERRIDES: ScaleOverrides = { bySlot: {}, bySymbol: {} };
 const NEW_TUNE = "title: New tune\nkey: C\ntime: 4/4\n\n| C | % | % | % |\n";
@@ -275,6 +276,21 @@ export default function App() {
     setShowEditor(false);
     setShowTunes(false);
   };
+  // The page was reloaded in a viewer that keeps nothing of its own: go back to the tune that was open.
+  const restoreId = useTuneToRestore();
+  useEffect(() => {
+    if (!restoreId) return;
+    const tune = library.get(restoreId);
+    // Not there yet: wait for the library, unless it has answered in full and the tune is gone.
+    if (!tune) {
+      if (lib.status === "account") settings.doneRestoring();
+      return;
+    }
+    settings.doneRestoring();
+    // Only over the chart the app starts with: anything typed or opened since stays.
+    if (currentId === null && textRef.current === EXAMPLE_CHARTS[0]!.text) openTune(tune);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [restoreId, lib.tunes, lib.status]);
   const saveCurrent = () => {
     const id = newTuneId();
     library.save({ id, title, text, tempo, feel, updated: Date.now() });
@@ -494,6 +510,9 @@ export default function App() {
         loopFrom={arrangement.pickupBeats > 0 ? arrangement.totalBeats - arrangement.pickupBeats : 0}
         leadInBeats={arrangement.beatsPerBar}
         formBeats={arrangement.totalBeats - arrangement.pickupBeats}
+        mix={(["melody", "piano", "bass", "drums"] as const)
+          .map((part) => `${part === "piano" ? (vibe === "chiptune" ? "Chords" : "Piano") : part[0]!.toUpperCase() + part.slice(1)} ${mute[part] ? "off" : levels[part]}`)
+          .join(" · ")}
         onPrepare={() => engine.init()}
         onPlay={play}
         onPlayLoop={playLoop}
