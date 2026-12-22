@@ -518,3 +518,14 @@ input[type="range"] { accent-color: var(--accent); }
 .shorts-guides { inset: 0; pointer-events: none; }
 .shorts-guides > div { position: absolute; background: repeating-linear-gradient(45deg, #ff4d4d55, #ff4d4d55 8px, #ff4d4d2b 8px, #ff4d4d2b 16px); outline: 1px dashed #ff8080; display: flex; align-items: flex-end; justify-content: center; }
 .shorts-guides span { font-size: 0.7rem; color: #fff; background: #000a; padding: 1px 6px; border-radius: 6px; margin: 4px; }
+
+/* Saving a Short as a video: the canvas being recorded, shown as it records. */
+.shorts-video { inset: 0; z-index: 5; background: #000; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.shorts-video-canvas { height: 100%; max-width: 100%; aspect-ratio: 1080 / 2340; object-fit: contain; }
+.shorts-video-source { position: fixed !important; left: -10000px; top: 0; pointer-events: none; }
+.shorts-video-bar { position: absolute; left: 10px; right: 10px; bottom: 10px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; background: #1d2029ee; border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px; font-size: 0.85rem; }
+.shorts-video-bar > span:not(.rec-dot) { flex: 1; min-width: 60%; }
+.shorts-video-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.rec-dot { width: 10px; height: 10px; border-radius: 50%; background: #ff4d4d; flex: none; animation: rec-blink 1.1s steps(2, start) infinite; }
+@keyframes rec-blink { to { visibility: hidden; } }
+.shorts-save { white-space: nowrap; }

@@ -1,0 +1,469 @@
+import { pcToName, type GuideNote, type NoteGuide, type NoteRole } from "@jcp/core";
+import { YT } from "./shortsLayout";
+
+/**
+ * Drawing the Shorts stage on a canvas, so it can be recorded straight to a
+ * video file. The picture is laid out like the on-screen stage: title, sheet,
+ * chord line and keyboard, clear of YouTube's own overlays.
+ */
+
+/** A tall phone's shape, which is what fills the screen where most Shorts are watched. */
+export const VIDEO = { width: 1080, height: 2340, fps: 30 };
+
+/** The frame in the same units the app lays out in ("CSS pixels" of a 440-wide phone). */
+const UNIT = VIDEO.width / 440;
+const FRAME = { width: 440, height: VIDEO.height / UNIT };
+/** Kept clear at both edges: on phones taller than the video, YouTube crops the sides a little. */
+const SIDE = 15;
+const TITLE_HEIGHT = 26;
+const PAPER = "#fbfaf6";
+const INK = "#1b1b1b";
+const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+
+/** Where the hidden sheet that feeds the video has to be drawn, in app units. */
+export const SHEET_BOX = {
+  width: FRAME.width - 2 * SIDE,
+  height: Math.round(YT.buttonsFrom * FRAME.height) - (Math.round(YT.top * FRAME.height) + TITLE_HEIGHT),
+};
+
+interface Box {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** One line of the sheet as a picture, with where its bars and notes are (in the picture's pixels). */
+export interface RowAsset {
+  bitmap: HTMLCanvasElement;
+  bars: Map<number, Box>;
+  /** Note id ("bar-note") to the boxes of its heads and stems. */
+  notes: Map<string, Box[]>;
+  /** Left edge of the first note, where the "already played" wash starts. */
+  firstNoteX: number;
+  /** Top of the staff-and-notes band: the chord symbols above it are never washed out. */
+  bandTop: number;
+}
+
+export interface SheetAssets {
+  rows: RowAsset[];
+  /** Height of one line in video pixels. */
+  rowHeight: number;
+  /** Which line each bar is on. */
+  rowOfBar: Map<number, number>;
+  /** How many whole lines the sheet area shows. */
+  lines: number;
+}
+
+const ROW_CSS = `.sheet-chord{font:700 15px/1 ${FONT};fill:${INK};stroke:none}.sheet-section{font:800 11px/1 system-ui,sans-serif;fill:#a87700;stroke:none}.sheet-bar{fill:none;stroke:none}`;
+
+/**
+ * Turn the lines of a drawn sheet (the hidden one, in "stage" layout) into
+ * pictures. Each line's SVG is rasterised once; the highlights are painted over
+ * it while recording.
+ */
+export async function captureSheet(host: HTMLElement): Promise<SheetAssets> {
+  const rowEls = [...host.querySelectorAll<HTMLElement>(".sheet-row")];
+  const first = rowEls[0]?.querySelector("svg");
+  if (!first) throw new Error("The sheet has nothing to draw.");
+  // The sheet draws itself at a width of its own and is scaled to the box: find that scale.
+  const drawnWidth = Number(first.getAttribute("width")) || first.getBoundingClientRect().width;
+  const scale = ((SHEET_BOX.width - 8) / drawnWidth) * UNIT; // sheet units -> video pixels
+  const rows: RowAsset[] = [];
+  const rowOfBar = new Map<number, number>();
+  let rowHeight = 0;
+
+  for (const [index, rowEl] of rowEls.entries()) {
+    const svg = rowEl.querySelector("svg")!;
+    const w = Number(svg.getAttribute("width"));
+    const h = Number(svg.getAttribute("height"));
+    const pxW = Math.round(w * scale);
+    const pxH = Math.round(h * scale);
+    rowHeight = pxH;
+
+    const clone = svg.cloneNode(true) as SVGSVGElement;
+    clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+    clone.setAttribute("viewBox", `0 0 ${w} ${h}`);
+    clone.setAttribute("width", String(pxW));
+    clone.setAttribute("height", String(pxH));
+    clone.removeAttribute("style");
+    clone.querySelectorAll(".now, .past, .selected, .playing").forEach((e) => e.classList.remove("now", "past", "selected", "playing"));
+    const style = document.createElementNS("http://www.w3.org/2000/svg", "style");
+    style.textContent = ROW_CSS;
+    clone.insertBefore(style, clone.firstChild);
+
+    const img = new Image();
+    img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(new XMLSerializer().serializeToString(clone))}`;
+    await img.decode();
+    const bitmap = document.createElement("canvas");
+    bitmap.width = pxW;
+    bitmap.height = pxH;
+    const ctx = bitmap.getContext("2d")!;
+    ctx.fillStyle = PAPER;
+    ctx.fillRect(0, 0, pxW, pxH);
+    ctx.drawImage(img, 0, 0, pxW, pxH);
+
+    const bars = new Map<number, Box>();
+    for (const r of svg.querySelectorAll<SVGRectElement>("rect.sheet-bar")) {
+      const bar = Number(r.id.replace("sheet-bar-", ""));
+      bars.set(bar, { x: Number(r.getAttribute("x")) * scale, y: Number(r.getAttribute("y")) * scale, w: Number(r.getAttribute("width")) * scale, h: Number(r.getAttribute("height")) * scale });
+      rowOfBar.set(bar, index);
+    }
+    const notes = new Map<string, Box[]>();
+    let firstNoteX = Infinity;
+    let bandTop = Infinity;
+    for (const g of svg.querySelectorAll<SVGGElement>('g.vf-stavenote[id^="vf-n"]')) {
+      const m = /^vf-n(\d+-\d+)-/.exec(g.id);
+      if (!m) continue;
+      // Heads, stems, flags and accidentals; not the degree written underneath.
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (const part of g.querySelectorAll<SVGGraphicsElement>("path, rect")) {
+        const b = part.getBBox();
+        if (!b.width && !b.height) continue;
+        x0 = Math.min(x0, b.x); y0 = Math.min(y0, b.y); x1 = Math.max(x1, b.x + b.width); y1 = Math.max(y1, b.y + b.height);
+      }
+      if (x0 === Infinity) continue;
+      const box = { x: x0 * scale, y: y0 * scale, w: (x1 - x0) * scale, h: (y1 - y0) * scale };
+      notes.set(m[1]!, [...(notes.get(m[1]!) ?? []), box]);
+      firstNoteX = Math.min(firstNoteX, box.x);
+      bandTop = Math.min(bandTop, box.y);
+    }
+    // Chord symbols sit on a baseline 46 units down; the band starts just under them.
+    rows.push({ bitmap, bars, notes, firstNoteX: firstNoteX === Infinity ? 0 : firstNoteX, bandTop: Math.max(52 * scale, Math.min(bandTop, 70 * scale) - 4) });
+  }
+  const lines = Math.max(1, Math.round((SHEET_BOX.height * UNIT) / rowHeight));
+  return { rows, rowHeight, rowOfBar, lines };
+}
+
+/** Everything that changes from frame to frame. */
+export interface StageState {
+  title: string;
+  subtitle: string;
+  guide: NoteGuide | null;
+  melody: { name: string; midi: number; degree: string; role: NoteRole; roleWord: string } | null;
+  /** Bar being played (-1 before the start), and the ids of the melody note sounding. */
+  bar: number;
+  nowIds: string[];
+  low: number;
+  octaves: number;
+  lock: boolean;
+}
+
+const ROLE = { root: "#f2c14e", chord: "#6fd3c7", tension: "#b48cff", scale: "#7f93ad", avoid: "#d97a7a", outside: "#8d93a3" } as const;
+const WHITE_LIT = { root: "#f2c14e", chord: "#6fd3c7", tension: "#b48cff", scale: "#c9d6e8", avoid: "#ecc4c4", outside: "#f4f5f8" } as const;
+const BLACK_LIT = { root: "#a87a0c", chord: "#14786e", tension: "#6238c9", scale: "#4a5f7c", avoid: "#7a3434", outside: "#3a3f4c" } as const;
+const WHITE_TEXT = { root: "#1b1b1b", chord: "#10302c", tension: "#1f1236", scale: "#333", avoid: "#5a1d1d", outside: "#333" } as const;
+const BLACK_KEYS = new Set([1, 3, 6, 8, 10]);
+
+/** Paints the stage. Keeps the line that scrolls in step with the music. */
+export class StageRenderer {
+  private ctx: CanvasRenderingContext2D;
+  private scroll = 0; // in lines
+  private scrollFrom = 0;
+  private scrollTo = 0;
+  private scrollStart = 0;
+
+  constructor(
+    private canvas: HTMLCanvasElement,
+    private sheet: SheetAssets,
+  ) {
+    canvas.width = VIDEO.width;
+    canvas.height = VIDEO.height;
+    this.ctx = canvas.getContext("2d")!;
+  }
+
+  draw(s: StageState, now: number): void {
+    const { ctx } = this;
+    const u = UNIT;
+    const top = Math.round(YT.top * FRAME.height);
+    const split = Math.round(YT.buttonsFrom * FRAME.height);
+    const bottom = Math.round(YT.bottom * FRAME.height);
+    const right = Math.round(YT.buttonsWidth * FRAME.width);
+
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = "source-over";
+    ctx.fillStyle = "#0d0f14";
+    ctx.fillRect(0, 0, VIDEO.width, VIDEO.height);
+
+    // --- title
+    ctx.textBaseline = "alphabetic";
+    ctx.textAlign = "left";
+    ctx.fillStyle = "#e9ecf2";
+    ctx.font = `700 ${16.5 * u}px ${FONT}`;
+    const titleY = (top + 19) * u;
+    const title = fitText(ctx, s.title, (FRAME.width - 2 * SIDE) * u * 0.62);
+    ctx.fillText(title, SIDE * u, titleY);
+    const titleWidth = ctx.measureText(title).width;
+    ctx.fillStyle = "#8d93a3";
+    ctx.font = `400 ${12.8 * u}px ${FONT}`;
+    ctx.fillText(s.subtitle, SIDE * u + titleWidth + 10 * u, titleY);
+
+    // --- sheet
+    const sx = SIDE * u;
+    const sy = (top + TITLE_HEIGHT) * u;
+    const sw = SHEET_BOX.width * u;
+    const sh = (split - top - TITLE_HEIGHT) * u;
+    this.drawSheet(s, now, sx, sy, sw, sh);
+
+    // --- chord line
+    const lx = SIDE * u;
+    const lw = (FRAME.width - right - SIDE) * u;
+    const lineY = (split + 8 + 26) * u;
+    const g = s.guide;
+    ctx.textAlign = "left";
+    ctx.fillStyle = ROLE.chord;
+    ctx.font = `700 ${24.8 * u}px ${FONT}`;
+    const symbol = g ? pretty(g.chordSymbol) : "–";
+    ctx.fillText(symbol, lx, lineY);
+    let used = ctx.measureText(symbol).width + 10 * u;
+    const chip = s.melody ? `♪ ${s.melody.name.replace(/b(?=\d)/, "♭").replace(/#/, "♯")} · ` : "";
+    ctx.font = `600 ${14.4 * u}px ${FONT}`;
+    const chipWidth = s.melody ? ctx.measureText(chip).width + ctx.measureText(`${s.melody.degree} ${s.melody.roleWord}`).width + 22 * u : 0;
+    if (g) {
+      ctx.fillStyle = "#e9ecf2";
+      ctx.font = `600 ${14.7 * u}px ${FONT}`;
+      ctx.fillText(fitText(ctx, `${pcToName(g.scaleRoot)} ${g.scale.name}`, lw - used - chipWidth - 8 * u), lx + used, lineY);
+    }
+    if (s.melody) {
+      const cx = lx + lw - chipWidth;
+      roundRect(ctx, cx, lineY - 19 * u, chipWidth, 26 * u, 13 * u);
+      ctx.fillStyle = "#262a35";
+      ctx.fill();
+      ctx.font = `600 ${14.4 * u}px ${FONT}`;
+      ctx.fillStyle = "#e9ecf2";
+      ctx.fillText(chip, cx + 9 * u, lineY - 1 * u);
+      used = ctx.measureText(chip).width;
+      ctx.fillStyle = s.melody.role === "outside" || s.melody.role === "avoid" ? ROLE.avoid : ROLE[s.melody.role];
+      ctx.font = `700 ${15.5 * u}px ${FONT}`;
+      ctx.fillText(s.melody.degree, cx + 9 * u + used, lineY - 1 * u);
+      used += ctx.measureText(s.melody.degree).width;
+      ctx.fillStyle = "#8d93a3";
+      ctx.font = `400 ${12 * u}px ${FONT}`;
+      ctx.fillText(` ${s.melody.roleWord}`, cx + 9 * u + used, lineY - 1 * u);
+    }
+
+    // --- keyboard
+    const ky = (split + 8 + 34 + 6) * u;
+    this.drawKeys(s, lx, ky, lw, bottom * u - ky);
+  }
+
+  private drawSheet(s: StageState, now: number, x: number, y: number, w: number, h: number): void {
+    const { ctx, sheet } = this;
+    const row = s.bar >= 0 ? (sheet.rowOfBar.get(s.bar) ?? 0) : 0;
+    const last = Math.max(0, sheet.rows.length - sheet.lines);
+    // Between bars (before the start, after the end) the sheet stays where it is.
+    const target = s.bar >= 0 ? Math.min(row, last) : this.scrollTo;
+    if (target !== this.scrollTo) {
+      this.scrollFrom = this.scroll;
+      this.scrollTo = target;
+      this.scrollStart = now;
+    }
+    const t = Math.min(1, (now - this.scrollStart) / 380);
+    this.scroll = this.scrollFrom + (this.scrollTo - this.scrollFrom) * (1 - Math.pow(1 - t, 3));
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x, y, w, h);
+    ctx.clip();
+    ctx.fillStyle = PAPER;
+    ctx.fillRect(x, y, w, h);
+    const left = x + 4 * UNIT;
+    for (let i = Math.max(0, Math.floor(this.scroll)); i < sheet.rows.length; i++) {
+      const top = y + (i - this.scroll) * sheet.rowHeight;
+      if (top >= y + h) break;
+      const r = sheet.rows[i]!;
+      ctx.drawImage(r.bitmap, left, top);
+      if (i !== row || s.bar < 0) continue;
+
+      const boxes = s.nowIds.flatMap((id) => r.notes.get(id) ?? []);
+      // Karaoke: wash out what has been played on this line, up to the note sounding now.
+      if (boxes.length) {
+        const until = Math.min(...boxes.map((b) => b.x)) - 3 * UNIT;
+        if (until > r.firstNoteX) {
+          ctx.globalAlpha = 0.6;
+          ctx.fillStyle = PAPER;
+          ctx.fillRect(left + r.firstNoteX - 2 * UNIT, top + r.bandTop, until - r.firstNoteX + 2 * UNIT, sheet.rowHeight - r.bandTop);
+          ctx.globalAlpha = 1;
+        }
+      }
+      // The note sounding now, in orange: "screen" turns the black ink orange and leaves the paper alone.
+      ctx.globalCompositeOperation = "screen";
+      ctx.fillStyle = "#e8590c";
+      for (const b of boxes) ctx.fillRect(left + b.x - 1.5 * UNIT, top + b.y - 1.5 * UNIT, b.w + 3 * UNIT, b.h + 3 * UNIT);
+      // The bar being played: a warm tint over everything, which leaves the ink as it is.
+      const bar = r.bars.get(s.bar);
+      if (bar) {
+        ctx.globalCompositeOperation = "multiply";
+        ctx.fillStyle = "#fbeecb";
+        roundRect(ctx, left + bar.x, top + bar.y, bar.w, bar.h, 6 * UNIT);
+        ctx.fill();
+      }
+      ctx.globalCompositeOperation = "source-over";
+    }
+    ctx.restore();
+  }
+
+  private drawKeys(s: StageState, x: number, y: number, w: number, h: number): void {
+    const { ctx } = this;
+    const u = UNIT;
+    const high = s.low + s.octaves * 12;
+    const whites: number[] = [];
+    for (let m = s.low; m <= high; m++) if (!BLACK_KEYS.has(m % 12)) whites.push(m);
+    const ww = w / whites.length;
+    const info = (m: number): GuideNote | undefined => s.guide?.notes[m % 12];
+    const playable = (m: number) => !s.lock || !s.guide || info(m)?.enabled === true;
+    const lit = (m: number) => !!s.guide && info(m)?.enabled === true;
+    const melodyKey = s.melody?.midi ?? -1;
+
+    ctx.textAlign = "center";
+    whites.forEach((m, i) => {
+      const kx = x + i * ww;
+      const role = info(m)?.role ?? "outside";
+      roundRect(ctx, kx, y, ww, h, 0, 6 * u);
+      ctx.fillStyle = lit(m) ? WHITE_LIT[role] : playable(m) ? "#f4f5f8" : "#a4a9b4";
+      ctx.fill();
+      ctx.lineWidth = 1 * u;
+      ctx.strokeStyle = "#4a505c";
+      ctx.stroke();
+      if (lit(m)) {
+        ctx.fillStyle = WHITE_TEXT[role];
+        ctx.font = `700 ${13 * u}px ${FONT}`;
+        ctx.fillText(info(m)!.degree, kx + ww / 2, y + h - 8 * u);
+      }
+      if (m % 12 === 0 && m !== melodyKey) {
+        ctx.fillStyle = "#4a505c";
+        ctx.font = `400 ${8.8 * u}px ${FONT}`;
+        ctx.fillText(`C${Math.floor(m / 12) - 1}`, kx + ww / 2, y + h - 24 * u);
+      }
+      if (m === melodyKey) this.markMelody(kx, y, ww, h, 0.66, "#e8590c");
+    });
+    for (let m = s.low; m <= high; m++) {
+      if (!BLACK_KEYS.has(m % 12)) continue;
+      const index = whites.findIndex((wm) => wm > m);
+      const bw = ww * 0.64;
+      const kx = x + index * ww - bw / 2;
+      const bh = h * 0.6;
+      const role = info(m)?.role ?? "outside";
+      roundRect(ctx, kx, y, bw, bh, 0, 5 * u);
+      ctx.fillStyle = lit(m) ? BLACK_LIT[role] : playable(m) ? "#2b2f3a" : "#0c0d11";
+      ctx.fill();
+      ctx.lineWidth = 2 * u;
+      ctx.strokeStyle = "#05060a";
+      ctx.stroke();
+      if (lit(m)) {
+        ctx.fillStyle = "#fff";
+        ctx.font = `700 ${11.2 * u}px ${FONT}`;
+        ctx.fillText(info(m)!.degree, kx + bw / 2, y + bh - 8 * u);
+      }
+      if (m === melodyKey) this.markMelody(kx, y, bw, bh, 0.5, "#ffb38a");
+    }
+  }
+
+  /** The melody's key: an orange frame and a note sign. */
+  private markMelody(x: number, y: number, w: number, h: number, at: number, noteColour: string): void {
+    const { ctx } = this;
+    const u = UNIT;
+    ctx.lineWidth = 3 * u;
+    ctx.strokeStyle = "#e8590c";
+    ctx.strokeRect(x + 1.5 * u, y + 1.5 * u, w - 3 * u, h - 3 * u);
+    ctx.fillStyle = noteColour;
+    ctx.font = `400 ${15 * u}px ${FONT}`;
+    ctx.fillText("♪", x + w / 2, y + h * at + 5 * u);
+  }
+}
+
+function pretty(symbol: string): string {
+  return symbol
+    .replace(/^([A-G])b/, "$1♭")
+    .replace(/^([A-G])#/, "$1♯")
+    .replace(/\/([A-G])b/, "/$1♭")
+    .replace(/\/([A-G])#/, "/$1♯")
+    .replace(/maj7/, "Δ7")
+    .replace(/m7b5/, "ø7");
+}
+
+function fitText(ctx: CanvasRenderingContext2D, text: string, max: number): string {
+  if (max <= 0) return "";
+  if (ctx.measureText(text).width <= max) return text;
+  let cut = text;
+  while (cut.length > 1 && ctx.measureText(`${cut}…`).width > max) cut = cut.slice(0, -1);
+  return `${cut}…`;
+}
+
+/** A rectangle path with rounded corners (top radius, bottom radius). */
+function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, top: number, bottom = top): void {
+  ctx.beginPath();
+  ctx.moveTo(x + top, y);
+  ctx.lineTo(x + w - top, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + top);
+  ctx.lineTo(x + w, y + h - bottom);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - bottom, y + h);
+  ctx.lineTo(x + bottom, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - bottom);
+  ctx.lineTo(x, y + top);
+  ctx.quadraticCurveTo(x, y, x + top, y);
+  ctx.closePath();
+}
+
+// ---------------------------------------------------------------------------
+// Recording and saving
+// ---------------------------------------------------------------------------
+
+export interface VideoFormat {
+  mime: string;
+  extension: "mp4" | "webm";
+}
+
+/**
+ * The best format this browser can record. An MP4 with H.264 and AAC plays
+ * everywhere (and is what an iPhone's Photos accepts), so that comes first;
+ * then WebM. A browser without an H.264 encoder may still offer "MP4" and fill
+ * it with VP9, which few things play, so a bare MP4 is only taken where it
+ * cannot mean that.
+ */
+export function videoFormat(): VideoFormat | null {
+  if (typeof MediaRecorder === "undefined" || !("captureStream" in HTMLCanvasElement.prototype)) return null;
+  const can = (mime: string) => MediaRecorder.isTypeSupported(mime);
+  for (const mime of ["video/mp4;codecs=avc1.640028,mp4a.40.2", "video/mp4;codecs=avc1.42E01E,mp4a.40.2", "video/mp4;codecs=avc1,mp4a.40.2", "video/mp4;codecs=h264,aac"]) {
+    if (can(mime)) return { mime, extension: "mp4" };
+  }
+  const mp4CouldBeVp9 = can("video/mp4;codecs=vp9,opus") || can("video/mp4;codecs=vp09.00.10.08,opus");
+  if (can("video/mp4") && !mp4CouldBeVp9) return { mime: "video/mp4", extension: "mp4" };
+  for (const mime of ["video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm"]) {
+    if (can(mime)) return { mime, extension: "webm" };
+  }
+  return can("video/mp4") ? { mime: "video/mp4", extension: "mp4" } : null;
+}
+
+interface DownloadsCapability {
+  save(request: { filename: string; data: Blob }): Promise<{ status: string }>;
+}
+type Runtime = { use(name: "downloads"): Promise<DownloadsCapability | null> };
+
+/** Hand a finished file to the person: the host app's save sheet in an artifact, a plain download elsewhere. */
+export async function saveFile(blob: Blob, filename: string): Promise<{ ok: true } | { ok: false; message: string }> {
+  const runtime = (window as unknown as { claude?: Runtime }).claude;
+  if (runtime?.use) {
+    const downloads = await runtime.use("downloads");
+    if (!downloads) return { ok: false, message: "Saving files isn't available in this view. Open the app in claude.ai and try again." };
+    try {
+      await downloads.save({ filename, data: blob });
+      return { ok: true };
+    } catch (e) {
+      const code = (e as { code?: string } | null)?.code;
+      if (code === "declined") return { ok: false, message: "Not saved. Tap Save again when you're ready." };
+      if (code === "rate_limited") return { ok: false, message: "A save is already waiting for you to confirm it. Try again in a moment." };
+      if (code === "too_large") return { ok: false, message: "The video is too large to save from here." };
+      if (code === "host_unavailable") return { ok: false, message: "This app can't save files. Open the page in a browser or on a computer to save the video." };
+      return { ok: false, message: "The video couldn't be saved from this view." };
+    }
+  }
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  return { ok: true };
+}

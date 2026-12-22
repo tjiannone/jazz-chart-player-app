@@ -66,6 +66,8 @@ export default function App() {
   const [mode, setMode] = usePersistentState<Mode>("mode", "practice");
   // Shorts: a bare stage for screen-recording (sheet and keys only). The tune plays once, with no count-in.
   const [shorts, setShorts] = useState(false);
+  /** The tune has just played through on the stage: its last chord stays up until the next start. */
+  const [played, setPlayed] = useState(false);
   const [shortsBars, setShortsBars] = usePersistentState<2 | 4>("shortsBars", 2);
   const [sheetLayout, setSheetLayout] = usePersistentState<SheetLayout>("sheetLayout", "follow");
   const [pageKeys, setPageKeys] = usePersistentState("pageKeys", false);
@@ -156,6 +158,7 @@ export default function App() {
       engine.onEnded(() => {
         engine.stop();
         setPlaying(false);
+        setPlayed(true);
       }),
     [],
   );
@@ -170,6 +173,7 @@ export default function App() {
     engine.load(arrangement, !shorts);
     engine.play();
     setPlaying(true);
+    setPlayed(false);
   };
   const stop = () => {
     engine.stop();
@@ -308,7 +312,8 @@ export default function App() {
   // Looping, the beat wraps round; played once, the last chord stays while the final bar rings out.
   const formBeats = Math.max(1, arrangement.totalBeats);
   const playingSlot = !playing || beat < 0 ? undefined : shorts && beat >= formBeats ? slots[slots.length - 1] : slotAtBeat(slots, beat % formBeats);
-  const pointedSlot = playingSlot ?? slots.find((s) => s.barIndex === selected.bar && s.slotIndex === selected.slot) ?? slots[0];
+  const pointedSlot =
+    playingSlot ?? (shorts && played ? slots[slots.length - 1] : undefined) ?? slots.find((s) => s.barIndex === selected.bar && s.slotIndex === selected.slot) ?? slots[0];
   // On the Shorts stage the keyboard is never blank: over a bar with no chord (a pickup) it shows the chord coming up.
   const focusSlot =
     shorts && pointedSlot && !parseChord(pointedSlot.symbol)
@@ -428,6 +433,7 @@ export default function App() {
     closeNoteEditor();
     setShowEditor(false);
     setMode("spectate");
+    setPlayed(false);
     setShorts(true);
   };
   if (shorts) {
@@ -449,7 +455,10 @@ export default function App() {
         onNoteOn={noteOn}
         onNoteOff={noteOff}
         playing={playing}
-        onPrepare={() => void engine.init()}
+        playingBar={playing ? (playingSlot?.barIndex ?? -1) : -1}
+        nowIds={melodyNow?.ids ?? null}
+        seconds={((arrangement.totalBeats + arrangement.pickupBeats + arrangement.beatsPerBar) * 60) / tempo}
+        onPrepare={() => engine.init()}
         onPlay={play}
         onStop={stop}
         onExit={() => {

@@ -22,7 +22,7 @@ You can:
 
 5. **Keep your tunes.** The **Tunes** button lists saved charts. A tune read from a screenshot is saved by itself; any other chart can be saved with one tap, and changes to an open tune (notes, text, tempo, feel) are saved as you make them. Tunes are kept in the browser's storage; when the app runs as a claude.ai artifact they are also kept in the artifact's private per-person storage, so they follow you between devices.
 
-6. **Record a Short.** **Shorts** opens a bare stage for screen-recording a vertical video: only the tune's title, the sheet and the chord-aware keyboard, laid out to stay clear of where YouTube Shorts draws its top bar, its column of buttons and its caption. The sheet shows whole lines (two bars a line, or four) with the playing line on top. Tap Start and the controls disappear, the tune plays once with no count-in, and a tap on the sheet stops it. A guide can show where YouTube's overlays will fall.
+6. **Record a Short.** **Shorts** opens a bare stage for screen-recording a vertical video: only the tune's title, the sheet and the chord-aware keyboard, laid out to stay clear of where YouTube Shorts draws its top bar, its column of buttons and its caption. The sheet shows whole lines (two bars a line, or four) with the playing line on top. Tap Start and the controls disappear, the tune plays once with no count-in, and a tap on the sheet stops it. A guide can show where YouTube's overlays will fall. **Save video** makes the file directly: the stage is drawn on a canvas and recorded with the sound while the tune plays once, giving a 1080×2340 video (MP4 where the browser can encode H.264, otherwise WebM) that starts just before the first note and ends when the last has rung, with nothing to trim.
 
 ## Layout
 
@@ -42,6 +42,7 @@ apps/web        React + Vite PWA, Tone.js audio
   audio/engine.ts   Schedules arrangements, loops choruses, hosts the lead synth
   audio/kits.ts     The backing band for each vibe (default, chiptune, lo-fi)
   audio/sounds.ts   Selectable instrument sounds for the melody and your keyboard
+  lib/stageVideo.ts Draws the Shorts stage on a canvas and records it to a video file
   components/       ChartView, Sheet (VexFlow notation + karaoke highlight),
                     ChartInput (type / screenshot / tap), Transport,
                     ImprovPanel + ImprovKeyboard, ScalePicker

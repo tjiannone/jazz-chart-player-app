@@ -226,6 +226,35 @@ export class Engine {
     transport.timeSignature = arrangement.beatsPerBar;
   }
 
+  private tap: MediaStreamAudioDestinationNode | null = null;
+  private tapKeepAlive: Tone.Oscillator | null = null;
+
+  /** Everything the engine plays, as a stream that can be recorded. Call after init(). */
+  captureAudio(): MediaStream {
+    this.tap ??= Tone.getContext().createMediaStreamDestination();
+    Tone.getDestination().connect(this.tap);
+    // A recorder only starts its sound track when sound first arrives, which would put the
+    // music ahead of the picture by however long the opening silence lasts. A tone far below
+    // hearing (-100 dB, 20 Hz), fed to the recording only, makes the track run from the start.
+    if (!this.tapKeepAlive) {
+      this.tapKeepAlive = new Tone.Oscillator(20, "sine");
+      this.tapKeepAlive.volume.value = -100;
+      this.tapKeepAlive.connect(this.tap);
+    }
+    if (this.tapKeepAlive.state !== "started") this.tapKeepAlive.start();
+    return this.tap.stream;
+  }
+
+  releaseAudio(): void {
+    if (!this.tap) return;
+    if (this.tapKeepAlive?.state === "started") this.tapKeepAlive.stop();
+    try {
+      Tone.getDestination().disconnect(this.tap);
+    } catch {
+      /* not connected */
+    }
+  }
+
   /** Called when an arrangement loaded without looping has played through. */
   onEnded(fn: () => void): () => void {
     this.endedListeners.add(fn);

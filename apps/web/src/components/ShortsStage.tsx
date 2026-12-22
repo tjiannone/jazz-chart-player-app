@@ -4,6 +4,9 @@ import { prettySymbol } from "./ChartView";
 import { ImprovKeyboard } from "./ImprovKeyboard";
 import { ROLE_WORDS, type MelodyReadout } from "./ImprovPanel";
 import { Sheet, type NoteContext } from "./Sheet";
+import { ShortsVideo } from "./ShortsVideo";
+import { YT } from "../lib/shortsLayout";
+import { videoFormat } from "../lib/stageVideo";
 
 interface Props {
   chart: Chart;
@@ -23,8 +26,13 @@ interface Props {
   onNoteOn: (midi: number) => void;
   onNoteOff: (midi: number) => void;
   playing: boolean;
+  /** Bar being played (-1 when stopped) and the melody note sounding, for the video. */
+  playingBar: number;
+  nowIds: string[] | null;
+  /** How long one pass of the tune lasts, in seconds. */
+  seconds: number;
   /** Unlock audio; must be called from the tap itself. */
-  onPrepare: () => void;
+  onPrepare: () => Promise<void>;
   onPlay: () => void;
   onStop: () => void;
   onExit: () => void;
@@ -33,12 +41,6 @@ interface Props {
   onSheetDraw: () => void;
 }
 
-/**
- * Where YouTube draws over a Short, as fractions of the screen: its top bar,
- * the channel name and caption at the bottom, and the column of buttons down
- * the right-hand side (which starts about half-way down).
- */
-const YT = { top: 0.13, bottom: 0.72, buttonsFrom: 0.47, buttonsWidth: 0.16 };
 const TITLE_HEIGHT = 26;
 /** Silence between tapping Start and the first note, so the recording opens on a clean screen. */
 const LEAD_IN_MS = 1200;
@@ -90,6 +92,8 @@ export function ShortsStage(p: Props) {
   const [zones, setZones] = useState(measureZones);
   const [controls, setControls] = useState(true);
   const [guides, setGuides] = useState(false);
+  const [filming, setFilming] = useState(false);
+  const [canFilm] = useState(() => videoFormat() !== null);
   const leadIn = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useLayoutEffect(() => {
@@ -111,7 +115,7 @@ export function ShortsStage(p: Props) {
   useEffect(() => () => void (leadIn.current && clearTimeout(leadIn.current)), []);
 
   const start = () => {
-    p.onPrepare();
+    void p.onPrepare();
     setControls(false);
     p.sheetScroll.current?.scrollTo({ top: 0 });
     leadIn.current = setTimeout(() => {
@@ -127,7 +131,7 @@ export function ShortsStage(p: Props) {
   };
   // A tap anywhere but the keys (which stay playable) stops the tune, or shows and hides the controls.
   const onStageTap = (e: React.MouseEvent) => {
-    if ((e.target as HTMLElement).closest(".keys, .shorts-controls")) return;
+    if ((e.target as HTMLElement).closest(".keys, .shorts-controls, .shorts-video")) return;
     if (p.playing || leadIn.current) halt();
     else setControls((v) => !v);
   };
@@ -182,6 +186,11 @@ export function ShortsStage(p: Props) {
         <div className="shorts-controls" style={{ maxHeight: Math.max(150, window.innerHeight - zones.bottom - 18) }}>
           <div className="shorts-controls-row">
             <button className="btn primary shorts-start" onClick={start}>▶ Start</button>
+            {canFilm && (
+              <button className="btn shorts-save" onClick={() => (void p.onPrepare(), setFilming(true))}>
+                Save video
+              </button>
+            )}
             <button className="btn" onClick={p.onExit}>Exit</button>
           </div>
           <div className="shorts-controls-row">
@@ -199,10 +208,35 @@ export function ShortsStage(p: Props) {
             </label>
           </div>
           <p className="hint">
+            {canFilm ? "Save video plays the tune once and gives you the finished file, ready to upload. Or record the screen yourself: " : ""}
             Start your screen recording, then tap Start. This panel disappears, the tune plays once, and a tap on the sheet stops it. Upload the
             recording uncropped: the layout already leaves room for YouTube's top bar, buttons and caption.
           </p>
         </div>
+      )}
+
+      {filming && (
+        <ShortsVideo
+          chart={p.chart}
+          title={p.title}
+          subtitle={p.subtitle}
+          contextFor={p.contextFor}
+          showDegrees={p.showDegrees}
+          barsPerRow={p.barsPerRow}
+          guide={p.guide}
+          melody={p.melody}
+          low={p.low}
+          octaves={p.octaves}
+          lock={p.lock}
+          playing={p.playing}
+          playingBar={p.playingBar}
+          nowIds={p.nowIds}
+          seconds={p.seconds}
+          onPrepare={p.onPrepare}
+          onPlay={p.onPlay}
+          onStop={p.onStop}
+          onClose={() => setFilming(false)}
+        />
       )}
     </div>
   );

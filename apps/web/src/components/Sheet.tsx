@@ -122,6 +122,8 @@ interface ChordLabel {
   width: number;
 }
 const LABEL_GAP = 5;
+/** Where chord symbols are written, in a line's own units from its top. */
+const CHORD_BASELINE = 46;
 const CHORD_FONT_PX = 15;
 
 /**
@@ -389,7 +391,7 @@ export const Sheet = memo(function Sheet({ chart, contextFor, showDegrees, layou
             }
           }
           const t = document.createElementNS(SVG_NS, "text");
-          t.setAttribute("y", "46"); // just above its own staff, clear of the row above
+          t.setAttribute("y", String(CHORD_BASELINE)); // just above its own staff, clear of the row above
           t.setAttribute("class", "sheet-chord");
           t.textContent = prettySymbol(c.symbol);
           svg.appendChild(t);
@@ -399,6 +401,16 @@ export const Sheet = memo(function Sheet({ chart, contextFor, showDegrees, layou
         });
         // Stop short of the bar line, so it stays clear which bar a symbol belongs to.
         spreadLabels(labels, stave.getNoteStartX() - 6, x + w - 8);
+        // A triplet's "3" sits above its beam, and over high notes that is where the chord symbols are.
+        // Lift this bar's symbols clear of it rather than let the two run together ("Aø7" + "3").
+        let baseline = CHORD_BASELINE;
+        for (const t of tuplets) {
+          const at = t as unknown as { x_pos: number; y_pos: number; width: number };
+          const centre = at.x_pos + at.width / 2;
+          const reaches = at.y_pos - 9 < CHORD_BASELINE + 5;
+          if (reaches && labels.some((l) => l.x < centre + 12 && l.x + l.width > centre - 12)) baseline = Math.min(baseline, at.y_pos - 11);
+        }
+        if (baseline < CHORD_BASELINE) for (const l of labels) l.el.setAttribute("y", String(Math.max(20, Math.round(baseline))));
         rowLabels.push(...labels);
 
         const label = sectionStarts.get(barIndex);
