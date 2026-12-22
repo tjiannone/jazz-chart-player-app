@@ -240,3 +240,56 @@ describe("accidental signs seen by the measurement", () => {
     expect(flagged[1]).toMatch(/a sharp or natural sign in front of note 4/);
   });
 });
+
+describe("what the page settles when the reading is unsure", () => {
+  const read = (pos: string, beats: number, extra: Partial<{ acc: string; tie: boolean }> = {}) => ({ pos, acc: "none", beats, tie: false, ...extra });
+  const head = (x: number, step: number, hollow = false) => ({ x, step, residual: 0, hollow });
+  const melodyOf = (r: ReturnType<typeof buildChartFromLines>) =>
+    r.chart.sections[0]!.bars.map((b) => (b.melody ?? []).map((n) => `${n.pitch ?? "r"}:${n.beats}${n.tie ? "~" : ""}`).join(" "));
+  const plain = { key_signature: { type: "none", count: 0 }, time_signature: { beats: 4, unit: 4 } };
+
+  it("gives both notes of a tie the height that was measured on one of them", () => {
+    // The eighth has no ledger line and wasn't measured; it was read a step low. The whole note it
+    // is tied to was measured.
+    const reply = {
+      ...plain,
+      lines: [{ bars: [
+        { chords: [{ symbol: "Bb7", beats: 4 }], notes: [read("above purple", 2), read("above purple", 1.5), read("ledger above 1", 0.5, { acc: "flat", tie: true })], bar_end: "single" },
+        { chords: [{ symbol: "Ebmaj7", beats: 4 }], notes: [read("ledger above 1", 4)], bar_end: "final" },
+      ] }],
+    };
+    const measured: MeasuredLine[] = [{ hasClef: false, barLines: [20], notes: [head(5, 9, true), head(11, 9), head(25, 11, true)] }];
+    const r = buildChartFromLines([reply], { measured });
+    expect(melodyOf(r)).toEqual(["G5:2 G5:1.5 Bb5:0.5~", "Bb5:4"]);
+    expect(r.uncertainties.filter((u) => /couldn't be measured/.test(u))).toEqual([]);
+    // Without the tie there is nothing to go on but the reading, and it says so.
+    const untied = JSON.parse(JSON.stringify(reply));
+    untied.lines[0].bars[0].notes[2].tie = false;
+    const u = buildChartFromLines([untied], { measured });
+    expect(melodyOf(u)[0]).toBe("G5:2 G5:1.5 Ab5:0.5");
+    expect(u.uncertainties.filter((x) => /couldn't be measured/.test(x))).toHaveLength(1);
+    // It works backwards too: the first note measured, the note it ties into not.
+    const back: MeasuredLine[] = [{ hasClef: false, barLines: [20], notes: [head(5, 9, true), head(11, 9), head(17, 11)] }];
+    expect(melodyOf(buildChartFromLines([reply], { measured: back }))).toEqual(["G5:2 G5:1.5 Bb5:0.5~", "Bb5:4"]);
+  });
+
+  it("corrects note lengths that contradict the noteheads when only one correction fills the bar", () => {
+    // Printed: dotted quarter, eighth tied to a half. Read: dotted half, eighth tied to an eighth.
+    const reply = {
+      ...plain,
+      lines: [{ bars: [{ chords: [{ symbol: "Am7", beats: 2 }, { symbol: "D7", beats: 2 }], notes: [read("on green", 3, { acc: "natural" }), read("orange-green", 0.5, { tie: true }), read("orange-green", 0.5)], bar_end: "final" }] }],
+    };
+    const measured: MeasuredLine[] = [{ hasClef: false, barLines: [], notes: [head(4, 4), head(12, 3), head(15, 3, true)] }];
+    const r = buildChartFromLines([reply], { measured });
+    expect(melodyOf(r)).toEqual(["B4:1.5 A4:0.5~ A4:2"]);
+    expect(r.uncertainties.join(" ")).toMatch(/note lengths read didn't match the noteheads .* corrected to fit/);
+  });
+
+  it("only points it out when no single correction fits", () => {
+    const reply = { ...plain, lines: [{ bars: [{ chords: [{ symbol: "C", beats: 4 }], notes: [read("on green", 2), read("on blue", 2)], bar_end: "final" }] }] };
+    const measured: MeasuredLine[] = [{ hasClef: false, barLines: [], notes: [head(4, 4), head(12, 6, true)] }];
+    const r = buildChartFromLines([reply], { measured });
+    expect(melodyOf(r)).toEqual(["B4:2 D5:2"]);
+    expect(r.uncertainties.join(" ")).toMatch(/a note's length doesn't match its notehead/);
+  });
+});

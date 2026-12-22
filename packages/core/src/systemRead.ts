@@ -182,7 +182,17 @@ interface RawBar {
   ending: number | null;
   section?: string;
   chords: { symbol: string; beats: number }[];
-  notes: { step: number | null; pos: "rest" | "note"; acc: string; beats: number; tie: boolean }[];
+  notes: {
+    step: number | null;
+    pos: "rest" | "note";
+    acc: string;
+    beats: number;
+    tie: boolean;
+    /** The notehead on the page this note was matched with, once heights have been measured. */
+    seen?: MeasuredNote;
+    /** Set where a note was read but no head was matched to it: where to say so, unless a tie settles it. */
+    unmeasured?: string;
+  }[];
 }
 
 /**
@@ -431,10 +441,11 @@ export function buildChartFromLines(replies: unknown[], options: BuildOptions = 
       g.notes.forEach((n, k) => {
         const hit = g.pairs[k];
         if (!hit) {
-          uncertainties.push(`${g.where}: one note couldn't be measured on the page, so its pitch is an estimate.`);
+          n.unmeasured = g.where;
           return;
         }
         n.step = hit.step;
+        n.seen = hit;
         // The measurement also looks for a sign in front of each head; say so if one was seen but not read.
         if (hit.sign && n.acc !== "flat" && n.acc !== "sharp" && n.acc !== "natural") {
           uncertainties.push(
@@ -463,6 +474,50 @@ export function buildChartFromLines(replies: unknown[], options: BuildOptions = 
         uncertainties.push(
           `${g.where}: the page seems to show ${seen} noteheads but ${g.notes.length} ${g.notes.length === 1 ? "was" : "were"} read; check for a missing note.`,
         );
+      }
+    }
+  }
+
+  if (options.measured?.length) {
+    // --- ties: both notes of a tie are the same pitch, so a height measured on one serves the other ---
+    const inOrder = raw.flatMap((b) => b.notes);
+    const share = (from: RawBar["notes"][number], to: RawBar["notes"][number]) => {
+      if (to.pos !== "note" || from.pos !== "note" || from.step === null) return;
+      if (from.unmeasured || !to.unmeasured) return; // only a measured (or settled) note fills in an unmeasured one
+      to.step = from.step;
+      delete to.unmeasured;
+    };
+    for (let i = 0; i + 1 < inOrder.length; i++) if (inOrder[i]!.tie) share(inOrder[i]!, inOrder[i + 1]!);
+    for (let i = inOrder.length - 2; i >= 0; i--) if (inOrder[i]!.tie) share(inOrder[i + 1]!, inOrder[i]!);
+    for (const n of inOrder) {
+      if (n.unmeasured) uncertainties.push(`${n.unmeasured}: one note couldn't be measured on the page, so its pitch is an estimate.`);
+    }
+
+    // --- lengths: a solid head is shorter than a half note, a hollow one is a half note or longer ---
+    // Where the lengths read contradict the heads on the page, and exactly one way of putting that
+    // right still fills the bar, take it: a dotted half read for a dotted quarter, an eighth for a half.
+    for (const rb of raw) {
+      const odd = rb.notes.filter((n) => n.pos === "note" && n.seen && n.beats >= 2 - 0.01 !== n.seen.hollow);
+      if (odd.length === 0) continue;
+      const where = `Line ${rb.line + 1}, bar ${rb.barInLine + 1}`;
+      const total = rb.notes.reduce((a, n) => a + n.beats, 0);
+      const choices = odd.map((n) =>
+        n.seen!.hollow ? (n.beats === 1 ? [2] : n.beats === 1.5 ? [3] : [2, 3, 4]) : n.beats === 3 ? [1.5, 0.75] : n.beats === 4 ? [1, 1.5, 0.5] : [1, 0.5],
+      );
+      const fits: number[][] = [];
+      const walk = (k: number, picked: number[], sum: number) => {
+        if (k === odd.length) {
+          if (Math.abs(sum - beats) < 0.02) fits.push(picked);
+          return;
+        }
+        for (const c of choices[k]!) walk(k + 1, [...picked, c], sum - odd[k]!.beats + c);
+      };
+      if (Math.abs(total - beats) < 0.02) walk(0, [], total);
+      if (fits.length === 1) {
+        odd.forEach((n, k) => (n.beats = fits[0]![k]!));
+        uncertainties.push(`${where}: the note lengths read didn't match the noteheads (solid or hollow) and were corrected to fit; check the rhythm of that bar.`);
+      } else {
+        uncertainties.push(`${where}: a note's length doesn't match its notehead (solid or hollow); check the rhythm of that bar.`);
       }
     }
   }

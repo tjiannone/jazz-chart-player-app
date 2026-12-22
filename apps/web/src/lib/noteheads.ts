@@ -371,6 +371,26 @@ export function findNoteheads(strict: Gray, lenient: Gray, staff: Staff): Notehe
       if (through >= 1.6 * spL || through < 0.68 * spL) continue;
     }
 
+    /** Does a stem at the head's edge run on into the staff (for a head lying outside it)? */
+    const stemReachesStaff = (below: boolean): boolean => {
+      for (const side of [-1, 1]) {
+        for (let dx = -0.35 * spL; dx <= 0.3 * spL; dx++) {
+          const px = Math.round(c.x + side * (half + dx));
+          for (let dy = -Math.round(0.5 * spL); dy <= Math.round(0.5 * spL); dy += 2) {
+            const py = cyR + dy;
+            if (!dark(px, py)) continue;
+            let a = py;
+            while (dark(px, a - 1)) a--;
+            let b = py;
+            while (dark(px, b + 1)) b++;
+            if (b - a + 1 < 1.8 * spL) continue;
+            if (below ? a <= yBottom + 0.3 * spL : b >= yTop - 0.3 * spL) return true;
+          }
+        }
+      }
+      return false;
+    };
+
     /** Is there a ledger line at height yL: thin ink sticking out past both sides of the head? */
     const ledgerRow = (yL: number): number | null => {
       const xl = Math.round(c.x - half - 0.22 * spL);
@@ -414,6 +434,12 @@ export function findNoteheads(strict: Gray, lenient: Gray, staff: Staff): Notehe
       } else if (below ? stepF >= -2.5 : stepF <= 10.5) {
         // No ledger line, close to the staff: a note just outside it, drawn a little far away.
         step = below ? -1 : 9;
+        residual = stepF - step;
+      } else if (stem && (below ? stepF >= -5.6 : stepF <= 13.6) && stemReachesStaff(below)) {
+        // No ledger line, but the head's stem runs into the staff, so the note belongs to this
+        // line: hand-written sheets often leave the ledger line off a quick note. (The strokes
+        // of a chord symbol stop short of the staff.) Its height is read off the staff's own spacing.
+        step = Math.round(stepF);
         residual = stepF - step;
       } else {
         continue; // nothing ties it to this staff: text, a chord symbol, the next line
