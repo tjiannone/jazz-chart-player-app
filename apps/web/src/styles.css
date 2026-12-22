@@ -498,12 +498,12 @@ input[type="range"] { accent-color: var(--accent); }
    clear of where YouTube draws its own buttons and captions (see ShortsStage.tsx). --- */
 .shorts { position: fixed; inset: 0; background: #0d0f14; overflow: hidden; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
 .shorts > * { position: absolute; }
-.shorts-title { left: 10px; right: 10px; display: flex; align-items: baseline; gap: 10px; white-space: nowrap; overflow: hidden; }
+.shorts-title { display: flex; align-items: baseline; gap: 10px; white-space: nowrap; overflow: hidden; }
 .shorts-title strong { font-size: 1.02rem; letter-spacing: 0.01em; overflow: hidden; text-overflow: ellipsis; }
 .shorts-title span { color: var(--muted); font-size: 0.8rem; flex: none; }
-.shorts-sheet { left: 0; right: 0; overflow: hidden; background: #fbfaf6; }
+.shorts-sheet { overflow: hidden; background: #fbfaf6; }
 .shorts-sheet .notation.stage { padding: 0 4px; border-radius: 0; min-height: 0; overflow: hidden; }
-.shorts-lower { left: 8px; display: flex; flex-direction: column; gap: 6px; }
+.shorts-lower { display: flex; flex-direction: column; gap: 6px; }
 .shorts-now { display: flex; align-items: baseline; gap: 10px; min-height: 34px; white-space: nowrap; overflow: hidden; }
 .shorts-now .now-symbol { font-size: 1.55rem; line-height: 1.1; }
 .shorts-scale { color: var(--text); font-size: 0.92rem; font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
@@ -521,7 +521,7 @@ input[type="range"] { accent-color: var(--accent); }
 
 /* Saving a Short as a video: the canvas being recorded, shown as it records. */
 .shorts-video { inset: 0; z-index: 5; background: #000; display: flex; flex-direction: column; align-items: center; justify-content: center; }
-.shorts-video-canvas { height: 100%; max-width: 100%; aspect-ratio: 1080 / 2340; object-fit: contain; }
+.shorts-video-canvas { max-height: 100%; max-width: 100%; aspect-ratio: 1080 / 1920; object-fit: contain; }
 .shorts-video-source { position: fixed !important; left: -10000px; top: 0; pointer-events: none; }
 .shorts-video-bar { position: absolute; left: 10px; right: 10px; bottom: 10px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; background: #1d2029ee; border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px; font-size: 0.85rem; }
 .shorts-video-bar > span:not(.rec-dot) { flex: 1; min-width: 60%; }

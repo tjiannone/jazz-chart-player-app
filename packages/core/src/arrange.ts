@@ -77,6 +77,31 @@ export interface Arrangement {
   pickupBeats: number;
 }
 
+/**
+ * The same chorus, made to go round: on every pass after the first a pickup is played over
+ * the last beats of the form, which is what a pickup is. The pickup's melody is copied to
+ * the end of the chorus (keeping its note ids, so the sheet still lights the pickup bar),
+ * and any melody that would sound under it is cut short or dropped.
+ */
+export function withLoopedPickup(a: Arrangement): Arrangement {
+  const p = a.pickupBeats;
+  if (!(p > 0)) return a;
+  const from = a.totalBeats - p;
+  const events: PerformanceEvent[] = [];
+  for (const e of a.events) {
+    if (e.track === "melody" && e.time >= p - 1e-6) {
+      if (e.time >= from - 1e-6) continue;
+      if (e.time + e.duration > from) {
+        events.push({ ...e, duration: Math.max(0.05, from - e.time) });
+        continue;
+      }
+    }
+    events.push(e);
+  }
+  for (const e of a.events) if (e.track === "melody" && e.time < p - 1e-6) events.push({ ...e, time: e.time + from });
+  return { ...a, events: events.sort((x, y) => x.time - y.time) };
+}
+
 interface BeatInfo {
   chord: ParsedChord | null;
   /** A new chord starts on this beat. */

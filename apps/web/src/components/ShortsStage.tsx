@@ -5,7 +5,7 @@ import { ImprovKeyboard } from "./ImprovKeyboard";
 import { ROLE_WORDS, type MelodyReadout } from "./ImprovPanel";
 import { Sheet, type NoteContext } from "./Sheet";
 import { ShortsVideo } from "./ShortsVideo";
-import { YT } from "../lib/shortsLayout";
+import { inFrame, SAFE } from "../lib/shortsLayout";
 import { videoFormat } from "../lib/stageVideo";
 
 interface Props {
@@ -29,8 +29,14 @@ interface Props {
   /** Bar being played (-1 when stopped) and the melody note sounding, for the video. */
   playingBar: number;
   nowIds: string[] | null;
-  /** How long one pass of the tune lasts, in seconds. */
+  /** How long one chorus lasts, in seconds. */
   seconds: number;
+  /** For the video: the beat a looping chorus is recorded from (the pickup, if there is one), the
+   *  beats played before it to get going, and the length of the chorus. */
+  loopFrom: number;
+  leadInBeats: number;
+  formBeats: number;
+  onPlayLoop: (fromBeat: number) => Promise<void>;
   /** Unlock audio; must be called from the tap itself. */
   onPrepare: () => Promise<void>;
   onPlay: () => void;
@@ -52,11 +58,10 @@ interface Zones {
   split: number;
   /** Bottom of the clear area. */
   bottom: number;
-  /** Width of the buttons column. */
+  /** Width cut from each side on a tall phone. */
+  side: number;
+  /** Width of the strip on the right taken by the buttons (and the cut). */
   right: number;
-  /** How far the page starts below the top of the screen (the bars drawn above it). */
-  offset: number;
-  screen: number;
 }
 
 /**
@@ -72,13 +77,14 @@ function measureZones(): Zones {
   const known = vh > vw && above >= 0 && above < sh * 0.25;
   const offset = known ? above : 0;
   const screen = known ? sh : vh;
+  // The recording is of the whole screen; YouTube keeps the middle 9:16 of it.
+  const at = (part: number) => Math.round(inFrame(part, screen / vw) * screen - offset);
   return {
-    top: Math.max(8, Math.round(YT.top * screen - offset)),
-    split: Math.round(YT.buttonsFrom * screen - offset),
-    bottom: Math.round(YT.bottom * screen - offset),
-    right: Math.round(YT.buttonsWidth * vw),
-    offset,
-    screen,
+    top: Math.max(8, at(SAFE.top)),
+    split: at(SAFE.buttonsFrom),
+    bottom: at(SAFE.bottom),
+    side: Math.round(SAFE.side * vw),
+    right: Math.round((1 - SAFE.buttonsLeft) * vw),
   };
 }
 
@@ -143,12 +149,12 @@ export function ShortsStage(p: Props) {
 
   return (
     <div className="shorts" onClick={onStageTap}>
-      <div className="shorts-title" style={{ top: zones.top, height: TITLE_HEIGHT }}>
+      <div className="shorts-title" style={{ top: zones.top, height: TITLE_HEIGHT, left: zones.side, right: zones.side }}>
         <strong>{p.title}</strong>
         <span>{p.subtitle}</span>
       </div>
 
-      <div className="shorts-sheet" ref={p.sheetScroll as React.Ref<HTMLDivElement>} style={{ top: sheetTop, height: sheetHeight }}>
+      <div className="shorts-sheet" ref={p.sheetScroll as React.Ref<HTMLDivElement>} style={{ top: sheetTop, height: sheetHeight, left: zones.side, right: zones.side }}>
         <Sheet
           chart={p.chart}
           contextFor={p.contextFor}
@@ -160,7 +166,7 @@ export function ShortsStage(p: Props) {
         />
       </div>
 
-      <div className="shorts-lower" style={{ top: lowerTop, height: Math.max(90, zones.bottom - lowerTop), right: zones.right }}>
+      <div className="shorts-lower" style={{ top: lowerTop, height: Math.max(90, zones.bottom - lowerTop), left: zones.side, right: zones.right }}>
         <div className="shorts-now">
           <span className="now-symbol">{g ? prettySymbol(g.chordSymbol) : "–"}</span>
           {g && <span className="shorts-scale">{pcToName(g.scaleRoot)} {g.scale.name}</span>}
@@ -176,7 +182,9 @@ export function ShortsStage(p: Props) {
 
       {guides && controls && (
         <div className="shorts-guides" aria-hidden="true">
-          <div style={{ top: 0, height: zones.top, left: 0, right: 0 }}>{zones.top >= 26 && <span>YouTube's top bar</span>}</div>
+          <div style={{ top: 0, height: zones.top, left: 0, right: 0 }}>{zones.top >= 26 && <span>cut off, or under YouTube's top bar</span>}</div>
+          <div style={{ top: zones.top, height: zones.bottom - zones.top, left: 0, width: zones.side }} />
+          <div style={{ top: zones.top, height: zones.split - zones.top, right: 0, width: zones.side }} />
           <div style={{ top: zones.split, height: zones.bottom - zones.split, right: 0, width: zones.right }}><span>buttons</span></div>
           <div style={{ top: zones.bottom, bottom: 0, left: 0, right: 0 }}><span>channel, caption, navigation</span></div>
         </div>
@@ -208,7 +216,7 @@ export function ShortsStage(p: Props) {
             </label>
           </div>
           <p className="hint">
-            {canFilm ? "Save video plays the tune once and gives you the finished file, ready to upload. Or record the screen yourself: " : ""}
+            {canFilm ? "Save video records exactly one chorus, so the Short loops in time, and gives you the finished file. Or record the screen yourself: " : ""}
             Start your screen recording, then tap Start. This panel disappears, the tune plays once, and a tap on the sheet stops it. Upload the
             recording uncropped: the layout already leaves room for YouTube's top bar, buttons and caption.
           </p>
@@ -232,8 +240,11 @@ export function ShortsStage(p: Props) {
           playingBar={p.playingBar}
           nowIds={p.nowIds}
           seconds={p.seconds}
+          loopFrom={p.loopFrom}
+          leadInBeats={p.leadInBeats}
+          formBeats={p.formBeats}
           onPrepare={p.onPrepare}
-          onPlay={p.onPlay}
+          onPlayLoop={p.onPlayLoop}
           onStop={p.onStop}
           onClose={() => setFilming(false)}
         />

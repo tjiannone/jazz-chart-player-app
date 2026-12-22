@@ -17,6 +17,7 @@ import {
   resolveChoice,
   slotAtBeat,
   slotKey,
+  withLoopedPickup,
   type Chart,
   type DrumStyle,
   type FeelId,
@@ -68,6 +69,8 @@ export default function App() {
   const [shorts, setShorts] = useState(false);
   /** The tune has just played through on the stage: its last chord stays up until the next start. */
   const [played, setPlayed] = useState(false);
+  /** Shorts video: the chorus goes round (pickup included) instead of playing once. */
+  const [looping, setLooping] = useState(false);
   const [shortsBars, setShortsBars] = usePersistentState<2 | 4>("shortsBars", 2);
   const [sheetLayout, setSheetLayout] = usePersistentState<SheetLayout>("sheetLayout", "follow");
   const [pageKeys, setPageKeys] = usePersistentState("pageKeys", false);
@@ -150,9 +153,10 @@ export default function App() {
   }, [levels]);
   useEffect(() => engine.setSound("lead", leadSound), [leadSound]);
   useEffect(() => engine.setSound("melody", melodySound), [melodySound]);
+  const loopArrangement = useMemo(() => withLoopedPickup(arrangement), [arrangement]);
   useEffect(() => {
-    if (playing) engine.load(arrangement, !shorts);
-  }, [arrangement, playing, shorts]);
+    if (playing) engine.load(shorts && looping ? loopArrangement : arrangement, !shorts || looping);
+  }, [arrangement, loopArrangement, playing, shorts, looping]);
   useEffect(
     () =>
       engine.onEnded(() => {
@@ -175,9 +179,20 @@ export default function App() {
     setPlaying(true);
     setPlayed(false);
   };
+  /** Start the chorus going round from a given beat (for recording a video that loops). */
+  const playLoop = async (fromBeat: number) => {
+    await engine.init();
+    engine.setTempo(tempo);
+    setLooping(true);
+    engine.load(loopArrangement, true);
+    engine.play(fromBeat);
+    setPlaying(true);
+    setPlayed(false);
+  };
   const stop = () => {
     engine.stop();
     setPlaying(false);
+    setLooping(false);
   };
 
   /** Load a chart and apply the tempo/feel written in its header. It starts out unsaved. */
@@ -311,7 +326,16 @@ export default function App() {
   // --- which chord the keyboard follows ---
   // Looping, the beat wraps round; played once, the last chord stays while the final bar rings out.
   const formBeats = Math.max(1, arrangement.totalBeats);
-  const playingSlot = !playing || beat < 0 ? undefined : shorts && beat >= formBeats ? slots[slots.length - 1] : slotAtBeat(slots, beat % formBeats);
+  // Going round, the pickup is played over the end of the last bar: the sheet is back on the pickup bar by then.
+  const loopedPickup = looping && arrangement.pickupBeats > 0 && beat >= formBeats - arrangement.pickupBeats;
+  const playingSlot =
+    !playing || beat < 0
+      ? undefined
+      : loopedPickup
+        ? slotAtBeat(slots, beat - (formBeats - arrangement.pickupBeats))
+        : shorts && !looping && beat >= formBeats
+          ? slots[slots.length - 1]
+          : slotAtBeat(slots, beat % formBeats);
   const pointedSlot =
     playingSlot ?? (shorts && played ? slots[slots.length - 1] : undefined) ?? slots.find((s) => s.barIndex === selected.bar && s.slotIndex === selected.slot) ?? slots[0];
   // On the Shorts stage the keyboard is never blank: over a bar with no chord (a pickup) it shows the chord coming up.
@@ -457,9 +481,13 @@ export default function App() {
         playing={playing}
         playingBar={playing ? (playingSlot?.barIndex ?? -1) : -1}
         nowIds={melodyNow?.ids ?? null}
-        seconds={((arrangement.totalBeats + arrangement.pickupBeats + arrangement.beatsPerBar) * 60) / tempo}
+        seconds={((arrangement.totalBeats - arrangement.pickupBeats) * 60) / tempo}
+        loopFrom={arrangement.pickupBeats > 0 ? arrangement.totalBeats - arrangement.pickupBeats : 0}
+        leadInBeats={arrangement.beatsPerBar}
+        formBeats={arrangement.totalBeats - arrangement.pickupBeats}
         onPrepare={() => engine.init()}
         onPlay={play}
+        onPlayLoop={playLoop}
         onStop={stop}
         onExit={() => {
           stop();

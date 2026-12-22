@@ -1,5 +1,5 @@
 import { pcToName, type GuideNote, type NoteGuide, type NoteRole } from "@jcp/core";
-import { YT } from "./shortsLayout";
+import { SAFE } from "./shortsLayout";
 
 /**
  * Drawing the Shorts stage on a canvas, so it can be recorded straight to a
@@ -7,14 +7,14 @@ import { YT } from "./shortsLayout";
  * chord line and keyboard, clear of YouTube's own overlays.
  */
 
-/** A tall phone's shape, which is what fills the screen where most Shorts are watched. */
-export const VIDEO = { width: 1080, height: 2340, fps: 30 };
+/** The shape YouTube Shorts is built around. On taller phones it is enlarged a little and its sides are cut. */
+export const VIDEO = { width: 1080, height: 1920, fps: 30 };
 
 /** The frame in the same units the app lays out in ("CSS pixels" of a 440-wide phone). */
 const UNIT = VIDEO.width / 440;
 const FRAME = { width: 440, height: VIDEO.height / UNIT };
-/** Kept clear at both edges: on phones taller than the video, YouTube crops the sides a little. */
-const SIDE = 15;
+/** Kept clear at both edges: on phones taller than 9:16, YouTube cuts the sides. */
+const SIDE = Math.round(SAFE.side * FRAME.width);
 const TITLE_HEIGHT = 26;
 const PAPER = "#fbfaf6";
 const INK = "#1b1b1b";
@@ -23,7 +23,7 @@ const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
 /** Where the hidden sheet that feeds the video has to be drawn, in app units. */
 export const SHEET_BOX = {
   width: FRAME.width - 2 * SIDE,
-  height: Math.round(YT.buttonsFrom * FRAME.height) - (Math.round(YT.top * FRAME.height) + TITLE_HEIGHT),
+  height: Math.round(SAFE.buttonsFrom * FRAME.height) - (Math.round(SAFE.top * FRAME.height) + TITLE_HEIGHT),
 };
 
 interface Box {
@@ -175,10 +175,10 @@ export class StageRenderer {
   draw(s: StageState, now: number): void {
     const { ctx } = this;
     const u = UNIT;
-    const top = Math.round(YT.top * FRAME.height);
-    const split = Math.round(YT.buttonsFrom * FRAME.height);
-    const bottom = Math.round(YT.bottom * FRAME.height);
-    const right = Math.round(YT.buttonsWidth * FRAME.width);
+    const top = Math.round(SAFE.top * FRAME.height);
+    const split = Math.round(SAFE.buttonsFrom * FRAME.height);
+    const bottom = Math.round(SAFE.bottom * FRAME.height);
+    const right = Math.round((1 - SAFE.buttonsLeft) * FRAME.width);
 
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = "source-over";

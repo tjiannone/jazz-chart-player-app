@@ -226,6 +226,18 @@ export class Engine {
     transport.timeSignature = arrangement.beatsPerBar;
   }
 
+  private oneShots: number[] = [];
+
+  /** Call `fn` the next time playback reaches this beat of the chart, at the moment it is heard. */
+  atBeat(beat: number, fn: () => void): void {
+    const transport = Tone.getTransport();
+    const id = transport.scheduleOnce(
+      (time) => Tone.getDraw().schedule(fn, time),
+      `${Math.round((this.chartOffset + beat) * transport.PPQ)}i`,
+    );
+    this.oneShots.push(id);
+  }
+
   private tap: MediaStreamAudioDestinationNode | null = null;
   private tapKeepAlive: Tone.Oscillator | null = null;
 
@@ -274,6 +286,8 @@ export class Engine {
     const transport = Tone.getTransport();
     transport.stop();
     transport.ticks = 0;
+    for (const id of this.oneShots) transport.clear(id);
+    this.oneShots = [];
     this.rig?.kit.releaseAll();
     this.rig?.kit.running?.(false);
     this.sampled?.piano.releaseAll();

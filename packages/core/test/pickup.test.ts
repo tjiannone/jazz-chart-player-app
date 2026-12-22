@@ -126,3 +126,25 @@ describe("keys", () => {
     expect(defaultScaleFor(parseChord("Am7")!)).toBe("dorian");
   });
 });
+
+describe("a chorus that goes round with its pickup", () => {
+  it("plays the pickup over the end of the last bar, under its own note ids", async () => {
+    const { withLoopedPickup, arrange, parseChartText } = await import("../src");
+    const chart = parseChartText("pickup: 1\n| N.C. |\nm| A4:0.5 Bb4:0.5 |\n| F7 | Bb7 |\nm| C5:4 | D5:2 F5:2 |\n").chart;
+    const once = arrange(chart, { feel: "even8", countInBars: 0, seed: 1 });
+    const round = withLoopedPickup(once);
+    const notes = (a: typeof once) => a.events.flatMap((e) => (e.track === "melody" ? [e] : []));
+    const starts = (a: typeof once) => notes(a).map((e) => `${e.ids.join("+")}@${e.time}`);
+    expect(once.totalBeats).toBe(9);
+    expect(starts(once)).toEqual(["0-0@0", "0-1@0.5", "1-0@1", "2-0@5", "2-1@7"]);
+    // The pickup comes back in a beat before the end, and the note sounding there is cut to make room.
+    expect(starts(round)).toEqual(["0-0@0", "0-1@0.5", "1-0@1", "2-0@5", "2-1@7", "0-0@8", "0-1@8.5"]);
+    const last = notes(round).find((e) => e.ids[0] === "2-1")!;
+    expect(notes(once).find((e) => e.ids[0] === "2-1")!.duration).toBeGreaterThan(1.5);
+    expect(last.time + last.duration).toBeLessThanOrEqual(8);
+    // Everything else is untouched, and a tune without a pickup is returned as it is.
+    expect(round.events.filter((e) => e.track !== "melody")).toEqual(once.events.filter((e) => e.track !== "melody"));
+    const plain = arrange(parseChartText("| F7 | Bb7 |\n").chart, { feel: "swing", countInBars: 0, seed: 1 });
+    expect(withLoopedPickup(plain)).toBe(plain);
+  });
+});

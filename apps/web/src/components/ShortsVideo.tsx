@@ -20,26 +20,33 @@ interface Props {
   playing: boolean;
   playingBar: number;
   nowIds: string[] | null;
-  /** How long one pass of the tune lasts, in seconds. */
+  /** How long one chorus lasts, in seconds. */
   seconds: number;
+  /** The beat the recording starts from (the pickup, if the tune has one, else the top). */
+  loopFrom: number;
+  /** Beats played before that, so the recording begins with the band already going. */
+  leadInBeats: number;
+  formBeats: number;
   onPrepare: () => Promise<void>;
-  onPlay: () => void;
+  /** Start the chorus going round from a beat. */
+  onPlayLoop: (fromBeat: number) => Promise<void>;
   onStop: () => void;
   onClose: () => void;
 }
 
-type Phase = "preparing" | "recording" | "finishing" | "ready" | "failed";
+type Phase = "preparing" | "recording" | "ready" | "failed";
 
-/** A still picture before the first note and after the last has rung, so the cut is clean at both ends. */
-const LEAD_MS = 450;
-const TAIL_MS = 350;
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
 /**
  * Makes the video. The stage is drawn on a canvas (shown here as it records)
- * and recorded with the sound, in real time, while the tune plays once. The
- * result starts just before the first note and ends when the last has rung:
- * nothing to trim.
+ * and recorded with the sound, in real time.
+ *
+ * A Short plays round and round, so the video is exactly one chorus, cut where
+ * the tune itself goes round. The band is started a bar early with the chorus
+ * looping; recording begins as playback reaches the top (or the pickup) and
+ * stops when it comes back to the same beat. The last frame and the last sound
+ * therefore run straight into the first: no lead-in, no ring-out, no gap.
  */
 export function ShortsVideo(p: Props) {
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -87,7 +94,7 @@ export function ShortsVideo(p: Props) {
     let dead = false; // this attempt was cancelled or replaced
     let frame = 0;
     let shown = 0;
-    let lead: ReturnType<typeof setTimeout> | undefined;
+    let again: ReturnType<typeof setTimeout> | undefined;
     let stream: MediaStream | null = null;
     const chunks: Blob[] = [];
 
@@ -124,6 +131,7 @@ export function ShortsVideo(p: Props) {
         engine.releaseAudio();
         stream?.getVideoTracks().forEach((t) => t.stop());
         if (dead) return;
+        callbacks.current.onStop();
         const blob = new Blob(chunks, { type: rec.mimeType || format.mime });
         if (blob.size < 1000) {
           setProblem("Nothing was recorded. This browser may not support recording here.");
@@ -134,10 +142,20 @@ export function ShortsVideo(p: Props) {
         setResult({ blob, extension, seconds: (performance.now() - started.current) / 1000 });
         setPhase("ready");
       };
-      rec.start(1000);
-      started.current = performance.now();
-      setPhase("recording");
-      lead = setTimeout(() => callbacks.current.onPlay(), LEAD_MS);
+
+      // Get the band going a bar before the cut, then record exactly once round.
+      const { loopFrom, leadInBeats, formBeats } = callbacks.current;
+      const runUp = loopFrom - leadInBeats;
+      await callbacks.current.onPlayLoop(runUp >= 0 ? runUp : runUp + formBeats);
+      if (dead) return;
+      engine.atBeat(loopFrom, () => {
+        if (dead || rec.state !== "inactive") return;
+        rec.start(1000);
+        started.current = performance.now();
+        setPhase("recording");
+        // Asked for once playback has moved on, so it lands on this beat the next time round.
+        again = setTimeout(() => engine.atBeat(loopFrom, () => rec.state === "recording" && rec.stop()), 400);
+      });
     })().catch((e) => {
       setProblem(e instanceof Error ? e.message : "The video couldn't be made.");
       setPhase("failed");
@@ -145,7 +163,7 @@ export function ShortsVideo(p: Props) {
 
     return () => {
       dead = true;
-      clearTimeout(lead);
+      clearTimeout(again);
       cancelAnimationFrame(frame);
       if (recorder.current && recorder.current.state !== "inactive") recorder.current.stop();
       recorder.current = null;
@@ -153,22 +171,6 @@ export function ShortsVideo(p: Props) {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [drawn > 0, attempt]);
-
-  // 2. When the tune has played through, let the last frame sit for a moment, then stop.
-  const heard = useRef(false);
-  useEffect(() => {
-    if (phase !== "recording") return;
-    if (p.playing) heard.current = true;
-    else if (heard.current) {
-      heard.current = false;
-      setPhase("finishing");
-    }
-  }, [p.playing, phase]);
-  useEffect(() => {
-    if (phase !== "finishing") return;
-    const t = setTimeout(() => recorder.current?.state === "recording" && recorder.current.stop(), TAIL_MS);
-    return () => clearTimeout(t);
-  }, [phase]);
 
   const close = () => {
     if (playing.current) p.onStop();
@@ -181,7 +183,6 @@ export function ShortsVideo(p: Props) {
     setProblem(null);
     setElapsed(0);
     started.current = 0;
-    heard.current = false;
     setPhase("preparing");
     setAttempt((n) => n + 1);
   };
@@ -210,12 +211,17 @@ export function ShortsVideo(p: Props) {
       </div>
       <canvas ref={canvas} className="shorts-video-canvas" />
       <div className="shorts-video-bar">
-        {phase === "preparing" && <span>Getting ready…</span>}
-        {(phase === "recording" || phase === "finishing") && (
+        {phase === "preparing" && (
+          <>
+            <span>Getting the band going…</span>
+            <button className="btn small" onClick={close}>Cancel</button>
+          </>
+        )}
+        {phase === "recording" && (
           <>
             <span className="rec-dot" aria-hidden="true" />
             <span>
-              Recording {clock(elapsed)} of about {clock(p.seconds + (LEAD_MS + TAIL_MS) / 1000)}. Keep this screen open.
+              Recording {clock(elapsed)} of {clock(p.seconds)}: one chorus, so it loops. Keep this screen open.
             </span>
             <button className="btn small" onClick={close}>Cancel</button>
           </>
