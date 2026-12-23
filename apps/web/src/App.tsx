@@ -89,6 +89,7 @@ export default function App() {
   const [storedDrums, setDrums] = usePersistentState<DrumStyle>("drums", "auto");
   const [storedBass, setBassStyle] = usePersistentState<BassStyle>("bassStyle", "auto");
   const [storedComping, setComping] = usePersistentState<CompStyle>("comping", "auto");
+  const [drumFills, setDrumFills] = usePersistentState("drumFills", true);
   // A style this version doesn't know (saved by a newer one, say) falls back to following the feel.
   const drums: DrumStyle = DRUM_STYLES.some((d) => d.id === storedDrums) ? storedDrums : "auto";
   const bassStyle: BassStyle = BASS_STYLES.some((b) => b.id === storedBass) ? storedBass : "auto";
@@ -154,11 +155,11 @@ export default function App() {
   const arrangement = useMemo(
     () =>
       arrange(chart, {
-        feel, swing: swing ?? undefined, countInBars: shorts ? 0 : countIn, seed: 1, drums, bass: bassStyle, comping, harmony, key: musicKey,
+        feel, swing: swing ?? undefined, countInBars: shorts ? 0 : countIn, seed: 1, drums, fills: drumFills, bass: bassStyle, comping, harmony, key: musicKey,
         // Square waves want fewer notes, set higher, for a chord to come through.
         voicing: vibe === "chiptune" ? "lean" : "full",
       }),
-    [chart, feel, swing, countIn, shorts, drums, bassStyle, comping, harmony, musicKey, vibe],
+    [chart, feel, swing, countIn, shorts, drums, drumFills, bassStyle, comping, harmony, musicKey, vibe],
   );
 
   const [melodyNow, setMelodyNow] = useState<MelodyNow | null>(null);
@@ -677,6 +678,8 @@ export default function App() {
           setBass={setBassStyle}
           comping={comping}
           setComping={setComping}
+          fills={drumFills}
+          setFills={setDrumFills}
           harmony={harmony}
           setHarmony={setHarmony}
           levels={levels}

@@ -283,3 +283,81 @@ describe("a style of their own for each player", () => {
     expect(track(mixed, "drums")).toEqual(track(play({ feel: "hard-bop" }), "drums"));
   });
 });
+
+describe("the drums set up the dominants", () => {
+  const C = "key: C\n[A]\n| Dm7 | G7 | Cmaj7 | Cmaj7 | Dm7 | G7 | Cmaj7 | A7 |\n[B]\n| Dm7 | Db7 | Cmaj7 | Am7 | D7 | D7 | Dm7 | G7 |\n";
+  const drumsOf = (text: string, options: Partial<Parameters<typeof arrange>[1]> = {}) => {
+    const chart = parseChartText(text).chart;
+    const a = arrange(chart, { feel: "swing", countInBars: 0, seed: 3, key: chart.key ? parseKey(chart.key) : null, ...options });
+    return { all: a.events, drums: a.events.flatMap((e) => (e.track === "drums" ? [e] : [])) };
+  };
+  /** The strokes the set-ups add: new ones, and ones made louder. */
+  const added = (text: string, options: Partial<Parameters<typeof arrange>[1]> = {}) => {
+    const before = new Map(drumsOf(text, options).drums.map((e) => [`${e.time.toFixed(4)}|${e.voice}`, e.velocity]));
+    return drumsOf(text, { ...options, fills: true }).drums.filter((e) => (before.get(`${e.time.toFixed(4)}|${e.voice}`) ?? -1) < e.velocity);
+  };
+  // Where a V lands in that tune: bar 3, bar 7 (G7 to C), bar 9 (A7 to Dm, and the B section), bar 11 (Db7 to C, the tritone substitute).
+  const arrivals = [8, 24, 32, 40];
+
+  it("only when asked, and without touching the other players", () => {
+    expect(drumsOf(C).drums).toEqual(drumsOf(C, { fills: false }).drums);
+    const off = drumsOf(C).all.filter((e) => e.track !== "drums");
+    const on = drumsOf(C, { fills: true }).all.filter((e) => e.track !== "drums");
+    expect(on).toEqual(off);
+    expect(added(C).length).toBeGreaterThan(6);
+  });
+
+  it("leans into the end of each chord acting as a V, and lands with the resolution", () => {
+    const extra = added(C);
+    for (const e of extra) {
+      // Everything added is in the bar before a resolution, or on the beat it lands on.
+      const near = arrivals.find((r) => e.time > r - 4 - 1e-6 && e.time <= r + 1e-6);
+      expect(near, `${e.voice} at beat ${e.time}`).toBeDefined();
+    }
+    // The cadence onto the tonic, and the one into the B section, are marked on the downbeat.
+    for (const r of [8, 32]) expect(extra.some((e) => e.time === r && e.voice === "kick" && e.velocity >= 0.5), `landing on beat ${r}`).toBe(true);
+    expect(extra.some((e) => e.voice === "snare" && e.time > 7 - 1e-6 && e.time < 8)).toBe(true);
+    // D7 held for two bars and then turned minor, and G7 going back up to Dm7: neither resolves, neither is set up.
+    expect(extra.some((e) => e.time > 48 && e.time < 64)).toBe(false);
+  });
+
+  it("does nothing where no chord resolves as a dominant", () => {
+    expect(added("key: C\n| Cmaj7 | Am7 | Dm7 | Em7 | Fmaj7 | Em7 | Dm7 | Cmaj7 |\n")).toEqual([]);
+    // The IV7 of a blues falling back to I is colour, not a dominant at work.
+    expect(added("key: F\n| Bb7 | Bb7 | F7 | F7 |\n").filter((e) => e.time > 4 && e.time <= 8)).toEqual([]);
+  });
+
+  it("marks the turn back to the top of the form", () => {
+    // C7 at the end of the form goes to the F it began on. (A drummer lets one go by now and then: most choruses, not all.)
+    let marked = 0;
+    for (let seed = 1; seed <= 12; seed++) {
+      const extra = added("key: F\n| Fmaj7 | Dm7 | Gm7 | C7 |\n", { seed });
+      const lands = extra.some((e) => e.time === 0 && e.voice === "kick");
+      const leads = extra.some((e) => e.voice === "snare" && e.time >= 14 && e.time < 16);
+      expect(lands).toBe(leads);
+      if (lands) marked++;
+    }
+    expect(marked).toBeGreaterThanOrEqual(8);
+    expect(marked).toBeLessThanOrEqual(12);
+  });
+
+  it("speaks each pattern's own language, and leaves a click a click", () => {
+    const voices = (drums: string) => new Set(added(C, { drums: drums as never }).map((e) => e.voice));
+    const times = (drums: string) => added(C, { drums: drums as never }).map((e) => Math.round((e.time % 1) * 100) / 100);
+    expect(voices("ride").has("snare")).toBe(true);
+    expect(times("elvin").some((f) => f === 0.33 || f === 0.67)).toBe(true); // triplets
+    expect(times("backbeat").some((f) => f === 0.25 || f === 0.75)).toBe(true); // sixteenths
+    expect([...voices("brushes")].every((v) => v === "brush" || v === "kick")).toBe(true);
+    for (const plain of ["click", "hihat", "off"]) expect(added(C, { drums: plain as never })).toEqual([]);
+  });
+
+  it("works in three, and never plays outside the form", () => {
+    const waltz = "time: 3/4\nkey: F\n| Gm7 | C7 | Fmaj7 | Fmaj7 | Gm7 | C7 | Fmaj7 | D7 |\n";
+    for (const feel of FEELS.map((f) => f.id)) {
+      const { drums } = drumsOf(waltz, { feel, fills: true });
+      expect(drums.every((e) => e.time >= 0 && e.time < 24), feel).toBe(true);
+      // No stroke doubled: one voice, one time, once.
+      expect(new Set(drums.map((e) => `${e.time.toFixed(4)}|${e.voice}`)).size, feel).toBe(drums.length);
+    }
+  });
+});

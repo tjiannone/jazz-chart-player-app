@@ -135,6 +135,11 @@ export interface ArrangeOptions {
   feel: FeelId;
   /** Drum pattern; defaults to the feel's own. */
   drums?: DrumStyle;
+  /**
+   * Have the drums set up the resolutions: a light fill at the end of a chord acting as a
+   * dominant (a V going to its I), and an accent where it lands. Off unless asked for.
+   */
+  fills?: boolean;
   /** Bass line; defaults to the feel's own. */
   bass?: BassStyle;
   /** The piano's comping rhythm; defaults to the feel's own. (Quartal comping keeps its own.) */
@@ -231,7 +236,22 @@ export function arrange(chart: Chart, options: ArrangeOptions): Arrangement {
     }
   });
 
-  const ctx: Ctx = { grid, timing: formTiming, beatsPerBar, swing, rng, totalBeats: totalBeats - pickupBeats, lean: options.voicing === "lean", key: options.key ?? null };
+  // Where each section begins, in beats of the form: a drummer marks these.
+  const sectionStarts = new Set<number>();
+  {
+    let barIndex = 0;
+    for (const section of chart.sections) {
+      const first = section.bars.findIndex((b) => !b.pickup);
+      const start = first < 0 ? undefined : formTiming[barIndex + first - (pickupBeats ? 1 : 0)];
+      if (start) sectionStarts.add(start.startBeat);
+      barIndex += section.bars.length;
+    }
+  }
+
+  const ctx: Ctx = {
+    grid, timing: formTiming, beatsPerBar, swing, rng, totalBeats: totalBeats - pickupBeats,
+    lean: options.voicing === "lean", key: options.key ?? null, sectionStarts, fills: options.fills === true,
+  };
   const events: PerformanceEvent[] = [];
   if (grid.length > 0) {
     // Each player makes their own choices: changing what one of them plays leaves the others as they were.
@@ -271,6 +291,10 @@ interface Ctx {
   totalBeats: number;
   lean: boolean;
   key: ParsedKey | null;
+  /** The beats of the form on which a section begins. */
+  sectionStarts: Set<number>;
+  /** Whether the drums set up the resolutions. */
+  fills: boolean;
 }
 
 function sw(ctx: Ctx, t: number): number {
@@ -916,7 +940,147 @@ function drums(ctx: Ctx, pattern: DrumPattern): DrumEvent[] {
       for (const p of clave) hit(bar.startBeat + p, "rim", 0.5);
     }
   });
-  return out;
+  if (ctx.fills) setUps(ctx, pattern, hit);
+  // Where a set-up lands on a stroke the pattern already has, the two are one stroke, the louder.
+  const strokes = new Map<string, DrumEvent>();
+  for (const e of out) {
+    const key = `${e.time.toFixed(4)}|${e.voice}`;
+    const had = strokes.get(key);
+    if (!had || e.velocity > had.velocity) strokes.set(key, e);
+  }
+  return ctx.fills ? [...strokes.values()] : out;
+}
+
+/** A chord acting as a dominant, and where it resolves. */
+interface Resolution {
+  /** The beat the resolution lands on; the end of the form when it lands on the top. */
+  arrival: number;
+  /** How many beats the dominant lasts before it. */
+  room: number;
+  /** A cadence the form turns on: into a section, the top, an eight-bar phrase, or the tonic of the key. */
+  strong: boolean;
+}
+
+/**
+ * Every place in the form where a chord works as a dominant: a dominant seventh (or
+ * dominant sus) whose next chord lies a fifth below, the V going to its I, or a semitone
+ * below, the tritone substitute. A dominant that goes anywhere else (the IV7 of a blues
+ * falling back to I) is colour, not function, and is left alone.
+ */
+function resolutions(ctx: Ctx): Resolution[] {
+  // The chords in order, each with the beats it covers.
+  const spans: { start: number; end: number; chord: ParsedChord }[] = [];
+  ctx.grid.forEach((beat, i) => {
+    const last = spans[spans.length - 1];
+    if (!beat.chord) return;
+    if (last && last.end === i && last.chord.symbol === beat.chord.symbol) last.end = i + 1;
+    else spans.push({ start: i, end: i + 1, chord: beat.chord });
+  });
+  const found: Resolution[] = [];
+  spans.forEach((span, k) => {
+    const next = spans[(k + 1) % spans.length]!;
+    const wraps = k === spans.length - 1;
+    // The chord that follows must follow directly (no bar of silence between), and be another chord.
+    if (next === span || (wraps ? span.end !== ctx.grid.length || next.start !== 0 : next.start !== span.end)) return;
+    const c = span.chord;
+    const dominant = c.family === "dominant" || (c.family === "sus" && c.intervals.includes(10));
+    const move = mod12(next.chord.root - c.root);
+    if (!dominant || (move !== 5 && move !== 11)) return;
+    const landing = ctx.grid[next.start]!;
+    const home = ctx.key !== null && mod12(next.chord.root) === mod12(ctx.key.tonic) && mod12(c.root - ctx.key.tonic) === 7;
+    const strong = landing.beatInBar === 0 && (next.start === 0 || ctx.sectionStarts.has(next.start) || landing.bar % 8 === 0 || home);
+    found.push({ arrival: wraps ? ctx.grid.length : next.start, room: span.end - span.start, strong });
+  });
+  return found;
+}
+
+/**
+ * What a drummer does about a dominant: lean into the end of it and land with the
+ * resolution. The cadences the form turns on get a short fill, more often than not; the
+ * passing ones a stroke or two, about half the time and never two bars running. Time
+ * goes on underneath either way: these are added to the pattern, not played instead of it.
+ */
+function setUps(ctx: Ctx, pattern: DrumPattern, hit: (time: number, voice: DrumVoice, velocity: number) => void): void {
+  const idiom =
+    pattern === "elvin" ? "triplet" : pattern === "brushes" ? "brush" : pattern === "bossa" || pattern === "backbeat" ? "straight" : pattern === "hihat" || pattern === "click" || pattern === "off" ? null : "swing";
+  if (!idiom) return; // a click stays a click
+  const total = ctx.grid.length;
+  let lastAt = -Infinity;
+  for (const r of resolutions(ctx)) {
+    const R = r.arrival;
+    const chance = ctx.rng();
+    const shape = ctx.rng();
+    if (r.strong ? chance >= 0.85 : chance >= 0.55 || R - lastAt < 2 * ctx.beatsPerBar) continue;
+    lastAt = R;
+    const land = (voice: DrumVoice, velocity: number) => hit(R % total, voice, velocity);
+    const two = r.room >= 2;
+
+    if (idiom === "swing") {
+      if (r.strong) {
+        // The ride fills in its off-beats through the last bar of the dominant: the time tightens.
+        for (let b = Math.max(R - r.room, R - ctx.beatsPerBar); b < R; b++) hit(b + 0.5, "ride", 0.27);
+        if (two && shape < 0.35) {
+          hit(R - 2, "snare", 0.3);
+          hit(R - 1.5, "kick", 0.4);
+          hit(R - 1, "snare", 0.4);
+          hit(R - 2 / 3, "snare", 0.4);
+          hit(R - 1 / 3, "snare", 0.55);
+        } else if (shape < 0.7) {
+          hit(R - 1, "snare", 0.34);
+          hit(R - 2 / 3, "snare", 0.42);
+          hit(R - 1 / 3, "snare", 0.55);
+        } else {
+          if (two) hit(R - 1.5, "snare", 0.32);
+          hit(R - 1, "snare", 0.4);
+          hit(R - 0.5, "snare", 0.52);
+        }
+        land("kick", 0.62);
+        land("ride", 0.82);
+      } else if (shape < 0.4) {
+        hit(R - 0.5, "snare", 0.4);
+        land("kick", 0.5);
+      } else if (shape < 0.7) {
+        hit(R - 0.5, "kick", 0.5);
+        land("ride", 0.7);
+      } else {
+        hit(R - 1, "snare", 0.3);
+        hit(R - 0.5, "snare", 0.42);
+        land("kick", 0.5);
+      }
+    } else if (idiom === "triplet") {
+      if (r.strong) {
+        // A roll in triplets, growing, over the last beat or two.
+        const thirds = two && shape < 0.5 ? 6 : 3;
+        for (let k = thirds; k >= 1; k--) hit(R - k / 3, "snare", 0.58 - (k - 1) * (thirds === 6 ? 0.06 : 0.11));
+        if (thirds === 6) hit(R - 1, "kick", 0.45);
+        land("kick", 0.65);
+        land("ride", 0.82);
+      } else {
+        hit(R - 2 / 3, "snare", 0.35);
+        hit(R - 1 / 3, "snare", 0.45);
+        land("kick", 0.5);
+      }
+    } else if (idiom === "brush") {
+      if (r.strong) hit(R - 2 / 3, "brush", 0.3);
+      hit(R - 1 / 3, "brush", r.strong ? 0.4 : 0.34);
+      land("brush", r.strong ? 0.5 : 0.42);
+      if (r.strong) land("kick", 0.3);
+    } else {
+      // Straight feels: sixteenths into the bar line.
+      if (r.strong) {
+        hit(R - 1, "snare", 0.35);
+        hit(R - 0.75, "snare", 0.3);
+        hit(R - 0.5, "snare", 0.42);
+        hit(R - 0.25, "snare", 0.5);
+        land("kick", 0.62);
+        land("hihat", 0.55);
+      } else {
+        hit(R - 0.5, "snare", 0.36);
+        hit(R - 0.25, "snare", 0.42);
+        land("kick", 0.5);
+      }
+    }
+  }
 }
 
 // --- utils --------------------------------------------------------------

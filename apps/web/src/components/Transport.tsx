@@ -39,6 +39,9 @@ interface Props {
   setBass: (b: BassStyle) => void;
   comping: CompStyle;
   setComping: (c: CompStyle) => void;
+  /** The drums set up chords that act as a V: a light fill into the resolution. */
+  fills: boolean;
+  setFills: (on: boolean) => void;
   harmony: HarmonyMode;
   setHarmony: (h: HarmonyMode) => void;
   levels: Record<Part, number>;
@@ -238,6 +241,10 @@ export function Transport(p: Props) {
                   <option key={d.id} value={d.id}>{d.label}</option>
                 ))}
               </select>
+            </label>
+            <label className="toggle" title="A light fill at the end of a chord acting as a V, and an accent where it resolves">
+              <input type="checkbox" checked={p.fills} onChange={(e) => p.setFills(e.target.checked)} disabled={p.drums === "off" || p.drums === "click" || p.drums === "hihat"} />
+              Drum fills into V–I resolutions
             </label>
             {(p.comping !== "auto" || p.bass !== "auto" || p.drums !== "auto") && (
               <button className="link-btn" onClick={() => (p.setComping("auto"), p.setBass("auto"), p.setDrums("auto"))}>all follow the feel</button>
