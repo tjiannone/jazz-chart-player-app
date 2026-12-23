@@ -314,11 +314,24 @@ describe("the drums set up the dominants", () => {
       const near = arrivals.find((r) => e.time > r - 4 - 1e-6 && e.time <= r + 1e-6);
       expect(near, `${e.voice} at beat ${e.time}`).toBeDefined();
     }
-    // The cadence onto the tonic, and the one into the B section, are marked on the downbeat.
-    for (const r of [8, 32]) expect(extra.some((e) => e.time === r && e.voice === "kick" && e.velocity >= 0.5), `landing on beat ${r}`).toBe(true);
-    expect(extra.some((e) => e.voice === "snare" && e.time > 7 - 1e-6 && e.time < 8)).toBe(true);
     // D7 held for two bars and then turned minor, and G7 going back up to Dm7: neither resolves, neither is set up.
     expect(extra.some((e) => e.time > 48 && e.time < 64)).toBe(false);
+    // The cadence onto the tonic (bar 3) and the one into the B section (bar 9) are the ones the form turns
+    // on: nearly every chorus they get a fill round the kit, played out, and a crash with the bass drum where they land.
+    let filled = 0;
+    for (let seed = 1; seed <= 20; seed++) {
+      const strokes = added(C, { seed });
+      for (const r of [8, 32]) {
+        const lead = strokes.filter((e) => e.time >= r - 2 && e.time < r && ["snare", "tom-hi", "tom-mid", "tom-lo"].includes(e.voice));
+        const lands = strokes.some((e) => e.time === r && e.voice === "crash") && strokes.some((e) => e.time === r && e.voice === "kick" && e.velocity >= 0.8);
+        expect(lead.length > 0).toBe(lands);
+        if (!lands) continue;
+        filled++;
+        expect(lead.length).toBeGreaterThanOrEqual(2);
+        expect(Math.max(...lead.map((e) => e.velocity))).toBeGreaterThanOrEqual(0.8);
+      }
+    }
+    expect(filled).toBeGreaterThanOrEqual(32); // of 40
   });
 
   it("does nothing where no chord resolves as a dominant", () => {

@@ -1,7 +1,7 @@
 import * as Tone from "tone";
-import type { Arrangement, DrumVoice, PerformanceEvent, Track } from "@jcp/core";
+import { heldVibrato, vibratoDepthFor, vibratoShape, type Arrangement, type DrumVoice, type MelodyEvent, type PerformanceEvent, type Track, type VibratoShape } from "@jcp/core";
 import { createKit, type Kit } from "./kits";
-import { createVoice, type SoundId, type Vibe, type Voice } from "./sounds";
+import { createVoice, VIBRATO_DELAY, type SoundId, type Vibe, type Voice } from "./sounds";
 
 /** The melody note sounding right now (for the sheet highlight and keyboard). */
 export interface MelodyNow {
@@ -43,7 +43,12 @@ export class Engine {
 
   /** Must be called from a user gesture (tap) to unlock audio on phones. */
   async init(): Promise<void> {
-    if (this.rig) return;
+    if (this.rig) {
+      // The instruments exist, but the audio clock may have been stopped (the page was put out of sight).
+      this.unhush();
+      if (Tone.getContext().state !== "running") await Tone.start();
+      return;
+    }
     await Tone.start();
     // Backing-track events are scheduled ahead of time, so a short look-ahead is plenty.
     // (Tone's default is 100 ms, which you'd hear as lag if it applied to live notes.)
@@ -157,9 +162,58 @@ export class Engine {
     this.melodyListeners.forEach((fn) => fn(now));
   }
 
+  /** Whether a note played now would sound at once: the instruments exist and the audio clock is running. */
   get ready(): boolean {
-    return this.rig !== null;
+    return this.rig !== null && !this.hushed && Tone.getContext().state === "running";
   }
+
+  private hushed = false;
+
+  /**
+   * The page is being closed or put out of sight: stop, and make sure nothing more can be
+   * heard. A page torn down while its audio is still running can leave the device repeating
+   * the last sliver of sound, which comes out as a buzz; silence has nothing to repeat.
+   * Sound comes back with the next thing played (see `init`).
+   */
+  hush(): void {
+    if (!this.rig || this.hushed) return;
+    this.stop();
+    this.rig.lead.synth.releaseAll();
+    this.heldKeys.clear();
+    this.hushed = true;
+    try {
+      this.gate(false);
+      // Once the silence has reached the output, stop the audio clock altogether.
+      setTimeout(() => this.hushed && void this.suspend(), 30);
+    } catch {
+      /* nothing to silence */
+    }
+  }
+
+  private unhush(): void {
+    if (!this.hushed) return;
+    this.hushed = false;
+    this.gate(true);
+  }
+
+  /**
+   * The last gate before the loudspeaker. Shut, it closes in a few thousandths of a second
+   * from this very moment: not "soon", as everything else here is scheduled, because a page
+   * that is being closed has no "soon".
+   */
+  private gate(open: boolean): void {
+    const gain = (Tone.getDestination() as unknown as { output: Tone.Gain }).output.gain;
+    const now = Tone.immediate();
+    gain.cancelScheduledValues(now);
+    gain.setValueAtTime(open ? 0 : 1, now);
+    gain.linearRampToValueAtTime(open ? 1 : 0, now + 0.004);
+  }
+
+  private suspend(): Promise<void> | undefined {
+    const raw = Tone.getContext().rawContext as unknown as { suspend?: () => Promise<void> };
+    return raw.suspend?.().catch(() => undefined);
+  }
+
 
   get isPlaying(): boolean {
     return Tone.getTransport().state === "started";
@@ -197,6 +251,14 @@ export class Engine {
     for (const e of arrangement.events) {
       this.scheduled.push(transport.schedule((time) => this.trigger(e, time, ticks), ticks(e.time + offset)));
     }
+    // How much air follows each melody note (in beats), which decides how it is sung: see `vibrato`.
+    this.restAfter = new Map();
+    const tune = arrangement.events.filter((e): e is MelodyEvent => e.track === "melody").sort((a, b) => a.time - b.time);
+    tune.forEach((e, i) => {
+      const next = tune[i + 1] ?? (loop && tune.length > 1 ? tune.find((n) => n.time >= arrangement.pickupBeats) : undefined);
+      const nextAt = !next ? Infinity : tune[i + 1] ? next.time : next.time + arrangement.totalBeats - arrangement.pickupBeats;
+      this.restAfter.set(e, Math.max(0, nextAt - (e.time + e.duration)));
+    });
 
     // Beat clock for the UI (bar highlight, improv keyboard), in chart beats.
     this.scheduled.push(
@@ -305,12 +367,22 @@ export class Engine {
   /** Improv keyboard: start a note right away. Uses `immediate()` (no look-ahead),
    *  not `now()`, so the sound follows your finger with no added delay. */
   leadOn(midi: number, velocity = 0.8): void {
-    this.rig?.lead.synth.triggerAttack(Tone.Frequency(midi, "midi").toFrequency(), Tone.immediate(), velocity);
+    const now = Tone.immediate();
+    this.rig?.lead.synth.triggerAttack(Tone.Frequency(midi, "midi").toFrequency(), now, velocity);
+    // Each new key starts straight; hold it, and the vibrato comes in under the finger.
+    this.heldKeys.add(midi);
+    if (this.rig) vibrate(this.rig.lead, now, null, heldVibrato(Tone.getTransport().bpm.value));
   }
 
   leadOff(midi: number): void {
-    this.rig?.lead.synth.triggerRelease(Tone.Frequency(midi, "midi").toFrequency(), Tone.immediate());
+    const now = Tone.immediate();
+    this.rig?.lead.synth.triggerRelease(Tone.Frequency(midi, "midi").toFrequency(), now);
+    this.heldKeys.delete(midi);
+    if (this.rig && this.heldKeys.size === 0) vibrate(this.rig.lead, now, 0, null);
   }
+
+  private heldKeys = new Set<number>();
+  private restAfter = new Map<MelodyEvent, number>();
 
   private clearScheduled(): void {
     const transport = Tone.getTransport();
@@ -331,7 +403,11 @@ export class Engine {
         if (this.melodyNow === now) this.emitMelody(null);
       }, end);
       if (!this.mute.melody) {
+        const seconds = end - time;
         rig.melody.synth.triggerAttackRelease(Tone.Frequency(e.midi, "midi").toFrequency(), ticks(e.duration), time, e.velocity);
+        const tempo = Tone.getTransport().bpm.value;
+        const rest = ((this.restAfter.get(e) ?? Infinity) * 60) / tempo;
+        vibrate(rig.melody, time, seconds, vibratoShape({ seconds, restAfter: rest, tempo, midi: e.midi }));
       }
       return;
     }
@@ -400,6 +476,32 @@ function loadSampled(): Promise<Sampled> {
     bass: bass.sampler,
     out: { piano: piano.out, bass: bass.out },
   }));
+}
+
+/**
+ * Give a note its vibrato: straight until `shape.onset`, opening out over `shape.bloom`, then
+ * widening a little more to the end of the note (`seconds`; null for a key held for as long
+ * as it is held) and closing as the note dies. No shape: back to a straight tone.
+ */
+function vibrate(voice: Voice, time: number, seconds: number | null, shape: VibratoShape | null): void {
+  const v = voice.vibrato;
+  if (!v) return;
+  const depth = v.node.depth;
+  // Whatever the last note left going closes quickly, without a jump in pitch.
+  depth.cancelAndHoldAtTime(time);
+  depth.linearRampToValueAtTime(0, time + 0.03);
+  if (!shape) return;
+  const rate = shape.rate * v.rate;
+  const peak = vibratoDepthFor(v.cents * shape.depth, rate, VIBRATO_DELAY);
+  v.node.frequency.setValueAtTime(rate, time);
+  depth.setValueAtTime(0, time + shape.onset);
+  if (seconds === null) {
+    depth.linearRampToValueAtTime(peak, time + shape.onset + shape.bloom);
+    return;
+  }
+  depth.linearRampToValueAtTime(peak * 0.8, time + shape.onset + shape.bloom);
+  depth.linearRampToValueAtTime(peak, time + seconds);
+  depth.linearRampToValueAtTime(0, time + seconds + 0.15);
 }
 
 interface Rig {

@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { pcToName, type Chart, type NoteGuide } from "@jcp/core";
+import { pcToName, type Chart, type HarmonicFunction, type NoteGuide } from "@jcp/core";
+import { FUNCTION_LIGHT, FUNCTION_WORD } from "../lib/functionColours";
 import { prettySymbol } from "./ChartView";
 import { ImprovKeyboard } from "./ImprovKeyboard";
 import { ROLE_WORDS, type MelodyReadout } from "./ImprovPanel";
@@ -17,6 +18,12 @@ interface Props {
   setShowDegrees: (on: boolean) => void;
   barsPerRow: 2 | 4;
   setBarsPerRow: (n: 2 | 4) => void;
+  /** Chord symbols coloured by harmonic function: each chord's function in chart order (null when off),
+   *  and the function of the chord sounding now. */
+  functions: (HarmonicFunction | null)[] | null;
+  nowFunction: HarmonicFunction | null;
+  functionColours: boolean;
+  setFunctionColours: (on: boolean) => void;
   guide: NoteGuide | null;
   melody: MelodyReadout | null;
   /** Keyboard: lowest note shown (a C), how many octaves, and whether other keys are locked. */
@@ -165,13 +172,19 @@ export function ShortsStage(p: Props) {
           barsPerRow={p.barsPerRow}
           stageHeight={sheetHeight}
           onDraw={p.onSheetDraw}
+          functions={p.functions}
         />
       </div>
 
       <div className="shorts-lower" style={{ top: lowerTop, height: Math.max(90, zones.bottom - lowerTop), left: zones.side, right: zones.right }}>
         <div className="shorts-now">
-          <span className="now-symbol">{g ? prettySymbol(g.chordSymbol) : "–"}</span>
-          {g && <span className="shorts-scale">{pcToName(g.scaleRoot)} {g.scale.name}</span>}
+          <span className="now-symbol" style={p.nowFunction ? { color: FUNCTION_LIGHT[p.nowFunction] } : undefined}>{g ? prettySymbol(g.chordSymbol) : "–"}</span>
+          {g && (
+            <span className="shorts-scale-box">
+              {p.nowFunction && <span className="now-function" style={{ color: FUNCTION_LIGHT[p.nowFunction] }}>{FUNCTION_WORD[p.nowFunction]}</span>}
+              <span className="shorts-scale">{pcToName(g.scaleRoot)} {g.scale.name}</span>
+            </span>
+          )}
           {p.melody && (
             <span className={`melody-chip role-${p.melody.role}`}>
               ♪ {p.melody.name.replace(/b(?=\d)/, "♭").replace(/#/, "♯")} · <strong>{p.melody.degree}</strong>
@@ -212,6 +225,10 @@ export function ShortsStage(p: Props) {
               <input type="checkbox" checked={p.showDegrees} onChange={(e) => p.setShowDegrees(e.target.checked)} />
               Degrees
             </label>
+            <label className="toggle" title="Colour each chord symbol by what it does: tonic, subdominant or dominant">
+              <input type="checkbox" checked={p.functionColours} onChange={(e) => p.setFunctionColours(e.target.checked)} />
+              Function
+            </label>
             <label className="toggle">
               <input type="checkbox" checked={guides} onChange={(e) => setGuides(e.target.checked)} />
               Guide
@@ -234,6 +251,8 @@ export function ShortsStage(p: Props) {
           contextFor={p.contextFor}
           showDegrees={p.showDegrees}
           barsPerRow={p.barsPerRow}
+          functions={p.functions}
+          nowFunction={p.nowFunction}
           guide={p.guide}
           melody={p.melody}
           low={p.low}

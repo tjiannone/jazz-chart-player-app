@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
-import { barTimeline, slotKey, type Chart, type ScaleOverrides } from "@jcp/core";
+import { barTimeline, slotKey, type Chart, type HarmonicFunction, type ScaleOverrides } from "@jcp/core";
+import { FUNCTION_LIGHT } from "../lib/functionColours";
 
 interface Props {
   chart: Chart;
@@ -7,12 +8,14 @@ interface Props {
   playingBar: number;
   /** Chord the improv keyboard is showing. */
   focusKey: string | null;
+  /** What each chord is doing in the harmony, in chart order, to colour it by; none for plain text. */
+  functions?: (HarmonicFunction | null)[] | null;
   overrides: ScaleOverrides;
   onSelect: (barIndex: number, slotIndex: number) => void;
 }
 
 /** The chord chart, four bars per row, with the current bar lit up. */
-export function ChartView({ chart, playingBar, focusKey, overrides, onSelect }: Props) {
+export function ChartView({ chart, playingBar, focusKey, functions, overrides, onSelect }: Props) {
   const root = useRef<HTMLDivElement>(null);
   // Keep the playing bar's row in view inside the scrolling chart area.
   useEffect(() => {
@@ -32,6 +35,7 @@ export function ChartView({ chart, playingBar, focusKey, overrides, onSelect }: 
   }
   const { timing } = barTimeline(chart);
   let barIndex = 0;
+  let slotIndex = 0;
   return (
     <div className="chart" ref={root}>
       {chart.sections.map((section, si) => (
@@ -46,11 +50,14 @@ export function ChartView({ chart, playingBar, focusKey, overrides, onSelect }: 
                   {bar.chords.map((c, ci) => {
                     const key = slotKey(index, ci);
                     const custom = overrides.bySlot[key] || overrides.bySymbol[c.symbol];
+                    const role = functions?.[slotIndex] ?? null;
+                    slotIndex++;
                     return (
                       <button
                         key={ci}
-                        className={`chord ${focusKey === key ? "focus" : ""}`}
-                        style={{ flexGrow: c.beats }}
+                        className={`chord ${focusKey === key ? "focus" : ""} ${role ? "fn" : ""}`}
+                        style={{ flexGrow: c.beats, ...(role ? ({ "--fn": FUNCTION_LIGHT[role] } as React.CSSProperties) : null) }}
+                        title={role ?? undefined}
                         onClick={() => onSelect(index, ci)}
                       >
                         {prettySymbol(c.symbol)}

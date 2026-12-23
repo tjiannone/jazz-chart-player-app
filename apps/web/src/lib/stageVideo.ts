@@ -1,4 +1,5 @@
-import { pcToName, type GuideNote, type NoteGuide, type NoteRole } from "@jcp/core";
+import { pcToName, type GuideNote, type HarmonicFunction, type NoteGuide, type NoteRole } from "@jcp/core";
+import { FUNCTION_LIGHT, FUNCTION_WORD } from "./functionColours";
 import { prettySymbol } from "../components/ChartView";
 import { SHEET_ROW } from "../components/Sheet";
 import { SAFE } from "./shortsLayout";
@@ -61,7 +62,7 @@ export interface SheetAssets {
 
 /** Kept below each line, in the sheet's own units: degree labels under low notes hang into the next line's margin. */
 const OVERHANG = 28;
-const ROW_CSS = `.sheet-chord{font:700 15px/1 ${FONT};fill:${INK};stroke:none}.sheet-section{font:800 11px/1 system-ui,sans-serif;fill:#a87700;stroke:none}.sheet-bar{fill:none;stroke:none}`;
+const ROW_CSS = `.sheet-chord{font:700 15px/1 ${FONT};fill:${INK};stroke:none}.sheet-section{font:800 11px/1 system-ui,sans-serif;fill:#a87700;stroke:none}.sheet-barnum{font:600 11px/1 ${FONT};fill:#7b818d;stroke:none}.sheet-bar{fill:none;stroke:none}`;
 
 /**
  * Turn the lines of a drawn sheet (the hidden one, in "stage" layout) into
@@ -148,6 +149,8 @@ export interface StageState {
   title: string;
   subtitle: string;
   guide: NoteGuide | null;
+  /** What the chord sounding is doing in the harmony, when chord symbols are coloured by function. */
+  harmonicFunction: HarmonicFunction | null;
   melody: { name: string; midi: number; degree: string; role: NoteRole; roleWord: string } | null;
   /** Bar being played (-1 before the start), and the ids of the melody note sounding. */
   bar: number;
@@ -220,12 +223,18 @@ export class StageRenderer {
     const lw = (FRAME.width - right - SIDE) * u;
     const lineY = (split + 8 + 26) * u;
     const g = s.guide;
+    const fn = g ? s.harmonicFunction : null;
     ctx.textAlign = "left";
-    ctx.fillStyle = ROLE.chord;
+    ctx.fillStyle = fn ? FUNCTION_LIGHT[fn] : ROLE.chord;
     ctx.font = `700 ${24.8 * u}px ${FONT}`;
     const symbol = g ? prettySymbol(g.chordSymbol) : "–";
     ctx.fillText(symbol, lx, lineY);
     let used = ctx.measureText(symbol).width + 10 * u;
+    if (fn) {
+      // The function in a word, small, over the scale: the colours of the sheet explain themselves as it plays.
+      ctx.font = `700 ${9.6 * u}px ${FONT}`;
+      ctx.fillText(FUNCTION_WORD[fn].toUpperCase().split("").join("\u200a"), lx + used, lineY - 15.5 * u);
+    }
     const chip = s.melody ? `♪ ${s.melody.name.replace(/b(?=\d)/, "♭").replace(/#/, "♯")} · ` : "";
     ctx.font = `600 ${14.4 * u}px ${FONT}`;
     const chipWidth = s.melody ? ctx.measureText(chip).width + ctx.measureText(`${s.melody.degree} ${s.melody.roleWord}`).width + 22 * u : 0;

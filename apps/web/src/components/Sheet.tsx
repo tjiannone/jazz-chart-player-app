@@ -11,7 +11,8 @@ import {
   Tuplet,
   Voice,
 } from "vexflow";
-import { barTimeline, melodyNoteId, parseKey, parsePitch, type Bar, type Chart, type MelodyNote, type NoteRef, type NoteRole } from "@jcp/core";
+import { barTimeline, melodyNoteId, parseKey, parsePitch, type Bar, type Chart, type HarmonicFunction, type MelodyNote, type NoteRef, type NoteRole } from "@jcp/core";
+import { FUNCTION_INK } from "../lib/functionColours";
 import { prettySymbol } from "./ChartView";
 
 export interface NoteContext {
@@ -43,6 +44,8 @@ interface Props {
   selected?: NoteRef | null;
   /** A tap on (or near) a note or rest. */
   onNoteTap?: (ref: NoteRef) => void;
+  /** What each chord is doing in the harmony, in chart order, to colour its symbol by; none for plain ink. */
+  functions?: (HarmonicFunction | null)[] | null;
 }
 
 /** Note lengths we can draw directly, longest first: [beats, vexflow duration, dots]. */
@@ -128,6 +131,8 @@ const LABEL_GAP = 5;
 const STAVE_Y = 26;
 export const SHEET_ROW = { chordBaseline: STAVE_Y + 12, staffTop: STAVE_Y + 40, staffBottom: STAVE_Y + 80 };
 const CHORD_BASELINE = SHEET_ROW.chordBaseline;
+/** Bar numbers sit in the gap over the clef: under the height of the chord symbols, which start further right. */
+const BAR_NUMBER_BASELINE = STAVE_Y + 21;
 const CHORD_FONT_PX = 15;
 const DEGREE_FONT_PX = 12.5;
 const DEGREE_FONT = "Helvetica, Arial, sans-serif";
@@ -241,7 +246,7 @@ const PAGE_WIDTH_NARROW = 700;
  * ("vf-n<bar>-<note>-<piece>") so `useSheetHighlight` can light them up while
  * playing without redrawing.
  */
-export const Sheet = memo(function Sheet({ chart, contextFor, showDegrees, layout, zoom = 1, barsPerRow = 2, stageHeight = 0, onDraw, selected, onNoteTap }: Props) {
+export const Sheet = memo(function Sheet({ chart, contextFor, showDegrees, layout, zoom = 1, barsPerRow = 2, stageHeight = 0, onDraw, selected, onNoteTap, functions }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const inner = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState({ width: 0 });
@@ -290,6 +295,10 @@ export const Sheet = memo(function Sheet({ chart, contextFor, showDegrees, layou
     const key = parseKey(chart.key);
     const keySpec = key?.signature ?? "C";
     const keyExtra = key ? Math.abs(key.accidentals) * 11 : 0;
+
+    /** Where each bar's chords start in the list of all the chart's chords. */
+    const firstChord: number[] = [];
+    bars.reduce((count, bar, i) => ((firstChord[i] = count), count + bar.chords.length), 0);
 
     const sectionStarts = new Map<number, string>();
     {
@@ -464,6 +473,16 @@ export const Sheet = memo(function Sheet({ chart, contextFor, showDegrees, layou
         if (rowIndex === 0 && j === 0) stave.addTimeSignature(`${chart.timeSignature.beats}/${chart.timeSignature.unit}`);
         stave.setContext(ctx).draw();
 
+        // The number of the bar each line starts on, small, over the clef: enough to find your line by.
+        if (j === 0 && timing[barIndex]!.number > 0) {
+          const n = document.createElementNS(SVG_NS, "text");
+          n.setAttribute("x", String(x + 1));
+          n.setAttribute("y", String(BAR_NUMBER_BASELINE));
+          n.setAttribute("class", "sheet-barnum");
+          n.textContent = String(timing[barIndex]!.number);
+          svg.appendChild(n);
+        }
+
         // Background for the "current bar" highlight, behind everything. It reaches a little
         // below the line, to take in the degrees written under low notes.
         const bg = document.createElementNS(SVG_NS, "rect");
@@ -499,7 +518,7 @@ export const Sheet = memo(function Sheet({ chart, contextFor, showDegrees, layou
         // one that changes under a held note sits part-way to the next note, by time.
         const labels: ChordLabel[] = [];
         let beat = 0;
-        bar.chords.forEach((c) => {
+        bar.chords.forEach((c, ci) => {
           if (bar.pickup && c.symbol === "N.C.") return;
           const from = stave.getNoteStartX();
           let cx = from + 2 + (beat / barBeats) * (stave.getNoteEndX() - from);
@@ -521,6 +540,10 @@ export const Sheet = memo(function Sheet({ chart, contextFor, showDegrees, layou
           const t = document.createElementNS(SVG_NS, "text");
           t.setAttribute("y", String(CHORD_BASELINE)); // just above its own staff, clear of the row above
           t.setAttribute("class", "sheet-chord");
+          // Coloured by what the chord is doing in the harmony. (Set on the element itself, so it
+          // outranks the stylesheet and goes with the line when the line is copied for a video.)
+          const role = functions?.[firstChord[barIndex]! + ci];
+          if (role) t.style.fill = FUNCTION_INK[role];
           t.textContent = prettySymbol(c.symbol);
           svg.appendChild(t);
           const measured = t.getComputedTextLength?.() ?? 0;
@@ -580,7 +603,7 @@ export const Sheet = memo(function Sheet({ chart, contextFor, showDegrees, layou
     }
     onDraw?.();
     setDrawn((n) => n + 1);
-  }, [chart, box, showDegrees, contextFor, layout, zoom, barsPerRow, stageHeight, onDraw]);
+  }, [chart, box, showDegrees, contextFor, layout, zoom, barsPerRow, stageHeight, onDraw, functions]);
 
   // Mark the note being edited and bring it into view.
   const selectedId = selected ? melodyNoteId(selected.bar, selected.note) : null;

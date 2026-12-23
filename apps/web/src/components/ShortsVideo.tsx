@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Chart, NoteGuide } from "@jcp/core";
+import type { Chart, HarmonicFunction, NoteGuide } from "@jcp/core";
 import { engine } from "../audio/engine";
 import { captureSheet, saveFile, SHEET_BOX, StageRenderer, VIDEO, videoFormat, type StageState } from "../lib/stageVideo";
 import { ROLE_WORDS, type MelodyReadout } from "./ImprovPanel";
@@ -12,6 +12,8 @@ interface Props {
   contextFor: (barIndex: number, beatInBar: number, midi: number) => NoteContext | null;
   showDegrees: boolean;
   barsPerRow: 2 | 4;
+  functions: (HarmonicFunction | null)[] | null;
+  nowFunction: HarmonicFunction | null;
   guide: NoteGuide | null;
   melody: MelodyReadout | null;
   low: number;
@@ -66,6 +68,7 @@ export function ShortsVideo(p: Props) {
     title: p.title,
     subtitle: p.subtitle,
     guide: p.guide,
+    harmonicFunction: p.nowFunction,
     melody: p.melody ? { ...p.melody, roleWord: ROLE_WORDS[p.melody.role] } : null,
     bar: p.playingBar,
     nowIds: p.nowIds ?? [],
@@ -95,6 +98,19 @@ export function ShortsVideo(p: Props) {
     let frame = 0;
     let shown = 0;
     let again: ReturnType<typeof setTimeout> | undefined;
+    // Out of view, the music stops (and the picture with it): there is nothing left to record.
+    let interrupted = false;
+    const hidden = () => {
+      if (document.visibilityState !== "hidden" || dead) return;
+      interrupted = true;
+      const rec = recorder.current;
+      if (rec && rec.state !== "inactive") rec.stop();
+      else {
+        setProblem("The recording stopped because the app went out of view. Keep this screen open while it records.");
+        setPhase("failed");
+      }
+    };
+    document.addEventListener("visibilitychange", hidden);
     let stream: MediaStream | null = null;
     const chunks: Blob[] = [];
 
@@ -132,6 +148,11 @@ export function ShortsVideo(p: Props) {
         stream?.getVideoTracks().forEach((t) => t.stop());
         if (dead) return;
         callbacks.current.onStop();
+        if (interrupted) {
+          setProblem("The recording stopped because the app went out of view. Keep this screen open while it records.");
+          setPhase("failed");
+          return;
+        }
         const blob = new Blob(chunks, { type: rec.mimeType || format.mime });
         if (blob.size < 1000) {
           setProblem("Nothing was recorded. This browser may not support recording here.");
@@ -163,6 +184,7 @@ export function ShortsVideo(p: Props) {
 
     return () => {
       dead = true;
+      document.removeEventListener("visibilitychange", hidden);
       clearTimeout(again);
       cancelAnimationFrame(frame);
       if (recorder.current && recorder.current.state !== "inactive") recorder.current.stop();
@@ -207,6 +229,7 @@ export function ShortsVideo(p: Props) {
           barsPerRow={p.barsPerRow}
           stageHeight={SHEET_BOX.height}
           onDraw={onSheetDraw}
+          functions={p.functions}
         />
       </div>
       <canvas ref={canvas} className="shorts-video-canvas" />

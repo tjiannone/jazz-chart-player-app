@@ -12,3 +12,5 @@ export * from "./melody";
 export * from "./key";
 export * from "./systemRead";
 export * from "./edit";
+export * from "./function";
+export * from "./vibrato";

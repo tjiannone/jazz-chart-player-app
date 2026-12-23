@@ -29,8 +29,22 @@ export const VIBES: { id: Vibe; label: string; hint: string; sounds: { melody: S
   { id: "lofi", label: "Lo-fi", hint: "Tape piano, soft bass, dusty drums, vinyl crackle", sounds: { melody: "tape", lead: "lofi" } },
 ];
 
+/** A sound that can hold a note has a vibrato to give it: how wide at its fullest, and how quick next to the usual. */
+export interface VoiceVibrato {
+  node: Tone.Vibrato;
+  /** The widest it goes, in cents either side of the note. */
+  cents: number;
+  /** Its speed, as a multiple of the speed the music asks for. */
+  rate: number;
+}
+
+/** The delay the vibrato sweeps over. Kept short: half of it is added to every note, played or not. */
+export const VIBRATO_DELAY = 0.003;
+
 export interface Voice {
   synth: Tone.PolySynth;
+  /** None for sounds that are struck and die away (pianos, vibes, bells), which cannot bend a note. */
+  vibrato?: VoiceVibrato;
   dispose: () => void;
 }
 
@@ -40,12 +54,19 @@ export interface Voice {
  */
 export function createVoice(id: SoundId, out: Tone.InputNode): Voice {
   const effects: Tone.ToneAudioNode[] = [];
-  const chain = (synth: Tone.PolySynth, ...fx: Tone.ToneAudioNode[]) => {
+  let vibrato: VoiceVibrato | undefined;
+  /** This sound's vibrato: silent until a held note asks for it (see the engine). */
+  const vib = (cents: number, rate = 1) => {
+    const node = new Tone.Vibrato({ frequency: 5.2, depth: 0, maxDelay: VIBRATO_DELAY });
+    vibrato = { node, cents, rate };
+    return node;
+  };
+  const chain = (synth: Tone.PolySynth, ...fx: Tone.ToneAudioNode[]): Voice => {
     effects.push(...fx);
     if (fx.length) synth.chain(...fx, out);
     else synth.connect(out);
     synth.maxPolyphony = 12;
-    return { synth, dispose: () => { synth.dispose(); effects.forEach((e) => e.dispose()); } };
+    return { synth, vibrato, dispose: () => { synth.dispose(); effects.forEach((e) => e.dispose()); } };
   };
 
   switch (id) {
@@ -79,7 +100,7 @@ export function createVoice(id: SoundId, out: Tone.InputNode): Voice {
           oscillator: { type: "custom", partials: [1, 0.25, 0.08] },
           envelope: { attack: 0.06, decay: 0.2, sustain: 0.8, release: 0.25 },
         }),
-        new Tone.Vibrato({ frequency: 5, depth: 0.08 }),
+        vib(14),
       );
     case "sax":
       return chain(
@@ -88,7 +109,7 @@ export function createVoice(id: SoundId, out: Tone.InputNode): Voice {
           envelope: { attack: 0.03, decay: 0.25, sustain: 0.7, release: 0.2 },
         }),
         new Tone.Filter({ type: "lowpass", frequency: 1600, Q: 1.5 }),
-        new Tone.Vibrato({ frequency: 5, depth: 0.05 }),
+        vib(17),
       );
     case "trumpet":
       return chain(
@@ -97,6 +118,7 @@ export function createVoice(id: SoundId, out: Tone.InputNode): Voice {
           envelope: { attack: 0.02, decay: 0.2, sustain: 0.6, release: 0.15 },
         }),
         new Tone.Filter({ type: "bandpass", frequency: 1200, Q: 1.2 }),
+        vib(13),
       );
     case "organ":
       return chain(
@@ -122,15 +144,16 @@ export function createVoice(id: SoundId, out: Tone.InputNode): Voice {
           envelope: { attack: 0.005, decay: 0.2, sustain: 0.6, release: 0.3 },
         }),
         new Tone.Filter({ type: "lowpass", frequency: 2600, Q: 2 }),
+        vib(13),
       );
     case "pulse":
-      // A narrow pulse wave (25% duty), the classic game-console lead, with a touch of vibrato.
+      // A narrow pulse wave (25% duty), the classic game-console lead. Its vibrato is the console kind: quick.
       return chain(
         new Tone.PolySynth(Tone.Synth, {
           oscillator: { type: "pulse", width: 0.5 } as Tone.OmniOscillatorOptions,
           envelope: { attack: 0.002, decay: 0.08, sustain: 0.7, release: 0.04 },
         }),
-        new Tone.Vibrato({ frequency: 6, depth: 0.06 }),
+        vib(16, 1.18),
         new Tone.Volume(-11),
       );
     case "square":
@@ -139,6 +162,7 @@ export function createVoice(id: SoundId, out: Tone.InputNode): Voice {
           oscillator: { type: "square" },
           envelope: { attack: 0.002, decay: 0.05, sustain: 0.8, release: 0.04 },
         }),
+        vib(14, 1.18),
         new Tone.Volume(-12),
       );
     case "lofi":
@@ -163,6 +187,7 @@ export function createVoice(id: SoundId, out: Tone.InputNode): Voice {
           oscillator: { type: "custom", partials: [1, 0.35, 0.12, 0.05] },
           envelope: { attack: 0.05, decay: 0.3, sustain: 0.75, release: 0.35 },
         }),
+        vib(12),
         new Tone.Vibrato({ frequency: 0.8, depth: 0.3, maxDelay: 0.003 }),
         new Tone.Filter({ type: "lowpass", frequency: 2200, Q: 0.7 }),
         new Tone.Volume(-8),
@@ -174,6 +199,7 @@ export function createVoice(id: SoundId, out: Tone.InputNode): Voice {
           oscillator: { type: "fattriangle", count: 2, spread: 12 },
           envelope: { attack: 0.005, decay: 0.3, sustain: 0.5, release: 0.4 },
         }),
+        vib(11),
       );
   }
 }

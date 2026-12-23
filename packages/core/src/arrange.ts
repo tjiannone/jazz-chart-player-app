@@ -996,9 +996,11 @@ function resolutions(ctx: Ctx): Resolution[] {
 
 /**
  * What a drummer does about a dominant: lean into the end of it and land with the
- * resolution. The cadences the form turns on get a short fill, more often than not; the
- * passing ones a stroke or two, about half the time and never two bars running. Time
- * goes on underneath either way: these are added to the pattern, not played instead of it.
+ * resolution. The cadences the form turns on get a short fill round the kit and a crash
+ * where they land, nearly always; the passing ones a stroke or two, most of the time and
+ * never two bars running. Time goes on underneath either way: these are added to the
+ * pattern, not played instead of it. They are played out, not ghosted: a set-up that
+ * can't be heard through the band is no set-up.
  */
 function setUps(ctx: Ctx, pattern: DrumPattern, hit: (time: number, voice: DrumVoice, velocity: number) => void): void {
   const idiom =
@@ -1010,7 +1012,7 @@ function setUps(ctx: Ctx, pattern: DrumPattern, hit: (time: number, voice: DrumV
     const R = r.arrival;
     const chance = ctx.rng();
     const shape = ctx.rng();
-    if (r.strong ? chance >= 0.85 : chance >= 0.55 || R - lastAt < 2 * ctx.beatsPerBar) continue;
+    if (r.strong ? chance >= 0.9 : chance >= 0.65 || R - lastAt < 2 * ctx.beatsPerBar) continue;
     lastAt = R;
     const land = (voice: DrumVoice, velocity: number) => hit(R % total, voice, velocity);
     const two = r.room >= 2;
@@ -1018,66 +1020,81 @@ function setUps(ctx: Ctx, pattern: DrumPattern, hit: (time: number, voice: DrumV
     if (idiom === "swing") {
       if (r.strong) {
         // The ride fills in its off-beats through the last bar of the dominant: the time tightens.
-        for (let b = Math.max(R - r.room, R - ctx.beatsPerBar); b < R; b++) hit(b + 0.5, "ride", 0.27);
+        for (let b = Math.max(R - r.room, R - ctx.beatsPerBar); b < R; b++) hit(b + 0.5, "ride", 0.3);
         if (two && shape < 0.35) {
-          hit(R - 2, "snare", 0.3);
-          hit(R - 1.5, "kick", 0.4);
-          hit(R - 1, "snare", 0.4);
-          hit(R - 2 / 3, "snare", 0.4);
-          hit(R - 1 / 3, "snare", 0.55);
+          // Two beats: the snare, then down the toms in triplets.
+          hit(R - 2, "snare", 0.75);
+          hit(R - 1.5, "snare", 0.7);
+          hit(R - 1, "tom-hi", 0.8);
+          hit(R - 2 / 3, "tom-mid", 0.85);
+          hit(R - 1 / 3, "tom-lo", 0.95);
         } else if (shape < 0.7) {
-          hit(R - 1, "snare", 0.34);
-          hit(R - 2 / 3, "snare", 0.42);
-          hit(R - 1 / 3, "snare", 0.55);
+          hit(R - 1, "snare", 0.8);
+          hit(R - 2 / 3, "tom-hi", 0.85);
+          hit(R - 1 / 3, "tom-lo", 0.95);
         } else {
-          if (two) hit(R - 1.5, "snare", 0.32);
-          hit(R - 1, "snare", 0.4);
-          hit(R - 0.5, "snare", 0.52);
+          if (two) hit(R - 1.5, "snare", 0.7);
+          hit(R - 1, "snare", 0.8);
+          hit(R - 0.5, "snare", 0.95);
         }
-        land("kick", 0.62);
-        land("ride", 0.82);
-      } else if (shape < 0.4) {
-        hit(R - 0.5, "snare", 0.4);
-        land("kick", 0.5);
-      } else if (shape < 0.7) {
-        hit(R - 0.5, "kick", 0.5);
-        land("ride", 0.7);
+        land("kick", 0.95);
+        land("crash", 0.9);
+        land("ride", 0.85);
+      } else if (shape < 0.3) {
+        hit(R - 0.5, "snare", 0.75);
+        land("kick", 0.8);
+        land("crash", 0.45);
+      } else if (shape < 0.55) {
+        hit(R - 1, "tom-hi", 0.7);
+        hit(R - 0.5, "kick", 0.8);
+        land("ride", 0.85);
+        land("crash", 0.45);
+      } else if (shape < 0.8) {
+        hit(R - 1, "snare", 0.65);
+        hit(R - 0.5, "snare", 0.8);
+        land("kick", 0.8);
+        land("crash", 0.45);
       } else {
-        hit(R - 1, "snare", 0.3);
-        hit(R - 0.5, "snare", 0.42);
-        land("kick", 0.5);
+        hit(R - 1, "tom-hi", 0.75);
+        hit(R - 0.5, "tom-lo", 0.85);
+        land("kick", 0.8);
+        land("crash", 0.45);
       }
     } else if (idiom === "triplet") {
       if (r.strong) {
-        // A roll in triplets, growing, over the last beat or two.
-        const thirds = two && shape < 0.5 ? 6 : 3;
-        for (let k = thirds; k >= 1; k--) hit(R - k / 3, "snare", 0.58 - (k - 1) * (thirds === 6 ? 0.06 : 0.11));
-        if (thirds === 6) hit(R - 1, "kick", 0.45);
-        land("kick", 0.65);
-        land("ride", 0.82);
+        // A roll in triplets round the kit, growing, over the last beat or two.
+        const round: DrumVoice[] = two && shape < 0.5 ? ["snare", "snare", "tom-hi", "snare", "tom-mid", "tom-lo"] : ["snare", "tom-hi", "tom-lo"];
+        round.forEach((voice, k) => hit(R - (round.length - k) / 3, voice, 0.95 - (round.length - 1 - k) * (round.length === 6 ? 0.06 : 0.1)));
+        if (round.length === 6) hit(R - 1, "kick", 0.7);
+        land("kick", 0.95);
+        land("crash", 0.9);
+        land("ride", 0.85);
       } else {
-        hit(R - 2 / 3, "snare", 0.35);
-        hit(R - 1 / 3, "snare", 0.45);
-        land("kick", 0.5);
+        hit(R - 2 / 3, "snare", 0.7);
+        hit(R - 1 / 3, "tom-lo", 0.82);
+        land("kick", 0.8);
+        land("crash", 0.45);
       }
     } else if (idiom === "brush") {
-      if (r.strong) hit(R - 2 / 3, "brush", 0.3);
-      hit(R - 1 / 3, "brush", r.strong ? 0.4 : 0.34);
-      land("brush", r.strong ? 0.5 : 0.42);
-      if (r.strong) land("kick", 0.3);
+      // A ballad: a sweep or two, no more.
+      if (r.strong) hit(R - 2 / 3, "brush", 0.5);
+      hit(R - 1 / 3, "brush", r.strong ? 0.62 : 0.5);
+      land("brush", r.strong ? 0.7 : 0.6);
+      if (r.strong) land("kick", 0.45);
     } else {
       // Straight feels: sixteenths into the bar line.
       if (r.strong) {
-        hit(R - 1, "snare", 0.35);
-        hit(R - 0.75, "snare", 0.3);
-        hit(R - 0.5, "snare", 0.42);
-        hit(R - 0.25, "snare", 0.5);
-        land("kick", 0.62);
-        land("hihat", 0.55);
+        hit(R - 1, "snare", 0.75);
+        hit(R - 0.75, "snare", 0.65);
+        hit(R - 0.5, "tom-hi", 0.85);
+        hit(R - 0.25, "tom-lo", 0.95);
+        land("kick", 0.95);
+        land("crash", 0.85);
       } else {
-        hit(R - 0.5, "snare", 0.36);
-        hit(R - 0.25, "snare", 0.42);
-        land("kick", 0.5);
+        hit(R - 0.5, "snare", 0.7);
+        hit(R - 0.25, "snare", 0.8);
+        land("kick", 0.8);
+        land("crash", 0.4);
       }
     }
   }

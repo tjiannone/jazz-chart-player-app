@@ -3,6 +3,7 @@ import {
   arrange,
   barTimeline,
   chartTextAfterEdit,
+  chartFunctions,
   chordSlots,
   editMelody,
   EXAMPLE_CHARTS,
@@ -38,6 +39,7 @@ import { engine, type BackingState, type MelodyNow, type Part } from "./audio/en
 import { SOUNDS, VIBES, type SoundId, type Vibe } from "./audio/sounds";
 import { ChartInput } from "./components/ChartInput";
 import { ChartView, prettySymbol } from "./components/ChartView";
+import { FunctionLegend } from "./components/FunctionLegend";
 import { ImprovPanel, type ImprovSettings, type MelodyReadout } from "./components/ImprovPanel";
 import { Sheet, useSheetHighlight, type NoteContext, type SheetLayout } from "./components/Sheet";
 import { ScalePicker, type OverrideScope } from "./components/ScalePicker";
@@ -90,6 +92,7 @@ export default function App() {
   const [storedBass, setBassStyle] = usePersistentState<BassStyle>("bassStyle", "auto");
   const [storedComping, setComping] = usePersistentState<CompStyle>("comping", "auto");
   const [drumFills, setDrumFills] = usePersistentState("drumFills", true);
+  const [functionColours, setFunctionColours] = usePersistentState("functionColours", true);
   // A style this version doesn't know (saved by a newer one, say) falls back to following the feel.
   const drums: DrumStyle = DRUM_STYLES.some((d) => d.id === storedDrums) ? storedDrums : "auto";
   const bassStyle: BassStyle = BASS_STYLES.some((b) => b.id === storedBass) ? storedBass : "auto";
@@ -191,6 +194,26 @@ export default function App() {
   useEffect(() => {
     (["bass", "piano", "drums", "melody"] as Track[]).forEach((t) => (engine.mute[t] = !!mute[t]));
   }, [mute]);
+  // Closed, or (on a phone or tablet) put out of sight: stop and go silent at once, so nothing is
+  // left sounding as the page goes. On a computer a tab in the background plays on: the band may be
+  // wanted while you read the chart somewhere else.
+  useEffect(() => {
+    const leave = () => {
+      engine.hush();
+      setPlaying(false);
+      setLooping(false);
+    };
+    const handheld = window.matchMedia?.("(pointer: coarse)").matches ?? false;
+    const seen = () => handheld && document.visibilityState === "hidden" && leave();
+    document.addEventListener("visibilitychange", seen);
+    document.addEventListener("freeze", leave);
+    window.addEventListener("pagehide", leave);
+    return () => {
+      document.removeEventListener("visibilitychange", seen);
+      document.removeEventListener("freeze", leave);
+      window.removeEventListener("pagehide", leave);
+    };
+  }, []);
 
   const play = async () => {
     await engine.init();
@@ -395,6 +418,9 @@ export default function App() {
   );
 
   const focusChord = focusSlot ? parseChord(focusSlot.symbol) : null;
+  /** What each chord is doing in the harmony (tonic, subdominant, dominant), to colour its symbol by. */
+  const functions = useMemo(() => (functionColours ? chartFunctions(chart, musicKey) : null), [functionColours, chart, musicKey]);
+  const nowFunction = (focusSlot && functions?.[slots.indexOf(focusSlot)]) || null;
   const focusChoice = focusSlot ? choiceFor(focusSlot.barIndex, focusSlot.slotIndex, focusSlot.symbol) : undefined;
   // Memoized so the keyboard only re-renders when the chord (or settings) change, not every beat.
   const guide = useMemo(
@@ -515,6 +541,10 @@ export default function App() {
         setShowDegrees={setShowDegrees}
         barsPerRow={shortsBars}
         setBarsPerRow={setShortsBars}
+        functions={functions}
+        nowFunction={nowFunction}
+        functionColours={functionColours}
+        setFunctionColours={setFunctionColours}
         guide={guide}
         melody={melodyReadout}
         low={((displayOctave ?? improv.octave) + 1) * 12}
@@ -574,10 +604,20 @@ export default function App() {
       <main className="scroll">
       {showEditor && <ChartInput text={text} setText={setText} warnings={parsed.warnings} onLoad={loadChart} onImport={importChart} />}
 
+      {!showEditor && (
+        <div className="chart-tools">
+          <label className="toggle" title="Colour each chord symbol by what it does: tonic, subdominant or dominant">
+            <input type="checkbox" checked={functionColours} onChange={(e) => setFunctionColours(e.target.checked)} />
+            Function
+          </label>
+          {functions && <FunctionLegend bare />}
+        </div>
+      )}
       <ChartView
         chart={chart}
         playingBar={playingBar}
         focusKey={focusSlot ? slotKey(focusSlot.barIndex, focusSlot.slotIndex) : null}
+        functions={functions}
         overrides={overrides}
         onSelect={(bar, slot) => setSelected({ bar, slot })}
       />
@@ -604,6 +644,10 @@ export default function App() {
             <label className="toggle">
               <input type="checkbox" checked={showDegrees} onChange={(e) => setShowDegrees(e.target.checked)} />
               Degrees
+            </label>
+            <label className="toggle" title="Colour each chord symbol by what it does: tonic, subdominant or dominant">
+              <input type="checkbox" checked={functionColours} onChange={(e) => setFunctionColours(e.target.checked)} />
+              Function
             </label>
             {hasMelody && (
               <>
@@ -641,6 +685,7 @@ export default function App() {
             onDraw={onSheetDraw}
             selected={noteSel}
             onNoteTap={selectNote}
+            functions={functions}
           />
           {hasMelody && !noteSel && <p className="hint sheet-tip">Tap a note to correct it.</p>}
         </main>
@@ -680,6 +725,8 @@ export default function App() {
           setComping={setComping}
           fills={drumFills}
           setFills={setDrumFills}
+          functionColours={functionColours}
+          setFunctionColours={setFunctionColours}
           harmony={harmony}
           setHarmony={setHarmony}
           levels={levels}
@@ -701,6 +748,7 @@ export default function App() {
           settings={improv}
           setSettings={setImprov}
           guide={guide}
+          nowFunction={nowFunction}
           nextSymbol={nextSlot && nextSlot !== focusSlot ? nextSlot.symbol : undefined}
           isCustom={!!focusChoice}
           onChangeScale={() => focusSlot && setPicker({ bar: focusSlot.barIndex, slot: focusSlot.slotIndex })}

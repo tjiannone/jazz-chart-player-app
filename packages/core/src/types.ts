@@ -73,7 +73,7 @@ export interface ParsedChord {
 
 export type Track = "bass" | "piano" | "drums" | "melody";
 
-export type DrumVoice = "ride" | "hihat" | "kick" | "snare" | "rim" | "brush" | "stick";
+export type DrumVoice = "ride" | "hihat" | "kick" | "snare" | "rim" | "brush" | "stick" | "tom-hi" | "tom-mid" | "tom-lo" | "crash";
 
 export interface NoteEvent {
   track: "bass" | "piano";

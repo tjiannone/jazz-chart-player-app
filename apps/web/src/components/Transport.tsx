@@ -6,6 +6,7 @@ import {
 } from "@jcp/core";
 import type { Part } from "../audio/engine";
 import { SOUNDS, VIBES, type SoundId, type Vibe } from "../audio/sounds";
+import { FunctionLegend } from "./FunctionLegend";
 
 interface Props {
   playing: boolean;
@@ -42,6 +43,9 @@ interface Props {
   /** The drums set up chords that act as a V: a light fill into the resolution. */
   fills: boolean;
   setFills: (on: boolean) => void;
+  /** Chord symbols coloured by what the chord does: tonic, subdominant, dominant. */
+  functionColours: boolean;
+  setFunctionColours: (on: boolean) => void;
   harmony: HarmonyMode;
   setHarmony: (h: HarmonyMode) => void;
   levels: Record<Part, number>;
@@ -175,6 +179,13 @@ export function Transport(p: Props) {
                 <option value={2}>2 bars</option>
               </select>
             </label>
+          </div>
+          <div className="transport-row wrap">
+            <label className="toggle" title="A chord at rest, one moving away from home, one pulling back to it">
+              <input type="checkbox" checked={p.functionColours} onChange={(e) => p.setFunctionColours(e.target.checked)} />
+              Colour chord symbols by function
+            </label>
+            {p.functionColours && <FunctionLegend paper />}
           </div>
           <div className="mixer" role="group" aria-label="Volume of each part">
             {PART_LABELS.filter(([part]) => part !== "melody" || p.hasMelody).map(([part, label]) => {
