@@ -7,6 +7,7 @@ import {
 import type { Part } from "../audio/engine";
 import { SOUNDS, VIBES, type SoundId, type Vibe } from "../audio/sounds";
 import { FunctionLegend } from "./FunctionLegend";
+import { FACE_SETS, facesOf, type FaceSetId } from "../lib/functionFaces";
 
 interface Props {
   playing: boolean;
@@ -43,9 +44,11 @@ interface Props {
   /** The drums set up chords that act as a V: a light fill into the resolution. */
   fills: boolean;
   setFills: (on: boolean) => void;
-  /** Chord symbols coloured by what the chord does: tonic, subdominant, dominant. */
-  functionColours: boolean;
-  setFunctionColours: (on: boolean) => void;
+  /** Tonic and dominant chords set in typefaces of their own, and which pair of faces. */
+  functionMarks: boolean;
+  setFunctionMarks: (on: boolean) => void;
+  functionStyle: FaceSetId;
+  setFunctionStyle: (id: FaceSetId) => void;
   harmony: HarmonyMode;
   setHarmony: (h: HarmonyMode) => void;
   levels: Record<Part, number>;
@@ -181,11 +184,20 @@ export function Transport(p: Props) {
             </label>
           </div>
           <div className="transport-row wrap">
-            <label className="toggle" title="A chord at rest, one moving away from home, one pulling back to it">
-              <input type="checkbox" checked={p.functionColours} onChange={(e) => p.setFunctionColours(e.target.checked)} />
-              Colour chord symbols by function
+            <label className="toggle" title="A chord at rest and a chord pulling towards one, each in a typeface of its own">
+              <input type="checkbox" checked={p.functionMarks} onChange={(e) => p.setFunctionMarks(e.target.checked)} />
+              Mark tonic and dominant chords
             </label>
-            {p.functionColours && <FunctionLegend paper />}
+            {p.functionMarks && (
+              <>
+                <select value={p.functionStyle} onChange={(e) => p.setFunctionStyle(e.target.value as FaceSetId)} aria-label="Typefaces for tonic and dominant chords">
+                  {FACE_SETS.map((s) => (
+                    <option key={s.id} value={s.id}>{s.label}</option>
+                  ))}
+                </select>
+                <FunctionLegend faces={facesOf(p.functionStyle)} />
+              </>
+            )}
           </div>
           <div className="mixer" role="group" aria-label="Volume of each part">
             {PART_LABELS.filter(([part]) => part !== "melody" || p.hasMelody).map(([part, label]) => {

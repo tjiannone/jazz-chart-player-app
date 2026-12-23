@@ -414,7 +414,7 @@ export class Engine {
     if (this.mute[e.track]) return;
     const kit = rig.kit;
     if (e.track === "drums") {
-      kit.drum(e.voice, time, e.velocity);
+      kit.drum(e.voice, time, e.velocity, e.fill);
       return;
     }
     const freqs = e.midi.map((m) => Tone.Frequency(m, "midi").toFrequency());

@@ -1,7 +1,6 @@
 import { useState } from "react";
-import { GUIDE_LEVELS, pcToName, type GuideLevel, type HarmonicFunction, type NoteGuide, type NoteRole } from "@jcp/core";
+import { GUIDE_LEVELS, pcToName, type GuideLevel, type NoteGuide, type NoteRole } from "@jcp/core";
 import { SOUNDS, type SoundId } from "../audio/sounds";
-import { FUNCTION_LIGHT, FUNCTION_WORD } from "../lib/functionColours";
 import { ImprovKeyboard, type KeyboardView } from "./ImprovKeyboard";
 import { prettySymbol } from "./ChartView";
 
@@ -42,8 +41,6 @@ interface Props {
   displayOctave?: number;
   leadSound: SoundId;
   setLeadSound: (s: SoundId) => void;
-  /** What the chord shown is doing in the harmony, when chord symbols are coloured by function. */
-  nowFunction?: HarmonicFunction | null;
   /** Spectate mode: shorter keyboard, settings folded away. */
   compact?: boolean;
   /** Full-page sheet view: show only the chord / melody-note line. */
@@ -57,7 +54,6 @@ export function ImprovPanel({
   settings,
   setSettings,
   guide,
-  nowFunction,
   nextSymbol,
   isCustom,
   onChangeScale,
@@ -79,8 +75,7 @@ export function ImprovPanel({
     <div className={`improv ${compact ? "compact" : ""}`}>
       <div className="improv-head">
         <div className="now-chord">
-          <span className="now-symbol" style={nowFunction ? { color: FUNCTION_LIGHT[nowFunction] } : undefined}>{guide ? prettySymbol(guide.chordSymbol) : "–"}</span>
-          {nowFunction && guide && <span className="now-function" style={{ color: FUNCTION_LIGHT[nowFunction] }}>{FUNCTION_WORD[nowFunction]}</span>}
+          <span className="now-symbol">{guide ? prettySymbol(guide.chordSymbol) : "–"}</span>
           {nextSymbol && !melody && <span className="next-symbol">next {prettySymbol(nextSymbol)}</span>}
           {melody && (
             <span className={`melody-chip role-${melody.role}`} title={`${melody.name}: ${melody.degree} (${ROLE_WORDS[melody.role]})`}>

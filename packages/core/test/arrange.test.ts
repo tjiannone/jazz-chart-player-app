@@ -317,13 +317,13 @@ describe("the drums set up the dominants", () => {
     // D7 held for two bars and then turned minor, and G7 going back up to Dm7: neither resolves, neither is set up.
     expect(extra.some((e) => e.time > 48 && e.time < 64)).toBe(false);
     // The cadence onto the tonic (bar 3) and the one into the B section (bar 9) are the ones the form turns
-    // on: nearly every chorus they get a fill round the kit, played out, and a crash with the bass drum where they land.
+    // on: nearly every chorus they get a fill on the snare, played out, and the bass drum with the ride where they land.
     let filled = 0;
     for (let seed = 1; seed <= 20; seed++) {
       const strokes = added(C, { seed });
       for (const r of [8, 32]) {
-        const lead = strokes.filter((e) => e.time >= r - 2 && e.time < r && ["snare", "tom-hi", "tom-mid", "tom-lo"].includes(e.voice));
-        const lands = strokes.some((e) => e.time === r && e.voice === "crash") && strokes.some((e) => e.time === r && e.voice === "kick" && e.velocity >= 0.8);
+        const lead = strokes.filter((e) => e.time >= r - 2 && e.time < r && e.voice === "snare");
+        const lands = strokes.some((e) => e.time === r && e.voice === "ride") && strokes.some((e) => e.time === r && e.voice === "kick" && e.velocity >= 0.8);
         expect(lead.length > 0).toBe(lands);
         if (!lands) continue;
         filled++;
@@ -352,6 +352,13 @@ describe("the drums set up the dominants", () => {
     }
     expect(marked).toBeGreaterThanOrEqual(8);
     expect(marked).toBeLessThanOrEqual(12);
+  });
+
+  it("keeps to the kit the pattern is played on: no toms, no crash", () => {
+    const allowed = new Set(["ride", "hihat", "kick", "snare", "rim", "brush", "stick"]);
+    for (const feel of FEELS.map((f) => f.id)) {
+      for (const seed of [1, 2, 3]) expect(drumsOf(C, { feel, seed, fills: true }).drums.every((e) => allowed.has(e.voice)), feel).toBe(true);
+    }
   });
 
   it("speaks each pattern's own language, and leaves a click a click", () => {

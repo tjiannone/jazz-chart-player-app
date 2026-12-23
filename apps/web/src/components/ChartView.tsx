@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { barTimeline, slotKey, type Chart, type HarmonicFunction, type ScaleOverrides } from "@jcp/core";
-import { FUNCTION_LIGHT } from "../lib/functionColours";
+import { faceFor, faceStyle, type FunctionFaces } from "../lib/functionFaces";
 
 interface Props {
   chart: Chart;
@@ -8,14 +8,15 @@ interface Props {
   playingBar: number;
   /** Chord the improv keyboard is showing. */
   focusKey: string | null;
-  /** What each chord is doing in the harmony, in chart order, to colour it by; none for plain text. */
+  /** What each chord is doing in the harmony, in chart order, and the typefaces that mark a tonic and a dominant. */
   functions?: (HarmonicFunction | null)[] | null;
+  faces?: FunctionFaces | null;
   overrides: ScaleOverrides;
   onSelect: (barIndex: number, slotIndex: number) => void;
 }
 
 /** The chord chart, four bars per row, with the current bar lit up. */
-export function ChartView({ chart, playingBar, focusKey, functions, overrides, onSelect }: Props) {
+export function ChartView({ chart, playingBar, focusKey, functions, faces, overrides, onSelect }: Props) {
   const root = useRef<HTMLDivElement>(null);
   // Keep the playing bar's row in view inside the scrolling chart area.
   useEffect(() => {
@@ -55,8 +56,8 @@ export function ChartView({ chart, playingBar, focusKey, functions, overrides, o
                     return (
                       <button
                         key={ci}
-                        className={`chord ${focusKey === key ? "focus" : ""} ${role ? "fn" : ""}`}
-                        style={{ flexGrow: c.beats, ...(role ? ({ "--fn": FUNCTION_LIGHT[role] } as React.CSSProperties) : null) }}
+                        className={`chord ${focusKey === key ? "focus" : ""}`}
+                        style={{ flexGrow: c.beats, ...faceStyle(faceFor(faces, role)) }}
                         title={role ?? undefined}
                         onClick={() => onSelect(index, ci)}
                       >

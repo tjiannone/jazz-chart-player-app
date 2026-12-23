@@ -20,7 +20,8 @@ export interface Kit {
   sampledIn: { piano: Tone.InputNode; bass: Tone.InputNode } | null;
   chord(freqs: number[], seconds: number, time: number, velocity: number): void;
   bass(freq: number, seconds: number, time: number, velocity: number): void;
-  drum(voice: DrumVoice, time: number, velocity: number): void;
+  /** `fill`: a stroke of a fill, which should carry over the band; the pattern's own strokes sound as they always have. */
+  drum(voice: DrumVoice, time: number, velocity: number, fill?: boolean): void;
   releaseAll(): void;
   /** Told when playback starts and stops, for background texture such as crackle. */
   running?(on: boolean): void;
@@ -72,8 +73,8 @@ function noiseChannel(own: <T extends Disposable>(n: T) => T, buffer: Tone.ToneA
 // this kit when they are loaded; these synths cover for them until then.
 // ---------------------------------------------------------------------------
 
-/** How much louder than the rest of the kit the fill voices (toms, crash, snare head) are set. */
-const FILL_DB = 6;
+/** How much louder than the rest of the kit the crack of a struck snare is set, for fills. */
+const FILL_DB = 7;
 
 function comboKit(out: KitOut): Kit {
   const { own, dispose } = owner();
@@ -125,37 +126,32 @@ function comboKit(out: KitOut): Kit {
   const brush = own(new Tone.NoiseSynth({ noise: { type: "pink" }, envelope: { attack: 0.03, decay: 0.3, sustain: 0 } })).connect(brushFilter);
   const rim = own(new Tone.MembraneSynth({ pitchDecay: 0.005, octaves: 1.5, envelope: { attack: 0.001, decay: 0.05, sustain: 0 } })).connect(out.drums);
   const stick = own(new Tone.MembraneSynth({ pitchDecay: 0.004, octaves: 1, envelope: { attack: 0.001, decay: 0.04, sustain: 0 } })).connect(out.drums);
-  // For fills, which have to carry over the band (and out of a phone's small speaker): one tom
-  // tuned three ways, high enough to be heard there; a crash to land on; and a drum-head tone
-  // under the snare when it is struck properly, so it is more than a hiss.
+  // For fills, which have to carry over the band (and out of a phone's small speaker): a crack in
+  // the middle of the snare, so it is more than a hiss. Only the strokes of a fill get it; the
+  // pattern's own snare is as it always was. Nothing with a pitch: a note from the drums would
+  // argue with the tune.
   const fill = own(new Tone.Volume(FILL_DB)).connect(out.drums);
-  const tom = own(new Tone.MembraneSynth({ pitchDecay: 0.05, octaves: 2.5, envelope: { attack: 0.001, decay: 0.3, sustain: 0 } })).connect(fill);
-  const head = own(new Tone.MembraneSynth({ pitchDecay: 0.02, octaves: 1.5, envelope: { attack: 0.001, decay: 0.11, sustain: 0 } })).connect(fill);
-  const crash = own(new Tone.NoiseSynth({ noise: { type: "white" }, envelope: { attack: 0.002, decay: 1.4, sustain: 0 } })).connect(
-    own(new Tone.Filter(3500, "highpass")).connect(fill),
+  const crack = own(new Tone.NoiseSynth({ noise: { type: "pink" }, envelope: { attack: 0.001, decay: 0.09, sustain: 0 } })).connect(
+    own(new Tone.Filter({ type: "bandpass", frequency: 1900, Q: 0.7 })).connect(fill),
   );
 
   return {
     sampledIn: { piano: out.piano, bass: out.bass },
     chord: (freqs, seconds, time, v) => piano.triggerAttackRelease(freqs, seconds, time, v),
     bass: (freq, seconds, time, v) => bass.triggerAttackRelease(freq, seconds, time, v),
-    drum(voice, time, v) {
+    drum(voice, time, v, fill) {
       switch (voice) {
         // The cymbals are pitched instruments to Tone: note first, then length.
         case "ride": ride.triggerAttackRelease(340, 0.05, time, v * 0.25); break;
         case "hihat": hat.triggerAttackRelease(250, 0.05, time, v * 0.3); break;
         case "kick": kick.triggerAttackRelease("C1", "8n", time, v); break;
         case "snare":
-          snare.triggerAttackRelease("16n", time, v * 0.6);
-          if (v >= 0.5) head.triggerAttackRelease("G3", 0.1, time, (v - 0.3) * 0.7);
+          snare.triggerAttackRelease("16n", time, v * (fill ? 0.8 : 0.6));
+          if (fill) crack.triggerAttackRelease(0.09, time, v);
           break;
         case "brush": brush.triggerAttackRelease("8n", time, v * 0.7); break;
         case "rim": rim.triggerAttackRelease("E5", "32n", time, v); break;
         case "stick": stick.triggerAttackRelease("G5", "32n", time, v); break;
-        case "tom-hi": tom.triggerAttackRelease("A3", 0.28, time, v * 0.8); break;
-        case "tom-mid": tom.triggerAttackRelease("E3", 0.28, time, v * 0.8); break;
-        case "tom-lo": tom.triggerAttackRelease("B2", 0.28, time, v * 0.8); break;
-        case "crash": crash.triggerAttackRelease(1.3, time, v * 0.55); break;
       }
     },
     releaseAll: () => piano.releaseAll(),
@@ -229,11 +225,6 @@ function chipKit(out: KitOut): Kit {
   const blip = own(
     new Tone.Synth({ oscillator: { type: "square" }, envelope: { attack: 0.001, decay: 0.03, sustain: 0, release: 0.01 } }),
   ).connect(own(new Tone.Volume(-6)).connect(drumOut));
-  // For fills: a triangle-wave tom, and a longer burst of hiss on a channel of its own (so the next cymbal doesn't cut it off).
-  const tom = own(
-    new Tone.MembraneSynth({ oscillator: { type: "square" }, pitchDecay: 0.05, octaves: 2, envelope: { attack: 0.001, decay: 0.15, sustain: 0 } }),
-  ).connect(own(new Tone.Volume(-7)).connect(drumOut));
-  const splash = noiseChannel(own, coarseNoise(2), own(new Tone.Filter(5000, "highpass")).connect(drumOut));
 
   return {
     sampledIn: null,
@@ -251,7 +242,7 @@ function chipKit(out: KitOut): Kit {
       });
     },
     bass: (freq, seconds, time, v) => bass.triggerAttackRelease(freq, seconds, time, v),
-    drum(voice, time, v) {
+    drum(voice, time, v, fill) {
       switch (voice) {
         case "ride": hiss(time, v * 0.5, 0.09); break;
         case "hihat": hiss(time, v * 0.6, 0.035); break;
@@ -260,10 +251,6 @@ function chipKit(out: KitOut): Kit {
         case "brush": hiss(time, v * 0.45, 0.12, 0.02); break;
         case "rim": blip.triggerAttackRelease(1568, 0.03, time, v); break;
         case "stick": blip.triggerAttackRelease(2093, 0.03, time, v); break;
-        case "tom-hi": tom.triggerAttackRelease("A3", 0.15, time, v); break;
-        case "tom-mid": tom.triggerAttackRelease("E3", 0.15, time, v); break;
-        case "tom-lo": tom.triggerAttackRelease("B2", 0.15, time, v); break;
-        case "crash": splash(time, v * 0.5, 0.5); break;
       }
     },
     releaseAll() {
@@ -340,9 +327,6 @@ function lofiKit(out: KitOut): Kit {
   const brushTone = own(new Tone.Filter({ type: "bandpass", frequency: 1800, Q: 0.5 })).connect(drumOut);
   const brush = own(new Tone.NoiseSynth({ noise: { type: "pink" }, envelope: { attack: 0.03, decay: 0.3, sustain: 0 } })).connect(brushTone);
   const click = own(new Tone.MembraneSynth({ pitchDecay: 0.006, octaves: 1.5, envelope: { attack: 0.001, decay: 0.06, sustain: 0 } })).connect(drumOut);
-  // For fills: a soft tom and a wash of cymbal, through the same dull filter as the rest of the kit.
-  const tom = own(new Tone.MembraneSynth({ pitchDecay: 0.07, octaves: 2, envelope: { attack: 0.002, decay: 0.36, sustain: 0 } })).connect(drumOut);
-  const wash = own(new Tone.NoiseSynth({ noise: { type: "white" }, envelope: { attack: 0.005, decay: 1, sustain: 0 } })).connect(hatTone);
 
   const surface = own(new Tone.Player(crackle()));
   surface.loop = true;
@@ -352,7 +336,7 @@ function lofiKit(out: KitOut): Kit {
     sampledIn: { piano: pianoIn, bass: bassIn },
     chord: (freqs, seconds, time, v) => keys.triggerAttackRelease(freqs, seconds, time, v),
     bass: (freq, seconds, time, v) => bass.triggerAttackRelease(freq, seconds, time, v),
-    drum(voice, time, v) {
+    drum(voice, time, v, fill) {
       switch (voice) {
         case "ride": shaker.triggerAttackRelease(0.12, time, v * 0.8); break;
         case "hihat": hat.triggerAttackRelease(0.05, time, v * 0.8); break;
@@ -361,10 +345,6 @@ function lofiKit(out: KitOut): Kit {
         case "brush": brush.triggerAttackRelease(0.3, time, v * 0.7); break;
         case "rim": click.triggerAttackRelease("C5", 0.05, time, v * 0.8); break;
         case "stick": click.triggerAttackRelease("E5", 0.05, time, v * 0.8); break;
-        case "tom-hi": tom.triggerAttackRelease("G3", 0.3, time, v * 0.7); break;
-        case "tom-mid": tom.triggerAttackRelease("D3", 0.3, time, v * 0.7); break;
-        case "tom-lo": tom.triggerAttackRelease("A2", 0.3, time, v * 0.7); break;
-        case "crash": wash.triggerAttackRelease(0.9, time, v * 0.6); break;
       }
     },
     releaseAll() {

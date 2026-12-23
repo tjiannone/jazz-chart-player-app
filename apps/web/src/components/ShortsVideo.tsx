@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Chart, HarmonicFunction, NoteGuide } from "@jcp/core";
 import { engine } from "../audio/engine";
 import { captureSheet, saveFile, SHEET_BOX, StageRenderer, VIDEO, videoFormat, type StageState } from "../lib/stageVideo";
+import type { FunctionFaces } from "../lib/functionFaces";
 import { ROLE_WORDS, type MelodyReadout } from "./ImprovPanel";
 import { Sheet, type NoteContext } from "./Sheet";
 
@@ -13,7 +14,7 @@ interface Props {
   showDegrees: boolean;
   barsPerRow: 2 | 4;
   functions: (HarmonicFunction | null)[] | null;
-  nowFunction: HarmonicFunction | null;
+  faces: FunctionFaces | null;
   guide: NoteGuide | null;
   melody: MelodyReadout | null;
   low: number;
@@ -68,7 +69,6 @@ export function ShortsVideo(p: Props) {
     title: p.title,
     subtitle: p.subtitle,
     guide: p.guide,
-    harmonicFunction: p.nowFunction,
     melody: p.melody ? { ...p.melody, roleWord: ROLE_WORDS[p.melody.role] } : null,
     bar: p.playingBar,
     nowIds: p.nowIds ?? [],
@@ -230,6 +230,7 @@ export function ShortsVideo(p: Props) {
           stageHeight={SHEET_BOX.height}
           onDraw={onSheetDraw}
           functions={p.functions}
+          faces={p.faces}
         />
       </div>
       <canvas ref={canvas} className="shorts-video-canvas" />

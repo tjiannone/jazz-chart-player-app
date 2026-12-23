@@ -12,7 +12,7 @@ import {
   Voice,
 } from "vexflow";
 import { barTimeline, melodyNoteId, parseKey, parsePitch, type Bar, type Chart, type HarmonicFunction, type MelodyNote, type NoteRef, type NoteRole } from "@jcp/core";
-import { FUNCTION_INK } from "../lib/functionColours";
+import { faceFor, type FunctionFaces } from "../lib/functionFaces";
 import { prettySymbol } from "./ChartView";
 
 export interface NoteContext {
@@ -44,8 +44,10 @@ interface Props {
   selected?: NoteRef | null;
   /** A tap on (or near) a note or rest. */
   onNoteTap?: (ref: NoteRef) => void;
-  /** What each chord is doing in the harmony, in chart order, to colour its symbol by; none for plain ink. */
+  /** What each chord is doing in the harmony, in chart order, and the typefaces that mark a tonic and a
+   *  dominant; without them every symbol is set alike. */
   functions?: (HarmonicFunction | null)[] | null;
+  faces?: FunctionFaces | null;
 }
 
 /** Note lengths we can draw directly, longest first: [beats, vexflow duration, dots]. */
@@ -131,6 +133,8 @@ const LABEL_GAP = 5;
 const STAVE_Y = 26;
 export const SHEET_ROW = { chordBaseline: STAVE_Y + 12, staffTop: STAVE_Y + 40, staffBottom: STAVE_Y + 80 };
 const CHORD_BASELINE = SHEET_ROW.chordBaseline;
+/** The size chord symbols are set at (see .sheet-chord). */
+const CHORD_SIZE = 15;
 /** Bar numbers sit in the gap over the clef: under the height of the chord symbols, which start further right. */
 const BAR_NUMBER_BASELINE = STAVE_Y + 21;
 const CHORD_FONT_PX = 15;
@@ -246,7 +250,7 @@ const PAGE_WIDTH_NARROW = 700;
  * ("vf-n<bar>-<note>-<piece>") so `useSheetHighlight` can light them up while
  * playing without redrawing.
  */
-export const Sheet = memo(function Sheet({ chart, contextFor, showDegrees, layout, zoom = 1, barsPerRow = 2, stageHeight = 0, onDraw, selected, onNoteTap, functions }: Props) {
+export const Sheet = memo(function Sheet({ chart, contextFor, showDegrees, layout, zoom = 1, barsPerRow = 2, stageHeight = 0, onDraw, selected, onNoteTap, functions, faces }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const inner = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState({ width: 0 });
@@ -540,10 +544,15 @@ export const Sheet = memo(function Sheet({ chart, contextFor, showDegrees, layou
           const t = document.createElementNS(SVG_NS, "text");
           t.setAttribute("y", String(CHORD_BASELINE)); // just above its own staff, clear of the row above
           t.setAttribute("class", "sheet-chord");
-          // Coloured by what the chord is doing in the harmony. (Set on the element itself, so it
+          // A tonic and a dominant are set in a face of their own. (Set on the element itself, so it
           // outranks the stylesheet and goes with the line when the line is copied for a video.)
-          const role = functions?.[firstChord[barIndex]! + ci];
-          if (role) t.style.fill = FUNCTION_INK[role];
+          const face = faceFor(faces, functions?.[firstChord[barIndex]! + ci]);
+          if (face) {
+            t.style.fontFamily = face.family;
+            t.style.fontWeight = String(face.weight);
+            t.style.fontStyle = face.italic ? "italic" : "normal";
+            t.style.fontSize = `${Math.round(CHORD_SIZE * face.size * 10) / 10}px`;
+          }
           t.textContent = prettySymbol(c.symbol);
           svg.appendChild(t);
           const measured = t.getComputedTextLength?.() ?? 0;
@@ -603,7 +612,7 @@ export const Sheet = memo(function Sheet({ chart, contextFor, showDegrees, layou
     }
     onDraw?.();
     setDrawn((n) => n + 1);
-  }, [chart, box, showDegrees, contextFor, layout, zoom, barsPerRow, stageHeight, onDraw, functions]);
+  }, [chart, box, showDegrees, contextFor, layout, zoom, barsPerRow, stageHeight, onDraw, functions, faces]);
 
   // Mark the note being edited and bring it into view.
   const selectedId = selected ? melodyNoteId(selected.bar, selected.note) : null;

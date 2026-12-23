@@ -73,7 +73,7 @@ export interface ParsedChord {
 
 export type Track = "bass" | "piano" | "drums" | "melody";
 
-export type DrumVoice = "ride" | "hihat" | "kick" | "snare" | "rim" | "brush" | "stick" | "tom-hi" | "tom-mid" | "tom-lo" | "crash";
+export type DrumVoice = "ride" | "hihat" | "kick" | "snare" | "rim" | "brush" | "stick";
 
 export interface NoteEvent {
   track: "bass" | "piano";
@@ -92,6 +92,8 @@ export interface DrumEvent {
   time: number;
   voice: DrumVoice;
   velocity: number;
+  /** Part of a fill setting up a resolution, not of the pattern: meant to be heard over the band. */
+  fill?: true;
 }
 
 export interface MelodyEvent {

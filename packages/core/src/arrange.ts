@@ -940,7 +940,7 @@ function drums(ctx: Ctx, pattern: DrumPattern): DrumEvent[] {
       for (const p of clave) hit(bar.startBeat + p, "rim", 0.5);
     }
   });
-  if (ctx.fills) setUps(ctx, pattern, hit);
+  if (ctx.fills) setUps(ctx, pattern, (time, voice, velocity) => out.push({ track: "drums", time: sw(ctx, time), voice, velocity: clamp(velocity, 0, 1), fill: true }));
   // Where a set-up lands on a stroke the pattern already has, the two are one stroke, the louder.
   const strokes = new Map<string, DrumEvent>();
   for (const e of out) {
@@ -996,8 +996,8 @@ function resolutions(ctx: Ctx): Resolution[] {
 
 /**
  * What a drummer does about a dominant: lean into the end of it and land with the
- * resolution. The cadences the form turns on get a short fill round the kit and a crash
- * where they land, nearly always; the passing ones a stroke or two, most of the time and
+ * resolution. The cadences the form turns on get a short fill on the snare, landing on
+ * the bass drum and the ride, nearly always; the passing ones a stroke or two, most of the time and
  * never two bars running. Time goes on underneath either way: these are added to the
  * pattern, not played instead of it. They are played out, not ghosted: a set-up that
  * can't be heard through the band is no set-up.
@@ -1022,58 +1022,51 @@ function setUps(ctx: Ctx, pattern: DrumPattern, hit: (time: number, voice: DrumV
         // The ride fills in its off-beats through the last bar of the dominant: the time tightens.
         for (let b = Math.max(R - r.room, R - ctx.beatsPerBar); b < R; b++) hit(b + 0.5, "ride", 0.3);
         if (two && shape < 0.35) {
-          // Two beats: the snare, then down the toms in triplets.
-          hit(R - 2, "snare", 0.75);
-          hit(R - 1.5, "snare", 0.7);
-          hit(R - 1, "tom-hi", 0.8);
-          hit(R - 2 / 3, "tom-mid", 0.85);
-          hit(R - 1 / 3, "tom-lo", 0.95);
+          // Two beats on the snare: two strokes, then a triplet growing into the bar line.
+          hit(R - 2, "snare", 0.7);
+          hit(R - 1.5, "snare", 0.65);
+          hit(R - 1, "snare", 0.75);
+          hit(R - 2 / 3, "snare", 0.82);
+          hit(R - 1 / 3, "snare", 0.95);
         } else if (shape < 0.7) {
-          hit(R - 1, "snare", 0.8);
-          hit(R - 2 / 3, "tom-hi", 0.85);
-          hit(R - 1 / 3, "tom-lo", 0.95);
+          hit(R - 1, "snare", 0.75);
+          hit(R - 2 / 3, "snare", 0.82);
+          hit(R - 1 / 3, "snare", 0.95);
         } else {
           if (two) hit(R - 1.5, "snare", 0.7);
           hit(R - 1, "snare", 0.8);
           hit(R - 0.5, "snare", 0.95);
         }
         land("kick", 0.95);
-        land("crash", 0.9);
         land("ride", 0.85);
       } else if (shape < 0.3) {
         hit(R - 0.5, "snare", 0.75);
         land("kick", 0.8);
-        land("crash", 0.45);
       } else if (shape < 0.55) {
-        hit(R - 1, "tom-hi", 0.7);
+        hit(R - 1, "snare", 0.65);
         hit(R - 0.5, "kick", 0.8);
         land("ride", 0.85);
-        land("crash", 0.45);
       } else if (shape < 0.8) {
         hit(R - 1, "snare", 0.65);
         hit(R - 0.5, "snare", 0.8);
         land("kick", 0.8);
-        land("crash", 0.45);
       } else {
-        hit(R - 1, "tom-hi", 0.75);
-        hit(R - 0.5, "tom-lo", 0.85);
+        hit(R - 1, "kick", 0.7);
+        hit(R - 0.5, "snare", 0.82);
         land("kick", 0.8);
-        land("crash", 0.45);
       }
     } else if (idiom === "triplet") {
       if (r.strong) {
-        // A roll in triplets round the kit, growing, over the last beat or two.
-        const round: DrumVoice[] = two && shape < 0.5 ? ["snare", "snare", "tom-hi", "snare", "tom-mid", "tom-lo"] : ["snare", "tom-hi", "tom-lo"];
-        round.forEach((voice, k) => hit(R - (round.length - k) / 3, voice, 0.95 - (round.length - 1 - k) * (round.length === 6 ? 0.06 : 0.1)));
-        if (round.length === 6) hit(R - 1, "kick", 0.7);
+        // A snare roll in triplets, growing, over the last beat or two.
+        const strokes = two && shape < 0.5 ? 6 : 3;
+        for (let k = 0; k < strokes; k++) hit(R - (strokes - k) / 3, "snare", 0.95 - (strokes - 1 - k) * (strokes === 6 ? 0.06 : 0.1));
+        if (strokes === 6) hit(R - 1, "kick", 0.7);
         land("kick", 0.95);
-        land("crash", 0.9);
         land("ride", 0.85);
       } else {
         hit(R - 2 / 3, "snare", 0.7);
-        hit(R - 1 / 3, "tom-lo", 0.82);
+        hit(R - 1 / 3, "snare", 0.82);
         land("kick", 0.8);
-        land("crash", 0.45);
       }
     } else if (idiom === "brush") {
       // A ballad: a sweep or two, no more.
@@ -1086,15 +1079,13 @@ function setUps(ctx: Ctx, pattern: DrumPattern, hit: (time: number, voice: DrumV
       if (r.strong) {
         hit(R - 1, "snare", 0.75);
         hit(R - 0.75, "snare", 0.65);
-        hit(R - 0.5, "tom-hi", 0.85);
-        hit(R - 0.25, "tom-lo", 0.95);
+        hit(R - 0.5, "snare", 0.85);
+        hit(R - 0.25, "snare", 0.95);
         land("kick", 0.95);
-        land("crash", 0.85);
       } else {
         hit(R - 0.5, "snare", 0.7);
         hit(R - 0.25, "snare", 0.8);
         land("kick", 0.8);
-        land("crash", 0.4);
       }
     }
   }

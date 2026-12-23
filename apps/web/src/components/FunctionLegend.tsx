@@ -1,16 +1,12 @@
-import { HARMONIC_FUNCTIONS } from "@jcp/core";
-import { FUNCTION_INK, FUNCTION_LIGHT } from "../lib/functionColours";
+import { faceStyle, type FunctionFaces } from "../lib/functionFaces";
 
-/** What the colours of the chord symbols mean. `paper` shows them as they are on the sheet. */
-export function FunctionLegend({ paper = false, bare = false }: { paper?: boolean; bare?: boolean }) {
+/** How tonic and dominant chords are set, shown in the typefaces themselves. */
+export function FunctionLegend({ faces }: { faces: FunctionFaces }) {
   return (
-    <div className="fn-legend" aria-label="Chord symbol colours">
-      {!bare && <span>Chords:</span>}
-      {HARMONIC_FUNCTIONS.map((f) => (
-        <b key={f.id} className={paper ? "on-paper" : undefined} style={{ color: (paper ? FUNCTION_INK : FUNCTION_LIGHT)[f.id] }}>
-          {f.label.toLowerCase()}
-        </b>
-      ))}
+    <div className="fn-legend" aria-label="How chord symbols are set">
+      <b><span style={faceStyle(faces.tonic)}>tonic</span></b>
+      <b><span style={faceStyle(faces.dominant)}>dominant</span></b>
+      <b>the rest</b>
     </div>
   );
 }
