@@ -1,6 +1,9 @@
 import { useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { DRUM_STYLES, FEELS, getFeel, HARMONY_MODES, type DrumStyle, type FeelId, type HarmonyMode, type Track } from "@jcp/core";
+import {
+  BASS_STYLES, COMP_STYLES, DRUM_STYLES, FEELS, getFeel, HARMONY_MODES,
+  type BassStyle, type CompStyle, type DrumStyle, type FeelId, type HarmonyMode, type Track,
+} from "@jcp/core";
 import type { Part } from "../audio/engine";
 import { SOUNDS, VIBES, type SoundId, type Vibe } from "../audio/sounds";
 
@@ -31,6 +34,11 @@ interface Props {
   backingState: "real" | "loading" | "synth";
   drums: DrumStyle;
   setDrums: (d: DrumStyle) => void;
+  /** What the bass plays and where the piano puts its chords: each follows the feel unless set. */
+  bass: BassStyle;
+  setBass: (b: BassStyle) => void;
+  comping: CompStyle;
+  setComping: (c: CompStyle) => void;
   harmony: HarmonyMode;
   setHarmony: (h: HarmonyMode) => void;
   levels: Record<Part, number>;
@@ -132,6 +140,17 @@ export function Transport(p: Props) {
           </div>
           <div className="transport-row wrap">
             <label className="inline-field">
+              Feel
+              <select value={p.feel} onChange={(e) => p.setFeel(e.target.value as FeelId)}>
+                {FEELS.map((f) => (
+                  <option key={f.id} value={f.id}>{f.label}</option>
+                ))}
+              </select>
+            </label>
+            <span className="hint harmony-hint">{getFeel(p.feel).description}</span>
+          </div>
+          <div className="transport-row wrap">
+            <label className="inline-field">
               Swing
               <input
                 type="range"
@@ -196,7 +215,22 @@ export function Transport(p: Props) {
             </label>
             <span className="hint harmony-hint">{HARMONY_MODES.find((m) => m.id === p.harmony)?.hint}</span>
           </div>
-          <div className="transport-row wrap">
+          {/* Each player can leave the feel and go their own way. */}
+          <div className="transport-row wrap parts">
+            <label className="inline-field">
+              Piano rhythm
+              <select value={p.harmony === "quartal" ? "auto" : p.comping} disabled={p.harmony === "quartal"} onChange={(e) => p.setComping(e.target.value as CompStyle)}>
+                {p.harmony === "quartal" ? <option value="auto">Quartal's own</option> : COMP_STYLES.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
+              </select>
+            </label>
+            <label className="inline-field">
+              Bass
+              <select value={p.bass} onChange={(e) => p.setBass(e.target.value as BassStyle)}>
+                {BASS_STYLES.map((b) => (
+                  <option key={b.id} value={b.id}>{b.label}</option>
+                ))}
+              </select>
+            </label>
             <label className="inline-field">
               Drums
               <select value={p.drums} onChange={(e) => p.setDrums(e.target.value as DrumStyle)}>
@@ -205,6 +239,11 @@ export function Transport(p: Props) {
                 ))}
               </select>
             </label>
+            {(p.comping !== "auto" || p.bass !== "auto" || p.drums !== "auto") && (
+              <button className="link-btn" onClick={() => (p.setComping("auto"), p.setBass("auto"), p.setDrums("auto"))}>all follow the feel</button>
+            )}
+          </div>
+          <div className="transport-row wrap">
             {p.vibe !== "chiptune" && (
               <label className="inline-field">
                 Piano &amp; bass

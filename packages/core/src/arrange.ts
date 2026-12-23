@@ -8,7 +8,7 @@ import type { Bar, BarTiming, Chart, DrumEvent, DrumVoice, MelodyEvent, NoteEven
 import { fullVoicings, GUIDE_ZONE, guideVoicings, type GuideVoicing, type VoicingZone } from "./guideVoicing";
 import { BASS_HIGH, BASS_LOW } from "./voicing";
 
-export type FeelId = "swing" | "two-feel" | "ballad" | "bossa" | "even8";
+export type FeelId = "swing" | "bebop" | "hard-bop" | "charleston" | "four" | "modal" | "two-feel" | "ballad" | "bossa" | "even8";
 
 export interface FeelInfo {
   id: FeelId;
@@ -21,6 +21,41 @@ export interface FeelInfo {
 
 export const FEELS: FeelInfo[] = [
   { id: "swing", label: "Swing", description: "Walking 4 bass, ride cymbal, comping piano", defaultTempo: 160, defaultSwing: 0.64 },
+  {
+    id: "bebop",
+    label: "Bebop",
+    description: "Fast and light: short off-beat stabs, the bass drum dropping bombs (Dizzy Gillespie, Bud Powell)",
+    defaultTempo: 220,
+    defaultSwing: 0.58,
+  },
+  {
+    id: "hard-bop",
+    label: "Hard bop",
+    description: "Heavier, bluesier swing: strong 2 and 4, rim click on 4, riffing piano (Art Blakey, Horace Silver, early Coltrane)",
+    defaultTempo: 160,
+    defaultSwing: 0.66,
+  },
+  {
+    id: "charleston",
+    label: "Charleston",
+    description: "The comping figure to learn first: beat 1 and the 'and' of 2, every bar, over a walking bass",
+    defaultTempo: 150,
+    defaultSwing: 0.64,
+  },
+  {
+    id: "four",
+    label: "Four to the bar",
+    description: "A chord on every beat, leaning on 2 and 4, over a strong walking bass (Oscar Peterson trio, Count Basie)",
+    defaultTempo: 132,
+    defaultSwing: 0.67,
+  },
+  {
+    id: "modal",
+    label: "Modal",
+    description: "Bass pedal and ostinato, rolling triplet drums, hammered piano (Coltrane quartet; try it with the Quartal piano style for McCoy Tyner)",
+    defaultTempo: 200,
+    defaultSwing: 0.66,
+  },
   { id: "two-feel", label: "Two feel", description: "Bass in half notes, light swing", defaultTempo: 130, defaultSwing: 0.64 },
   { id: "ballad", label: "Ballad", description: "Sustained chords, brushes, half-note bass", defaultTempo: 66, defaultSwing: 0.62 },
   { id: "bossa", label: "Bossa", description: "Straight 8ths, clave rim, root-fifth bass", defaultTempo: 140, defaultSwing: 0.5 },
@@ -32,17 +67,53 @@ export function getFeel(id: FeelId): FeelInfo {
 }
 
 /** Which drum pattern to play. "auto" follows the feel. */
-export type DrumStyle = "auto" | "ride" | "brushes" | "hihat" | "bossa" | "backbeat" | "click" | "off";
+export type DrumStyle = "auto" | "ride" | "bebop" | "hard-bop" | "four" | "elvin" | "brushes" | "hihat" | "bossa" | "backbeat" | "click" | "off";
 
 export const DRUM_STYLES: { id: DrumStyle; label: string }[] = [
   { id: "auto", label: "Auto (follows the feel)" },
   { id: "ride", label: "Swing ride cymbal" },
+  { id: "bebop", label: "Bebop (ride, bass-drum bombs)" },
+  { id: "hard-bop", label: "Hard bop (strong 2 & 4, rim on 4)" },
+  { id: "four", label: "Four on the floor, feathered (Basie)" },
+  { id: "elvin", label: "Rolling triplets (Elvin Jones)" },
   { id: "brushes", label: "Brushes" },
   { id: "hihat", label: "Hi-hat on 2 & 4 only" },
   { id: "bossa", label: "Bossa (rim clave)" },
   { id: "backbeat", label: "Backbeat (kick & snare)" },
   { id: "click", label: "Metronome click" },
   { id: "off", label: "No drums" },
+];
+
+/** What the bass plays. "auto" follows the feel. */
+export type BassStyle = "auto" | "walking" | "walking-heavy" | "pedal" | "half" | "root-fifth";
+
+export const BASS_STYLES: { id: BassStyle; label: string }[] = [
+  { id: "auto", label: "Auto (follows the feel)" },
+  { id: "walking", label: "Walking, four to the bar" },
+  { id: "walking-heavy", label: "Walking, heavier" },
+  { id: "pedal", label: "Pedal and ostinato (modal)" },
+  { id: "half", label: "Half notes (two feel)" },
+  { id: "root-fifth", label: "Root and fifth (bossa)" },
+];
+
+/**
+ * Where in the bar the piano puts its chords: the comping rhythm of one of the feels, or
+ * "auto" for the feel being played. (Which notes it plays is the HarmonyMode.)
+ */
+export type CompStyle = "auto" | FeelId;
+
+export const COMP_STYLES: { id: CompStyle; label: string }[] = [
+  { id: "auto", label: "Auto (follows the feel)" },
+  { id: "swing", label: "Swing (varied)" },
+  { id: "bebop", label: "Bebop stabs" },
+  { id: "hard-bop", label: "Hard bop riffs" },
+  { id: "charleston", label: "Charleston" },
+  { id: "four", label: "Four to the bar" },
+  { id: "modal", label: "Modal (hammered)" },
+  { id: "two-feel", label: "Two feel (sparse)" },
+  { id: "ballad", label: "Ballad (sustained)" },
+  { id: "bossa", label: "Bossa" },
+  { id: "even8", label: "Even 8ths" },
 ];
 
 /** How the piano comps. "quartal": stacked fourths over open fifths, in the manner of McCoy Tyner. */
@@ -64,6 +135,10 @@ export interface ArrangeOptions {
   feel: FeelId;
   /** Drum pattern; defaults to the feel's own. */
   drums?: DrumStyle;
+  /** Bass line; defaults to the feel's own. */
+  bass?: BassStyle;
+  /** The piano's comping rhythm; defaults to the feel's own. (Quartal comping keeps its own.) */
+  comping?: CompStyle;
   /** Piano comping approach. */
   harmony?: HarmonyMode;
   /** The tune's key, used to choose the mode quartal voicings move through. */
@@ -159,10 +234,14 @@ export function arrange(chart: Chart, options: ArrangeOptions): Arrangement {
   const ctx: Ctx = { grid, timing: formTiming, beatsPerBar, swing, rng, totalBeats: totalBeats - pickupBeats, lean: options.voicing === "lean", key: options.key ?? null };
   const events: PerformanceEvent[] = [];
   if (grid.length > 0) {
-    events.push(...bassLine(ctx, feel.id));
+    // Each player makes their own choices: changing what one of them plays leaves the others as they were.
+    const seed = options.seed ?? 1;
+    const player = (n: number): Ctx => (n === 0 ? ctx : { ...ctx, rng: mulberry32((seed + n * 0x9e3779b1) >>> 0) });
+    events.push(...bassLine(player(0), feel.id, options.bass ?? "auto"));
     const harmony = options.harmony ?? "standard";
-    events.push(...(harmony === "quartal" ? quartalComp(ctx, options.key) : pianoComp(ctx, feel.id, harmony === "standard" ? null : harmony)));
-    events.push(...drums(ctx, drumPattern(options.drums ?? "auto", feel.id)));
+    const comping = options.comping && options.comping !== "auto" ? options.comping : feel.id;
+    events.push(...(harmony === "quartal" ? quartalComp(player(1), options.key) : pianoComp(player(1), comping, harmony === "standard" ? null : harmony)));
+    events.push(...drums(player(2), drumPattern(options.drums ?? "auto", feel.id)));
     for (const e of events) e.time += pickupBeats;
   }
   events.push(...melodyEvents(ctx, bars, timing, pickupBeats));
@@ -217,17 +296,29 @@ function pickOne<T>(rng: () => number, items: T[]): T {
 
 // --- Bass ---------------------------------------------------------------
 
-function bassLine(ctx: Ctx, feel: FeelId): NoteEvent[] {
-  if (feel === "swing") return walkingBass(ctx);
-  if (feel === "bossa" || feel === "even8") return rootFifthBass(ctx, feel === "bossa" ? 0.7 : 0.8);
-  return halfNoteBass(ctx, feel === "ballad" ? 0.55 : 0.7);
+/** The bass line each feel plays when none is asked for. */
+const BASS_OF_FEEL: Record<FeelId, Exclude<BassStyle, "auto">> = {
+  swing: "walking", bebop: "walking", charleston: "walking",
+  // Hard bop and the four-beat trio sit on a heavier quarter note.
+  "hard-bop": "walking-heavy", four: "walking-heavy",
+  modal: "pedal", "two-feel": "half", ballad: "half", bossa: "root-fifth", even8: "root-fifth",
+};
+
+function bassLine(ctx: Ctx, feel: FeelId, style: BassStyle): NoteEvent[] {
+  switch (style === "auto" ? BASS_OF_FEEL[feel] : style) {
+    case "walking": return walkingBass(ctx);
+    case "walking-heavy": return walkingBass(ctx, 0.07);
+    case "pedal": return pedalBass(ctx);
+    case "root-fifth": return rootFifthBass(ctx, feel === "bossa" ? 0.7 : 0.8);
+    case "half": return halfNoteBass(ctx, feel === "ballad" ? 0.55 : 0.7);
+  }
 }
 
 function chordTones(chord: ParsedChord): number[] {
   return chord.intervals.filter((i) => i < 12).map((i) => mod12(chord.root + i));
 }
 
-function walkingBass(ctx: Ctx): NoteEvent[] {
+function walkingBass(ctx: Ctx, weight = 0): NoteEvent[] {
   const out: NoteEvent[] = [];
   let prev = 40; // E2
   for (let b = 0; b < ctx.grid.length; b++) {
@@ -262,9 +353,64 @@ function walkingBass(ctx: Ctx): NoteEvent[] {
       note = candidates.length ? candidates[Math.floor(ctx.rng() * Math.min(3, candidates.length))]! : prev;
     }
     note = fitBass(note);
-    out.push({ track: "bass", time: b, duration: 0.9, midi: [note], velocity: here.isChange ? 0.85 : 0.75 });
+    out.push({ track: "bass", time: b, duration: 0.9, midi: [note], velocity: (here.isChange ? 0.85 : 0.75) + weight });
     prev = note;
   }
+  return out;
+}
+
+/**
+ * Modal bass: the root held down as a pedal and worked into a figure with its fifth and
+ * octave, instead of a line walking through the changes. The figure turns over every four
+ * bars; a bar with more than one chord gets each root in turn.
+ */
+function pedalBass(ctx: Ctx): NoteEvent[] {
+  const out: NoteEvent[] = [];
+  const note = (time: number, midi: number, duration: number, velocity: number) =>
+    out.push({ track: "bass", time: sw(ctx, time), duration, midi: [fitBass(midi)], velocity });
+  ctx.timing.forEach((bar, barIdx) => {
+    // The chords of this bar and the beat each starts on.
+    const starts: { beat: number; chord: ParsedChord }[] = [];
+    for (let i = 0; i < bar.beats; i++) {
+      const info = beatAt(ctx, bar.startBeat + i);
+      if (info.chord && (i === 0 || info.isChange)) starts.push({ beat: i, chord: info.chord });
+    }
+    if (starts.length === 0) return;
+    const low = (chord: ParsedChord) => fitBass(24 + mod12(chord.bass)); // down in the bottom octave
+    const fifthOf = (chord: ParsedChord) => (chord.intervals.includes(7) ? 7 : chord.intervals.includes(6) ? 6 : chord.intervals.includes(8) ? 8 : 7);
+    const t = bar.startBeat;
+    if (starts.length > 1 || starts[0]!.beat > 0) {
+      starts.forEach((s, k) => {
+        const end = starts[k + 1]?.beat ?? bar.beats;
+        const span = end - s.beat;
+        note(t + s.beat, low(s.chord), Math.min(span, 2) - 0.1, 0.88);
+        if (span >= 2) note(t + end - 0.5, low(s.chord) + fifthOf(s.chord), 0.4, 0.7);
+      });
+      return;
+    }
+    const chord = starts[0]!.chord;
+    const r = low(chord);
+    const f = r + fifthOf(chord);
+    const next = beatAt(ctx, t + bar.beats).chord;
+    // Into a new root: lean on the note just below it. Otherwise back to the fifth.
+    const lead = next && mod12(next.bass) !== mod12(chord.bass) ? low(next) - 1 : f;
+    if (bar.beats === 3) {
+      if (barIdx % 2 === 0) [[0, r, 1.9, 0.9], [2, f, 0.9, 0.75]].forEach(([p, m, d, v]) => note(t + p!, m!, d!, v!));
+      else [[0, r, 0.9, 0.88], [1, f, 0.9, 0.72], [2, lead, 0.9, 0.75]].forEach(([p, m, d, v]) => note(t + p!, m!, d!, v!));
+      return;
+    }
+    if (bar.beats !== 4) {
+      note(t, r, bar.beats - 0.1, 0.88);
+      return;
+    }
+    const figures: [number, number, number, number][][] = [
+      [[0, r, 1.4, 0.9], [1.5, f, 0.45, 0.7], [2, r + 12, 0.9, 0.8], [3, f, 0.9, 0.74]],
+      [[0, r, 1.4, 0.88], [1.5, f, 0.45, 0.7], [2, r, 1.4, 0.82], [3.5, f, 0.45, 0.7]],
+      [[0, r, 0.9, 0.9], [1, r + 12, 0.9, 0.74], [2, f, 1.4, 0.8], [3.5, r + 12, 0.45, 0.7]],
+      [[0, r, 1.9, 0.9], [2, f, 0.9, 0.8], [3, lead, 0.9, 0.76]],
+    ];
+    for (const [p, m, d, v] of figures[barIdx % 4]!) note(t + p, m, d, v);
+  });
   return out;
 }
 
@@ -314,14 +460,15 @@ function rootFifthBass(ctx: Ctx, velocity: number): NoteEvent[] {
     out.push({ track: "bass", time: b, duration: 1.4, midi: [main], velocity });
     prev = main;
     const pickup = unitNote(b + 2);
-    if (pickup !== null) out.push({ track: "bass", time: b + 1.5, duration: 0.45, midi: [pickup], velocity: velocity - 0.1 });
+    if (pickup !== null) out.push({ track: "bass", time: sw(ctx, b + 1.5), duration: 0.45, midi: [pickup], velocity: velocity - 0.1 });
   }
   return out;
 }
 
 // --- Piano --------------------------------------------------------------
 
-type Cell = [position: number, duration: number][];
+/** One bar of comping: where each chord is struck, how long it is held, and how hard beyond the usual. */
+type Cell = [position: number, duration: number, accent?: number][];
 
 const SWING_CELLS_4: Cell[] = [
   [[0, 0.9], [1.5, 0.4]], // Charleston
@@ -339,6 +486,40 @@ const BOSSA_CELLS: Cell[] = [
   [[1, 0.45], [2.5, 0.95]],
 ];
 const EVEN8_CELLS: Cell[] = [[[0, 0.9], [1.5, 0.4], [2.5, 0.9]], [[0, 0.4], [1, 0.4], [2.5, 1]]];
+/** Bebop: little, short and off the beat; a push into the next bar as often as not. */
+const BEBOP_CELLS_4: Cell[] = [
+  [[1.5, 0.3]],
+  [[3.5, 0.3, 0.05]],
+  [[1.5, 0.3], [3.5, 0.3, 0.05]],
+  [[0, 0.3], [2.5, 0.3]],
+  [[0.5, 0.3], [2.5, 0.3]],
+  [[2, 0.3], [3.5, 0.3, 0.05]],
+  [[0, 0.3]],
+  [[0.5, 0.3], [3, 0.3]],
+];
+const BEBOP_CELLS_3: Cell[] = [[[1.5, 0.3]], [[0, 0.3], [2.5, 0.3]], [[2.5, 0.3]], [[0.5, 0.3], [2, 0.3]]];
+/** Hard bop: fuller figures that are set up and then repeated, like a riff. */
+const HARD_BOP_CELLS_4: Cell[] = [
+  [[0, 1.3], [1.5, 0.4]],
+  [[0, 0.4], [1.5, 0.4], [3, 0.9]],
+  [[1.5, 0.4], [2.5, 1.3]],
+  [[0, 0.4], [1, 0.4], [2.5, 1.3]],
+  [[0.5, 0.4], [1.5, 0.4], [3, 0.9]],
+  [[1, 0.4, 0.06], [3, 0.4, 0.06]],
+];
+const HARD_BOP_CELLS_3: Cell[] = [[[0, 0.9], [1.5, 0.4]], [[0, 0.4], [1, 0.4], [2, 0.9]], [[1, 0.4, 0.06], [2, 0.4]]];
+/** The Charleston: a dotted quarter and an eighth. */
+const CHARLESTON: Cell = [[0, 1.35, 0.04], [1.5, 0.45]];
+/** Four to the bar: every beat, short, with the weight on 2 and 4. */
+const FOUR_TO_THE_BAR: Cell = [[0, 0.5], [1, 0.5, 0.12], [2, 0.5], [3, 0.5, 0.12]];
+/** Modal: struck hard and left to ring, across the beat as much as on it. */
+const MODAL_CELLS_4: Cell[] = [
+  [[0, 1.4, 0.08], [1.5, 1.4], [3, 0.9]],
+  [[0, 2.4, 0.08], [2.5, 1.4]],
+  [[0, 0.9, 0.08], [1.5, 0.9], [2.5, 0.9], [3.5, 0.5]],
+  [[0, 1.4, 0.08], [1.5, 0.9], [3.5, 0.5]],
+];
+const MODAL_CELLS_3: Cell[] = [[[0, 1.4, 0.08], [1.5, 1.4]], [[0, 0.9, 0.08], [1, 0.9], [2, 0.9]], [[0, 2.4, 0.08], [2.5, 0.5]]];
 
 /**
  * The chords of the form in order, one entry for each change (a chord repeated in the
@@ -371,10 +552,26 @@ function pianoComp(ctx: Ctx, feel: FeelId, guided: GuideVoicing | null): NoteEve
   const four = ctx.beatsPerBar === 4;
   const three = ctx.beatsPerBar === 3;
 
+  let riff: Cell = [];
+  /** The bar before ended by pushing this bar's first chord: it has been heard, and isn't struck again on 1. */
+  let pushed = false;
+  const lean = feel === "bebop" || feel === "hard-bop" || feel === "modal";
   ctx.timing.forEach((bar, barIdx) => {
     let cell: Cell;
     if (feel === "ballad") {
       cell = []; // filled below: one sustained hit per chord
+    } else if (feel === "bebop") {
+      cell = four ? pickOne(ctx.rng, BEBOP_CELLS_4) : three ? pickOne(ctx.rng, BEBOP_CELLS_3) : [];
+    } else if (feel === "hard-bop") {
+      // A figure is chosen for two bars at a time, and answered with a push at the end of the second.
+      if (barIdx % 2 === 0 || riff.length === 0) riff = four ? pickOne(ctx.rng, HARD_BOP_CELLS_4) : three ? pickOne(ctx.rng, HARD_BOP_CELLS_3) : [];
+      cell = barIdx % 2 === 1 && four && !riff.some(([p]) => p >= 3) ? [...riff, [3.5, 0.4]] : riff;
+    } else if (feel === "charleston") {
+      cell = four || three ? CHARLESTON : [];
+    } else if (feel === "four") {
+      cell = FOUR_TO_THE_BAR;
+    } else if (feel === "modal") {
+      cell = four ? MODAL_CELLS_4[(barIdx + (ctx.rng() < 0.3 ? 1 : 0)) % MODAL_CELLS_4.length]! : three ? MODAL_CELLS_3[barIdx % MODAL_CELLS_3.length]! : [];
     } else if (feel === "swing") {
       cell = four ? pickOne(ctx.rng, SWING_CELLS_4) : three ? pickOne(ctx.rng, SWING_CELLS_3) : [];
     } else if (feel === "two-feel") {
@@ -387,33 +584,37 @@ function pianoComp(ctx: Ctx, feel: FeelId, guided: GuideVoicing | null): NoteEve
     cell = cell.filter(([p]) => p < bar.beats);
 
     // Make sure each chord in the bar is heard at least once.
-    const hits: [number, number][] = [...cell];
+    const hits: Cell = [...cell];
     for (let i = 0; i < bar.beats; i++) {
       const info = beatAt(ctx, bar.startBeat + i);
       if (!info.isChange) continue;
       let span = 1;
       while (i + span < bar.beats && !beatAt(ctx, bar.startBeat + i + span).isChange) span++;
-      const covered = hits.some(([p]) => p >= i - 0.5 && p < i + span - 0.5);
-      if (!covered) hits.push([i, feel === "ballad" ? span - 0.05 : Math.min(span, 2) - 0.1]);
+      const covered = hits.some(([p]) => p >= i - 0.5 && p < i + span - 0.5) || (i === 0 && pushed && lean);
+      // (In bebop even this is a stab; in the four-beat feel the chord is on every beat anyway.)
+      if (!covered) hits.push([i, feel === "ballad" ? span - 0.05 : feel === "bebop" ? 0.35 : Math.min(span, 2) - 0.1]);
     }
     hits.sort((a, b) => a[0] - b[0]);
+    pushed = false;
 
-    for (const [pos, dur] of hits) {
+    for (const [pos, dur, accent = 0] of hits) {
       const abs = bar.startBeat + pos;
       // Off-beat hits just before a chord change anticipate the new chord.
       const ahead = beatAt(ctx, abs + 0.5);
       const isPush = pos % 1 !== 0 && ahead.isChange;
       const info = isPush ? ahead : beatAt(ctx, abs);
       if (!info.chord) continue;
+      if (isPush && pos + 0.5 >= bar.beats) pushed = true;
       const voicing = planned[run.at[gridIndex(isPush ? abs + 0.5 : abs)]!]!;
       // Two or three notes carry less than four: lean on them a little.
-      const base = (feel === "ballad" ? 0.45 : 0.6) + (guided ? Math.max(0, 4 - voicing.length) * 0.04 : 0);
+      const level = feel === "ballad" ? 0.45 : feel === "four" ? 0.5 : feel === "modal" ? 0.7 : feel === "hard-bop" ? 0.64 : 0.6;
+      const base = level + accent + (guided ? Math.max(0, 4 - voicing.length) * 0.04 : 0);
       out.push({
         track: "piano",
         time: sw(ctx, abs),
         duration: dur,
         midi: voicing,
-        velocity: clamp(base + (ctx.rng() - 0.5) * 0.15 + (isPush ? 0.08 : 0), 0.2, 1),
+        velocity: clamp(base + (ctx.rng() - 0.5) * (feel === "four" ? 0.06 : 0.15) + (isPush ? 0.08 : 0), 0.2, 1),
       });
     }
   });
@@ -591,11 +792,16 @@ function melodyEvents(ctx: Ctx, bars: Bar[], timing: BarTiming[], pickupBeats: n
 
 // --- Drums --------------------------------------------------------------
 
-type DrumPattern = "ride" | "ride-two" | "brushes" | "hihat" | "bossa" | "backbeat" | "click" | "off";
+type DrumPattern = "ride" | "ride-two" | "bebop" | "hard-bop" | "four" | "elvin" | "brushes" | "hihat" | "bossa" | "backbeat" | "click" | "off";
 
 function drumPattern(style: DrumStyle, feel: FeelId): DrumPattern {
   if (style !== "auto") return style;
-  return ({ swing: "ride", "two-feel": "ride-two", ballad: "brushes", bossa: "bossa", even8: "backbeat" } as const)[feel];
+  return (
+    {
+      swing: "ride", bebop: "bebop", "hard-bop": "hard-bop", charleston: "ride", four: "four", modal: "elvin",
+      "two-feel": "ride-two", ballad: "brushes", bossa: "bossa", even8: "backbeat",
+    } as const
+  )[feel];
 }
 
 function drums(ctx: Ctx, pattern: DrumPattern): DrumEvent[] {
@@ -618,6 +824,60 @@ function drums(ctx: Ctx, pattern: DrumPattern): DrumEvent[] {
           if (pattern === "ride") hit(t, "kick", 0.15);
           else if (!backbeat) hit(t, "kick", 0.3);
           if (ctx.rng() < 0.08) hit(t + 0.5, "snare", 0.25);
+          break;
+        }
+        case "bebop": {
+          // Light on top: the ride and the hi-hat keep the time, the bass drum is barely felt...
+          hit(t, "ride", backbeat ? 0.55 : 0.45);
+          if (backbeat) hit(t + 0.5, "ride", 0.32);
+          if (backbeat) hit(t, "hihat", 0.5);
+          hit(t, "kick", 0.1);
+          // ...until it drops a bomb on an off-beat, with the snare chattering in between.
+          const r = ctx.rng();
+          if (r < 0.1) hit(t + 0.5, "kick", 0.55);
+          else if (r < 0.26) hit(t + 0.5, "snare", 0.28);
+          else if (r < 0.31) hit(t, "snare", 0.3);
+          break;
+        }
+        case "hard-bop": {
+          // The weight is on 2 and 4: a louder ride and hi-hat there, and a rim click on the last beat.
+          hit(t, "ride", backbeat ? 0.7 : 0.5);
+          if (backbeat) hit(t + 0.5, "ride", 0.4);
+          if (backbeat) hit(t, "hihat", 0.6);
+          else hit(t, "kick", 0.22);
+          const lastBeat = i === bar.beats - 1;
+          if (lastBeat && bar.beats >= 3) hit(t, "rim", 0.45);
+          // Every fourth bar the snare rolls into the next one.
+          if (lastBeat && barIdx % 4 === 3) {
+            hit(t + 1 / 3, "snare", 0.34);
+            hit(t + 2 / 3, "snare", 0.5);
+          } else if (ctx.rng() < 0.07) hit(t + 0.5, "snare", 0.3);
+          break;
+        }
+        case "four": {
+          // Four even beats from everyone: a quiet ride, the bass drum feathered under each one.
+          hit(t, "ride", 0.42);
+          if (backbeat) hit(t + 0.5, "ride", 0.28);
+          if (backbeat) hit(t, "hihat", 0.55);
+          hit(t, "kick", 0.2);
+          break;
+        }
+        case "elvin": {
+          // Triplets under everything: the ride marks each beat and the last third of it,
+          // leaning on the upbeats rather than on 2 and 4.
+          hit(t, "ride", 0.55);
+          hit(t + 2 / 3, "ride", i % 2 === 1 ? 0.42 : 0.3);
+          if (backbeat) hit(t, "hihat", 0.4);
+          // The snare and bass drum roll through the other thirds...
+          const r = ctx.rng();
+          if (r < 0.3) hit(t + 1 / 3, "snare", 0.2 + ctx.rng() * 0.15);
+          if (r > 0.55) hit(t + 2 / 3, "kick", 0.3 + ctx.rng() * 0.2);
+          // ...and in the second half of each four bars an accent falls every beat and a half:
+          // three against the bar's four (or two), running across the bar lines.
+          if (barIdx % 4 >= 2) {
+            if ((t * 2) % 3 === 0) hit(t, "snare", 0.42);
+            if ((t * 2 + 1) % 3 === 0) hit(t + 0.5, "snare", 0.42);
+          }
           break;
         }
         case "brushes": {

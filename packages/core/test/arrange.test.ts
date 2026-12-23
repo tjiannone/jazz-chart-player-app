@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { arrange, EXAMPLE_CHARTS, FEELS, parseChartText, parseChord, voiceChord, voicingPitchClasses, BASS_HIGH, BASS_LOW } from "../src";
+import { arrange, BASS_STYLES, COMP_STYLES, EXAMPLE_CHARTS, FEELS, parseChartText, parseChord, voiceChord, voicingPitchClasses, BASS_HIGH, BASS_LOW, type DrumEvent, type NoteEvent } from "../src";
 
 const blues = parseChartText(EXAMPLE_CHARTS[0]!.text).chart;
 
@@ -78,7 +78,8 @@ describe("quartal comping", () => {
   it("stacks fourths from the chord's mode in the right hand", () => {
     expect(right.length).toBeGreaterThan(6);
     const dDorian = new Set([2, 4, 5, 7, 9, 11, 0]);
-    for (const e of right.filter((e) => e.time < 8)) {
+    // The first two bars are D minor; a stab on the last off-beat of bar 2 already belongs to the E flat minor that follows.
+    for (const e of right.filter((e) => e.time < 7.5)) {
       if (e.track !== "piano") continue;
       expect(e.midi.length).toBeGreaterThanOrEqual(3);
       for (let i = 1; i < e.midi.length; i++) expect([4, 5, 6, 7]).toContain(e.midi[i]! - e.midi[i - 1]!);
@@ -139,5 +140,146 @@ describe("lean comping, for sounds that muddy when stacked", () => {
     expect(Math.min(...lean.flatMap((e) => e.midi))).toBeGreaterThanOrEqual(44); // Ab2: an octave above the full left hand
     expect(Math.max(...lean.map((e) => e.midi.length))).toBeLessThanOrEqual(3);
     expect(Math.min(...piano("full", "quartal").flatMap((e) => e.midi))).toBeLessThan(44);
+  });
+});
+
+describe("feels for particular bands", () => {
+  // Thirty-two bars, one chord to a bar, so each bar shows a feel's pattern whole.
+  const changes = ["Dm7", "G7", "Cmaj7", "A7"];
+  const chart = parseChartText(Array.from({ length: 8 }, () => `| ${changes.join(" | ")} |`).join("\n") + "\n").chart;
+  const play = (options: Partial<Parameters<typeof arrange>[1]> & { feel: Parameters<typeof arrange>[1]["feel"] }) =>
+    arrange(chart, { countInBars: 0, seed: 5, swing: 0.6, ...options }).events;
+  function of(events: ReturnType<typeof play>, track: "drums"): DrumEvent[];
+  function of(events: ReturnType<typeof play>, track: "bass" | "piano"): NoteEvent[];
+  function of(events: ReturnType<typeof play>, track: string): unknown[] {
+    return events.filter((e) => e.track === track);
+  }
+  const inBar = (t: number) => Math.round((t % 4) * 100) / 100;
+  const pc = (m: number) => ((m % 12) + 12) % 12;
+
+  it("lists them, each with a description, ahead of the general-purpose ones", () => {
+    expect(FEELS.map((f) => f.id)).toEqual(["swing", "bebop", "hard-bop", "charleston", "four", "modal", "two-feel", "ballad", "bossa", "even8"]);
+    for (const f of FEELS) expect(f.description.length).toBeGreaterThan(20);
+  });
+
+  it("Charleston: beat 1 and the 'and' of 2, every bar, the first held and the second short", () => {
+    const piano = of(play({ feel: "charleston" }), "piano");
+    expect(piano).toHaveLength(64);
+    expect([...new Set(piano.map((e) => inBar(e.time)))]).toEqual([0, 1.6]); // 1.6: the off-beat, swung
+    expect(piano.filter((e) => inBar(e.time) === 0).every((e) => e.duration > 1.2)).toBe(true);
+    expect(piano.filter((e) => inBar(e.time) !== 0).every((e) => e.duration < 0.5)).toBe(true);
+  });
+
+  it("four to the bar: a short chord on every beat, heavier on 2 and 4", () => {
+    const piano = of(play({ feel: "four" }), "piano");
+    expect(piano).toHaveLength(128);
+    expect(piano.every((e) => Number.isInteger(e.time) && e.duration <= 0.5)).toBe(true);
+    const mean = (beats: number[]) => {
+      const v = piano.filter((e) => beats.includes(e.time % 4)).map((e) => e.velocity);
+      return v.reduce((a, b) => a + b, 0) / v.length;
+    };
+    expect(mean([1, 3]) - mean([0, 2])).toBeGreaterThan(0.08);
+  });
+
+  it("bebop: short stabs, mostly off the beat, and a bass drum that drops bombs", () => {
+    const events = play({ feel: "bebop" });
+    const piano = of(events, "piano");
+    expect(piano.every((e) => e.duration <= 0.4)).toBe(true);
+    const off = piano.filter((e) => !Number.isInteger(e.time)).length;
+    expect(off).toBeGreaterThan(piano.length - off);
+    expect(piano.length).toBeLessThan(64); // fewer than two a bar
+    const kicks = of(events, "drums").filter((e) => e.voice === "kick");
+    const bombs = kicks.filter((e) => e.velocity > 0.5);
+    expect(bombs.length).toBeGreaterThan(3);
+    expect(bombs.every((e) => !Number.isInteger(e.time))).toBe(true);
+    expect(kicks.filter((e) => e.velocity < 0.2).length).toBe(128); // feathered under every beat
+  });
+
+  it("hard bop: a figure stated and repeated, hi-hat on 2 and 4, rim click on 4", () => {
+    const events = play({ feel: "hard-bop" });
+    const piano = of(events, "piano");
+    const figure = (bar: number) => piano.filter((e) => Math.floor(e.time / 4) === bar).map((e) => inBar(e.time));
+    for (let bar = 0; bar < 32; bar += 2) {
+      // The answering bar has the same figure, with at most a push added at its end.
+      const [first, second] = [figure(bar), figure(bar + 1)];
+      expect(second.filter((p) => p < 3.5), `bars ${bar + 1}-${bar + 2}`).toEqual(first.filter((p) => p < 3.5));
+    }
+    const drums = of(events, "drums");
+    expect(drums.filter((e) => e.voice === "rim").map((e) => e.time % 4)).toEqual(new Array(32).fill(3));
+    expect([...new Set(drums.filter((e) => e.voice === "hihat").map((e) => e.time % 4))].sort()).toEqual([1, 3]);
+    // Every fourth bar the snare rolls into the next, in triplets.
+    expect(drums.filter((e) => e.voice === "snare" && Math.abs((e.time % 1) - 2 / 3) < 0.01 && e.velocity >= 0.5)).toHaveLength(8);
+  });
+
+  it("modal: the bass stays on the root and its fifth instead of walking, and the drums roll in triplets", () => {
+    const events = play({ feel: "modal" });
+    const bass = of(events, "bass");
+    const roots = [2, 7, 0, 9];
+    for (let bar = 0; bar < 32; bar++) {
+      const notes = bass.filter((e) => Math.floor(e.time / 4) === bar);
+      const root = roots[bar % 4]!;
+      expect(pc(notes[0]!.midi[0]!), `bar ${bar + 1}`).toBe(root);
+      expect(notes[0]!.time).toBe(bar * 4);
+      // Root, fifth, octave; and on the way to a new root, the note just under it.
+      const lead = (roots[(bar + 1) % 4]! + 11) % 12;
+      for (const n of notes) expect([root, (root + 7) % 12, lead], `bar ${bar + 1}`).toContain(pc(n.midi[0]!));
+    }
+    const walking = of(play({ feel: "swing" }), "bass");
+    expect(new Set(walking.map((e) => pc(e.midi[0]!))).size).toBeGreaterThan(new Set(bass.map((e) => pc(e.midi[0]!))).size);
+    const thirds = of(events, "drums").filter((e) => [1 / 3, 2 / 3].some((f) => Math.abs((e.time % 1) - f) < 0.01));
+    expect(thirds.length).toBeGreaterThan(128); // the ride alone plays the last third of every beat
+  });
+
+  it("works in three as well", () => {
+    const waltz = parseChartText("time: 3/4\n| Dm7 | Dm7 | G7 | Cmaj7 |\n| Dm7 | G7 | Cmaj7 | A7 |\n").chart;
+    for (const feel of ["bebop", "hard-bop", "charleston", "four", "modal"] as const) {
+      const a = arrange(waltz, { feel, countInBars: 0, seed: 2 });
+      for (const track of ["bass", "piano", "drums"] as const) expect(a.events.some((e) => e.track === track), `${feel} ${track}`).toBe(true);
+      expect(a.events.every((e) => e.time >= 0 && e.time < a.totalBeats + 1e-6), feel).toBe(true);
+      for (const e of a.events) if (e.track === "bass") expect(e.midi[0]!).toBeGreaterThanOrEqual(BASS_LOW), expect(e.midi[0]!).toBeLessThanOrEqual(BASS_HIGH);
+    }
+  });
+});
+
+describe("a style of their own for each player", () => {
+  const chart = parseChartText(Array.from({ length: 4 }, () => "| Dm7 | G7 | Cmaj7 | A7 |").join("\n") + "\n").chart;
+  const play = (options: Partial<Parameters<typeof arrange>[1]>) => arrange(chart, { feel: "swing", countInBars: 0, seed: 9, swing: 0.62, ...options }).events;
+  const track = (events: ReturnType<typeof play>, name: string) => events.filter((e) => e.track === name);
+  const rhythm = (events: ReturnType<typeof play>) => track(events, "piano").map((e) => [e.time, "duration" in e ? e.duration : 0]);
+
+  it("offers the choices, each starting with following the feel", () => {
+    expect(BASS_STYLES.map((b) => b.id)).toEqual(["auto", "walking", "walking-heavy", "pedal", "half", "root-fifth"]);
+    expect(COMP_STYLES.map((c) => c.id)).toEqual(["auto", ...FEELS.map((f) => f.id).sort((a, b) => COMP_STYLES.findIndex((c) => c.id === a) - COMP_STYLES.findIndex((c) => c.id === b))]);
+    expect(DRUM_STYLES[0]!.id).toBe("auto");
+    for (const id of ["bebop", "hard-bop", "four", "elvin"]) expect(DRUM_STYLES.map((d) => d.id)).toContain(id);
+  });
+
+  it("gives one player another feel's part and leaves the other two exactly as they were", () => {
+    const swing = play({});
+    const modal = play({ feel: "modal" });
+    const charleston = play({ feel: "charleston" });
+
+    const pedal = play({ bass: "pedal" });
+    expect(track(pedal, "bass")).toEqual(track(modal, "bass"));
+    expect(track(pedal, "piano")).toEqual(track(swing, "piano"));
+    expect(track(pedal, "drums")).toEqual(track(swing, "drums"));
+
+    const comp = play({ comping: "charleston" });
+    expect(rhythm(comp)).toEqual(rhythm(charleston));
+    expect(track(comp, "bass")).toEqual(track(swing, "bass"));
+    expect(track(comp, "drums")).toEqual(track(swing, "drums"));
+
+    const elvin = play({ drums: "elvin" });
+    expect(track(elvin, "drums")).toEqual(track(modal, "drums"));
+    expect(track(elvin, "bass")).toEqual(track(swing, "bass"));
+    expect(track(elvin, "piano")).toEqual(track(swing, "piano"));
+  });
+
+  it("'auto' is the feel's own part, and all three can be set at once", () => {
+    expect(play({ bass: "auto", comping: "auto", drums: "auto" })).toEqual(play({}));
+    const mixed = play({ feel: "bebop", bass: "pedal", comping: "four", drums: "hard-bop" });
+    expect(track(mixed, "bass")).toEqual(track(play({ feel: "modal" }), "bass"));
+    expect(rhythm(mixed)).toEqual(rhythm(play({ feel: "four" })));
+    expect(track(mixed, "drums")).toEqual(track(play({ feel: "hard-bop" }), "drums"));
   });
 });

@@ -30,7 +30,7 @@ interface Runtime {
  * written into whatever tune happened to be open on another.
  */
 const FOLLOWS = new Set([
-  "levels", "mute", "vibe", "warble", "vibeSounds", "harmony", "drums", "backing", "leadSound", "melodySound",
+  "levels", "mute", "vibe", "warble", "vibeSounds", "harmony", "drums", "bassStyle", "comping", "backing", "leadSound", "melodySound",
   "showDegrees", "swing", "countIn", "shortsView", "sheetLayout", "pageKeys", "sheetZoom", "improv", "mode",
   "currentTune",
 ]);
