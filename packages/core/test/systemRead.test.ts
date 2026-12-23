@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { barTimeline, buildChartFromLines, chartToText, expandRepeats, keyNameFor, mulberry32, pairNotes, parseChartText, parseChord, parsePosition, pickupBeatsOf, type Chart, type MeasuredLine } from "../src";
+import { barTimeline, buildChartFromLines, chartToText, expandRepeats, keyNameFor, mulberry32, pairNotes, parseChartText, parseChord, parsePosition, pickupBeatsOf, systemReadPrompt, type Chart, type MeasuredLine } from "../src";
 
 import linesA from "./fixtures/lines-1-4.json";
 import linesB from "./fixtures/lines-5-7.json";
@@ -291,5 +291,57 @@ describe("what the page settles when the reading is unsure", () => {
     const r = buildChartFromLines([reply], { measured });
     expect(melodyOf(r)).toEqual(["B4:2 D5:2"]);
     expect(r.uncertainties.join(" ")).toMatch(/a note's length doesn't match its notehead/);
+  });
+});
+
+describe("a tune on several pages", () => {
+  // The same seven lines, as if lines 1-4 were on one page and lines 5-7 on the next, each
+  // page read in two requests: what the app does when two pictures are given.
+  type Reply = { key_signature: unknown; time_signature: unknown; lines: typeof linesA.lines; uncertain: string[] };
+  const slice = (reply: Reply, from: number, to: number, first: boolean) => ({
+    ...reply,
+    key_signature: first ? reply.key_signature : null,
+    time_signature: first ? reply.time_signature : null,
+    lines: reply.lines.slice(from, to),
+    uncertain: first ? reply.uncertain : [],
+  });
+  const replies = [slice(linesA, 0, 2, true), slice(linesA, 2, 4, false), slice(linesB, 0, 2, true), slice(linesB, 2, 3, false)];
+  const paged = { measured, linesPerReply: [2, 2, 2, 1], linesPerPage: [4, 3] };
+
+  it("reads as one tune, the same as from a single page", () => {
+    const one = buildChartFromLines([linesA, linesB], { measured, linesPerReply: [4, 3] });
+    const two = buildChartFromLines(replies, paged);
+    expect(pitchesIn(two.chart)).toEqual(pitchesIn(one.chart));
+    expect(chordsIn(two.chart)).toEqual(chordsIn(one.chart));
+    expect(two.chart.key).toBe(one.chart.key);
+    expect(two.chart.timeSignature).toEqual(one.chart.timeSignature);
+    expect(pickupBeatsOf(two.chart)).toBe(pickupBeatsOf(one.chart));
+    expect(two.barsWithMelody).toBe(one.barsWithMelody);
+  });
+
+  it("names a line by its page in what it asks you to check", () => {
+    // Line 6 of the tune is line 2 of page 2: drop one of its notes from the reply, so there is something to report.
+    const broken = JSON.parse(JSON.stringify(replies)) as typeof replies;
+    const bar = broken[2]!.lines[1]!.bars.find((b) => b.notes.filter((n) => n.pos !== "rest").length > 2)!;
+    bar.notes.splice(bar.notes.findIndex((n) => n.pos !== "rest"), 1);
+    const paged2 = buildChartFromLines(broken, paged).uncertainties.join("\n");
+    const flat = buildChartFromLines(broken, { measured, linesPerReply: [2, 2, 2, 1] }).uncertainties.join("\n");
+    expect(paged2).toMatch(/Page 2, line 2, bar \d/);
+    expect(paged2).not.toMatch(/Line 6/);
+    expect(flat).toMatch(/Line 6, bar \d/);
+  });
+
+  it("tells the reader which page it is looking at, and that a later page is not the start", () => {
+    const first = systemReadPrompt(2, { hasHeader: true, firstLine: 1, page: { number: 1, of: 3 } });
+    const later = systemReadPrompt(3, { hasHeader: false, firstLine: 4, page: { number: 2, of: 3 } });
+    const single = systemReadPrompt(3, { hasHeader: false, firstLine: 4, page: { number: 1, of: 1 } });
+    expect(first).toContain("(lines 1 to 2 of page 1 of 3)");
+    expect(first).not.toContain("began on an earlier page");
+    expect(later).toContain("(lines 4 to 6 of page 2 of 3)");
+    expect(later).toContain("began on an earlier page");
+    expect(later).toContain("naming the page, line and bar");
+    expect(single).toContain("(lines 4 to 6 of the page)");
+    expect(single).toBe(systemReadPrompt(3, { hasHeader: false, firstLine: 4 }));
+    expect(systemReadPrompt(1, { hasHeader: false, firstLine: 3, page: { number: 2, of: 2 } })).toContain("(line 3 of page 2 of 2)");
   });
 });

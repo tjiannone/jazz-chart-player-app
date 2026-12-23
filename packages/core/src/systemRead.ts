@@ -119,10 +119,20 @@ export function keyNameFor(sig: KeySignature, finalChord: string | undefined): s
 }
 
 /** The prompt for one request. `lineCount` close-ups follow, optionally after a header image. */
-export function systemReadPrompt(lineCount: number, opts: { hasHeader: boolean; firstLine: number }): string {
+export function systemReadPrompt(
+  lineCount: number,
+  opts: { hasHeader: boolean; firstLine: number; /** Which page of how many, for a tune on several pages. */ page?: { number: number; of: number } },
+): string {
+  const several = opts.page && opts.page.of > 1 ? opts.page : null;
+  const lines = `lines ${opts.firstLine} to ${opts.firstLine + lineCount - 1}`;
+  const where = several ? ` (${lineCount === 1 ? `line ${opts.firstLine}` : lines} of page ${several.number} of ${several.of})` : opts.firstLine > 1 ? ` (${lines} of the page)` : "";
+  const continues =
+    several && several.number > 1
+      ? " This page carries on a tune that began on an earlier page: its first bar is an ordinary full bar, not a pickup, and the time signature is not written again."
+      : "";
   return `You are transcribing a jazz lead sheet, one line of music at a time.
 
-${opts.hasHeader ? "The first image is the top of the page (title, composer): take the title and composer from it; it has no music to transcribe. " : ""}The ${opts.hasHeader ? "other " : ""}${lineCount} image${lineCount === 1 ? " is" : "s are"} close-up${lineCount === 1 ? "" : "s"} of ${lineCount === 1 ? "one line" : "consecutive lines"} of the sheet, in reading order${opts.firstLine > 1 ? ` (lines ${opts.firstLine} to ${opts.firstLine + lineCount - 1} of the page)` : ""}. A long line has been cut in two at a bar line and the halves stacked: read the TOP half first, then the BOTTOM half, which continues it. Chord symbols belong to the staff BELOW them. Writing cut off at the very top or bottom edge of a picture belongs to a neighbouring line: ignore it.
+${opts.hasHeader ? "The first image is the top of the page (title, composer): take the title and composer from it; it has no music to transcribe. " : ""}The ${opts.hasHeader ? "other " : ""}${lineCount} image${lineCount === 1 ? " is" : "s are"} close-up${lineCount === 1 ? "" : "s"} of ${lineCount === 1 ? "one line" : "consecutive lines"} of the sheet, in reading order${where}.${continues} A long line has been cut in two at a bar line and the halves stacked: read the TOP half first, then the BOTTOM half, which continues it. Chord symbols belong to the staff BELOW them. Writing cut off at the very top or bottom edge of a picture belongs to a neighbouring line: ignore it.
 
 The five staff lines have been coloured, from the bottom: RED, ORANGE, GREEN, BLUE, PURPLE (top).
 
@@ -165,7 +175,7 @@ Reply with only a JSON object:
                   "notes": [ { "pos": string, "acc": string, "beats": number, "tie": boolean } ],
                   "bar_end": string } ] }
   ],
-  "uncertain": string[]   // short notes about a chord symbol, rhythm or accidental you could not read confidently, naming the line and bar
+  "uncertain": string[]   // short notes about a chord symbol, rhythm or accidental you could not read confidently, naming the ${several ? "page, " : ""}line and bar
 }`;
 }
 
@@ -204,6 +214,22 @@ export interface BuildOptions {
   measured?: (MeasuredLine | undefined)[];
   /** How many lines each reply was sent, so line numbers stay right if a reply returns too few or too many. */
   linesPerReply?: number[];
+  /** For a tune on several pages: how many lines each page has, so that messages can say "Page 2, line 3". */
+  linesPerPage?: number[];
+}
+
+/** How a line is named in messages: by its number, and by its page where there are several. */
+function lineNamer(linesPerPage: number[] | undefined): (line: number) => string {
+  const pages = (linesPerPage ?? []).filter((n) => n > 0);
+  if (pages.length < 2) return (line) => `Line ${line + 1}`;
+  return (line) => {
+    let left = line;
+    for (const [page, count] of pages.entries()) {
+      if (left < count) return `Page ${page + 1}, line ${left + 1}`;
+      left -= count;
+    }
+    return `Line ${line + 1}`;
+  };
 }
 
 /**
@@ -303,6 +329,7 @@ export function pairNotes(
 
 export function buildChartFromLines(replies: unknown[], options: BuildOptions = {}): LeadSheetReadResult & { barsWithMelody: number } {
   const uncertainties: string[] = [];
+  const named = lineNamer(options.linesPerPage);
   let title: string | undefined;
   let composer: string | undefined;
   let sig: KeySignature | null = null;
@@ -358,7 +385,7 @@ export function buildChartFromLines(replies: unknown[], options: BuildOptions = 
         const signs = Number(bo.acc_count) || 0;
         const assigned = notes.filter((n) => n.acc === "flat" || n.acc === "sharp" || n.acc === "natural").length;
         if (signs > assigned) {
-          uncertainties.push(`Line ${lineNo}, bar ${barInLine + 1}: an accidental sign may not have been attached to its note; check that bar.`);
+          uncertainties.push(`${named(lineNo - 1)}, bar ${barInLine + 1}: an accidental sign may not have been attached to its note; check that bar.`);
         }
         const end = String(bo.bar_end ?? "single").toLowerCase();
         const ending = Number(bo.ending);
@@ -427,13 +454,13 @@ export function buildChartFromLines(replies: unknown[], options: BuildOptions = 
       }
       return count ? sum / count : 0;
     };
-    const wholeLine: Pairing = [pair(`Line ${line + 1}`, bars.flatMap(pitched), heads, m.hasClef)];
+    const wholeLine: Pairing = [pair(named(line), bars.flatMap(pitched), heads, m.hasClef)];
     let chosen = wholeLine;
     if (barLines.length + 1 === bars.length) {
       // The bar lines agree with the bars that were read: pair bar by bar, unless that fits
       // clearly worse than pairing the line as a whole (a sign the bar lines were misjudged).
       const byBar: Pairing = bars.map((bar, k) =>
-        pair(`Line ${line + 1}, bar ${k + 1}`, pitched(bar), heads.filter((h) => barLines.filter((x) => x < h.x).length === k), k === 0 && m.hasClef),
+        pair(`${named(line)}, bar ${k + 1}`, pitched(bar), heads.filter((h) => barLines.filter((x) => x < h.x).length === k), k === 0 && m.hasClef),
       );
       if (disagreement(byBar) <= disagreement(wholeLine) + 0.5) chosen = byBar;
     }
@@ -499,7 +526,7 @@ export function buildChartFromLines(replies: unknown[], options: BuildOptions = 
     for (const rb of raw) {
       const odd = rb.notes.filter((n) => n.pos === "note" && n.seen && n.beats >= 2 - 0.01 !== n.seen.hollow);
       if (odd.length === 0) continue;
-      const where = `Line ${rb.line + 1}, bar ${rb.barInLine + 1}`;
+      const where = `${named(rb.line)}, bar ${rb.barInLine + 1}`;
       const total = rb.notes.reduce((a, n) => a + n.beats, 0);
       const choices = odd.map((n) =>
         n.seen!.hollow ? (n.beats === 1 ? [2] : n.beats === 1.5 ? [3] : [2, 3, 4]) : n.beats === 3 ? [1.5, 0.75] : n.beats === 4 ? [1, 1.5, 0.5] : [1, 0.5],
@@ -538,7 +565,7 @@ export function buildChartFromLines(replies: unknown[], options: BuildOptions = 
     const inBar = new Map<string, string>(); // "B4" -> accidental set earlier in this bar
     let melody: MelodyNote[] = rb.notes.map((n, k) => {
       if (n.step === null) {
-        if (n.pos === "note") uncertainties.push(`Line ${rb.line + 1}, bar ${rb.barInLine + 1}: a note couldn't be placed and became a rest.`);
+        if (n.pos === "note") uncertainties.push(`${named(rb.line)}, bar ${rb.barInLine + 1}: a note couldn't be placed and became a rest.`);
         tiedPitch = null;
         return { pitch: null, beats: n.beats };
       }

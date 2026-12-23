@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyMelodyReply, barListForPrompt, chartToText, leadSheetChordPrompt, leadSheetMelodyPrompt, normalizeLeadSheet, parseChartText, tidyChordSymbol } from "../src";
+import { applyMelodyReply, barListForPrompt, chartToText, continuationNote, joinPages, leadSheetChordPrompt, leadSheetMelodyPrompt, normalizeLeadSheet, parseChartText, pickupBeatsOf, tidyChordSymbol } from "../src";
 
 describe("lead sheet reading", () => {
   it("tidies chord spellings models produce", () => {
@@ -90,5 +90,48 @@ describe("lead sheet reading", () => {
     expect(leadSheetChordPrompt(3)).toMatch(/other 3 images/);
     expect(leadSheetChordPrompt(1)).not.toMatch(/strips/);
     expect(leadSheetMelodyPrompt(2, chart)).toMatch(/2: Bbmaj7/);
+  });
+});
+
+describe("a tune read whole page by whole page", () => {
+  const page = (text: string, uncertainties: string[] = [], unknownSymbols: string[] = []) => ({ chart: parseChartText(text).chart, uncertainties, unknownSymbols });
+
+  it("joins the pages into one chart, under the first page's title, key and time", () => {
+    const joined = joinPages([
+      page("title: Long Tune\nkey: F\ntime: 3/4\npickup: 1\n| N.C. |\nm| C4:1 |\n[A]\n| Fmaj7 | Gm7 |\nm| A4:3 | Bb4:3 |\n", ["bar 2 is faint"]),
+      page("title: Long Tune (2)\ntime: 3/4\n| C7 | Fmaj7 |\nm| E4:3 | F4:3 |\n[B]\n| Dm7 | G7 |\n", ["the last chord is smudged"], ["G7%"]),
+    ]);
+    const c = joined.chart;
+    expect([c.title, c.key, c.timeSignature]).toEqual(["Long Tune", "F", { beats: 3, unit: 4 }]);
+    // Page 2 opens without a label: its first bars carry on section A. Its own section B follows.
+    expect(c.sections.map((s) => [s.label, s.bars.length])).toEqual([[undefined, 1], ["A", 4], ["B", 2]]);
+    expect(c.sections[1]!.bars.map((b) => b.chords[0]!.symbol)).toEqual(["Fmaj7", "Gm7", "C7", "Fmaj7"]);
+    expect(c.sections[1]!.bars[2]!.melody?.[0]?.pitch).toBe("E4");
+    expect(pickupBeatsOf(c)).toBe(1);
+    expect(joined.uncertainties).toEqual(["Page 1: bar 2 is faint", "Page 2: the last chord is smudged"]);
+    expect(joined.unknownSymbols).toEqual(["G7%"]);
+    // It is a chart like any other: it survives being written out and read back.
+    expect(parseChartText(chartToText(c)).chart.sections.flatMap((s) => s.bars)).toHaveLength(7);
+  });
+
+  it("does not let a later page start with a pickup, and leaves a single page alone", () => {
+    const first = page("| Cmaj7 | Dm7 |\n");
+    const second = page("pickup: 2\n| N.C. |\nm| G4:2 |\n| G7 | Cmaj7 |\n");
+    const bars = joinPages([first, second]).chart.sections.flatMap((s) => s.bars);
+    expect(bars).toHaveLength(5);
+    expect(bars.some((b) => b.pickup)).toBe(false);
+    expect(joinPages([second])).toBe(second);
+    // A page nothing was read from (a blank scan) doesn't count as a page of the tune.
+    expect(joinPages([first, page("")]).chart.sections.flatMap((s) => s.bars)).toHaveLength(2);
+  });
+
+  it("tells the reader of a later page what it cannot see there", () => {
+    expect(continuationNote(undefined)).toBe("");
+    expect(continuationNote({ page: 1, of: 2, timeSignature: { beats: 4, unit: 4 } })).toBe("");
+    const note = continuationNote({ page: 2, of: 3, timeSignature: { beats: 3, unit: 4 }, key: "Eb" });
+    expect(note).toContain("page 2 of 3");
+    expect(note).toContain("3/4 time, key of Eb");
+    expect(leadSheetChordPrompt(1, { page: 2, of: 3, timeSignature: { beats: 3, unit: 4 } })).toContain("page 2 of 3");
+    expect(leadSheetChordPrompt(1)).not.toContain("of one tune");
   });
 });

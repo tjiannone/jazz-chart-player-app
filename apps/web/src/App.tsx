@@ -220,10 +220,14 @@ export default function App() {
 
   /** Charts read from an image arrive in two steps: chords first, then the same chart with melody. */
   const importedText = useRef<string | null>(null);
+  /** The tune the last read made, and the tune open now (for callbacks that outlive a render). */
+  const importedId = useRef<string | null>(null);
+  const currentIdRef = useRef<string | null>(null);
   const textRef = useRef(text);
   textRef.current = text;
+  currentIdRef.current = currentId;
   const importChart = useCallback(
-    (t: string, stage: "chords" | "melody"): boolean => {
+    (t: string, stage: "chords" | "melody", sameSheet = false): boolean => {
       if (stage === "melody" && textRef.current !== importedText.current) return false; // edited meanwhile
       importedText.current = t;
       setText(t);
@@ -231,8 +235,11 @@ export default function App() {
         setSelected({ bar: 0, slot: 0 });
         setNoteSel(null);
         // A tune read from a sheet goes straight into the library, so it never has to be read twice.
-        const id = newTuneId();
-        library.save({ id, title: parseChartText(t).chart.title ?? "Untitled chart", text: t, updated: Date.now() });
+        // Read again (with a page added, say) while that tune is still the one open, it is replaced.
+        const before = sameSheet && importedId.current === currentIdRef.current ? library.get(importedId.current) : undefined;
+        const id = before?.id ?? newTuneId();
+        library.save({ ...before, id, title: parseChartText(t).chart.title ?? "Untitled chart", text: t, updated: Date.now() });
+        importedId.current = id;
         setCurrentId(id);
       }
       return true;

@@ -3,6 +3,7 @@ import Anthropic, { CredentialsError } from "@anthropic-ai/sdk";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import type { PageContext } from "@jcp/core";
 import { readLeadSheet, ReadError, type ImageMediaType } from "./readLeadSheet";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -19,7 +20,7 @@ app.get("/api/health", (_req, res) => {
 });
 
 app.post("/api/read-chart", async (req, res) => {
-  const body = (req.body ?? {}) as { image?: string; images?: string[]; mediaType?: string };
+  const body = (req.body ?? {}) as { image?: string; images?: string[]; mediaType?: string; context?: unknown };
   const mediaType = body.mediaType;
   const images = (Array.isArray(body.images) ? body.images : [body.image])
     .filter((i): i is string => typeof i === "string" && i.length > 0)
@@ -33,7 +34,7 @@ app.post("/api/read-chart", async (req, res) => {
     return;
   }
   try {
-    const result = await readLeadSheet(images, mediaType as ImageMediaType);
+    const result = await readLeadSheet(images, mediaType as ImageMediaType, pageContext(body.context));
     res.json(result);
   } catch (err) {
     if (err instanceof ReadError) {
@@ -51,6 +52,19 @@ app.post("/api/read-chart", async (req, res) => {
     }
   }
 });
+
+/** What the client says about a later page of a tune, checked: only plain numbers and a short key name get into the prompt. */
+function pageContext(raw: unknown): PageContext | undefined {
+  const c = (raw && typeof raw === "object" ? raw : {}) as { page?: unknown; of?: unknown; timeSignature?: { beats?: unknown; unit?: unknown }; key?: unknown };
+  const page = Number(c.page);
+  const of = Number(c.of);
+  const beats = Number(c.timeSignature?.beats);
+  const unit = Number(c.timeSignature?.unit);
+  if (!Number.isInteger(page) || !Number.isInteger(of) || page < 2 || page > of || of > 20) return undefined;
+  if (!Number.isInteger(beats) || beats < 1 || beats > 12 || ![2, 4, 8].includes(unit)) return undefined;
+  const key = typeof c.key === "string" && /^[A-G][b#]?m?$/.test(c.key) ? c.key : undefined;
+  return { page, of, timeSignature: { beats, unit }, key };
+}
 
 // In production, serve the built web app from the same origin.
 const webDist = path.resolve(here, "../../web/dist");

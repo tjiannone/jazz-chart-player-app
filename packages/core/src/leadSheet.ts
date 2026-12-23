@@ -1,7 +1,7 @@
 import { barTimeline, distribute, pickupBeatsOf } from "./chart";
 import { isNoChord, parseChord } from "./chord";
 import { parsePitch, snapBeats } from "./melody";
-import type { Bar, Chart, MelodyNote } from "./types";
+import type { Bar, Chart, MelodyNote, Section, TimeSignature } from "./types";
 
 /**
  * Shared pieces for reading a lead-sheet image with Claude. The server (API key)
@@ -37,9 +37,25 @@ function imagesNote(stripCount: number): string {
   return `The images show one lead sheet (a fake-book / Real Book style chart, handwritten or printed, or an app screenshot). The first image is the whole page, small: use it only for the overall layout, title and form. The other ${stripCount} images are the same page cut into strips from top to bottom at full resolution: read every symbol from the strips. Neighbouring strips overlap a little, so a staff line that is at the bottom of one strip and at the top of the next is the same line: transcribe it once.`;
 }
 
+/** What a later page of a tune needs to be told: it is read on its own, but it is not the start. */
+export interface PageContext {
+  /** This page's number and how many there are. */
+  page: number;
+  of: number;
+  timeSignature: TimeSignature;
+  key?: string;
+}
+
+/** A sentence or two for the reader of page 2 onward. Empty for the first page. */
+export function continuationNote(context: PageContext | undefined): string {
+  if (!context || context.page <= 1) return "";
+  return `This is page ${context.page} of ${context.of} of one tune; the pages before it have already been read. The tune is in ${context.timeSignature.beats}/${context.timeSignature.unit} time${context.key ? `, key of ${context.key}` : ""}: the time signature is usually not written again on this page. Its first bar is an ordinary full bar, not a pickup (pickup_beats is 0). Ignore a title or page number at the top.`;
+}
+
 /** Pass 1: chords and form. `stripCount` is the number of full-resolution strips sent after the overview. */
-export function leadSheetChordPrompt(stripCount: number): string {
-  return `${imagesNote(stripCount)}
+export function leadSheetChordPrompt(stripCount: number, context?: PageContext): string {
+  const note = continuationNote(context);
+  return `${imagesNote(stripCount)}${note ? `\n\n${note}` : ""}
 
 Transcribe its chord changes.
 
@@ -95,6 +111,44 @@ Reply with only a JSON object with these fields in this order:
   "bars": [ { "bar": number, "melody": [ { "pitch": string | null, "beats": number, "tie": boolean } ] } ],
   "uncertainties": string[]
 }`;
+}
+
+/**
+ * One tune from the readings of its pages, in order. The title, key and time signature
+ * are the first page's. A later page that opens without a section label of its own
+ * carries on the section the page before it ended in; a pickup can only be the tune's
+ * first bar, so one reported on a later page is an ordinary bar. Notes about a page are
+ * marked with its number.
+ */
+export function joinPages(pages: LeadSheetReadResult[]): LeadSheetReadResult {
+  const read = pages.filter((p) => p.chart.sections.some((s) => s.bars.length > 0) || p.uncertainties.length > 0);
+  if (read.length <= 1) return read[0] ?? pages[0] ?? { chart: { timeSignature: { beats: 4, unit: 4 }, sections: [] }, uncertainties: [], unknownSymbols: [] };
+  const first = read[0]!.chart;
+  const sections: Section[] = [];
+  const uncertainties: string[] = [];
+  const unknown = new Set<string>();
+  read.forEach((page, index) => {
+    page.chart.sections.forEach((section, k) => {
+      const bars = index === 0 ? section.bars : section.bars.map((b) => (b.pickup ? { ...b, pickup: undefined } : b));
+      if (bars.length === 0) return;
+      const last = sections[sections.length - 1];
+      if (index > 0 && k === 0 && !section.label && last) last.bars.push(...bars);
+      else sections.push({ label: section.label, bars: [...bars] });
+    });
+    for (const u of page.uncertainties) uncertainties.push(`Page ${pages.indexOf(page) + 1}: ${u}`);
+    for (const symbol of page.unknownSymbols) unknown.add(symbol);
+  });
+  return {
+    chart: {
+      title: first.title ?? read.find((p) => p.chart.title)?.chart.title,
+      composer: first.composer ?? read.find((p) => p.chart.composer)?.chart.composer,
+      key: first.key ?? read.find((p) => p.chart.key)?.chart.key,
+      timeSignature: first.timeSignature,
+      sections,
+    },
+    uncertainties,
+    unknownSymbols: [...unknown],
+  };
 }
 
 /** Single-pass instructions (chords + melody) for callers with a schema, e.g. the API server. */

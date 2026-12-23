@@ -1,7 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
-import { LEAD_SHEET_INSTRUCTIONS, normalizeLeadSheet, type LeadSheetReadResult } from "@jcp/core";
+import { continuationNote, LEAD_SHEET_INSTRUCTIONS, normalizeLeadSheet, type LeadSheetReadResult, type PageContext } from "@jcp/core";
 
 const ChartSchema = z.object({
   title: z.string().nullable(),
@@ -34,8 +34,11 @@ export type ImageMediaType = "image/jpeg" | "image/png" | "image/webp" | "image/
 
 const client = new Anthropic();
 
-/** `images`: one picture, or [overview, strip 1, strip 2, ...] (see the web app's lib/image.ts). */
-export async function readLeadSheet(images: string[], mediaType: ImageMediaType): Promise<ReadResult> {
+/**
+ * `images`: one picture, or [overview, strip 1, strip 2, ...] (see the web app's lib/image.ts).
+ * `context`: for page 2 onward of a tune on several pages, which are read one at a time.
+ */
+export async function readLeadSheet(images: string[], mediaType: ImageMediaType, context?: PageContext): Promise<ReadResult> {
   const response = await client.beta.messages.parse({
     model: "claude-opus-5-5",
     max_tokens: 20000, // above ~21k the SDK requires streaming
@@ -52,7 +55,7 @@ export async function readLeadSheet(images: string[], mediaType: ImageMediaType)
             type: "image" as const,
             source: { type: "base64" as const, media_type: mediaType, data },
           })),
-          { type: "text", text: "Transcribe the chord changes and melody of this lead sheet." },
+          { type: "text", text: ["Transcribe the chord changes and melody of this lead sheet.", continuationNote(context)].filter(Boolean).join("\n\n") },
         ],
       },
     ],

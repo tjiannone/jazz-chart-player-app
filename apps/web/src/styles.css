@@ -117,6 +117,20 @@ input[type="range"] { accent-color: var(--accent); }
 .examples { display: flex; flex-wrap: wrap; gap: 6px; }
 .photo-actions, .tap-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .photo-preview { max-width: 100%; max-height: 34vh; object-fit: contain; border-radius: 8px; background: #fff; }
+/* The pages of the sheet being read: one is shown large, several side by side in a row that scrolls. */
+.photo-pages { list-style: none; margin: 0; padding: 0; display: flex; gap: 10px; overflow-x: auto; overscroll-behavior-x: contain; }
+.photo-page { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
+.photo-pages.several .photo-page { flex: 0 0 46%; }
+.photo-pages.several .photo-preview { width: 100%; max-height: 30vh; }
+.photo-page-bar { display: flex; align-items: center; gap: 6px; width: 100%; font-size: 0.85rem; color: var(--muted); }
+.photo-page-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Side by side there is no room for the name and the buttons on one line. */
+.photo-pages.several .photo-page-bar { flex-wrap: wrap; row-gap: 4px; }
+.photo-pages.several .photo-page-name { flex-basis: 100%; }
+.icon-btn.small { width: 30px; height: 30px; min-width: 30px; font-size: 0.8rem; }
+.photo-read { display: flex; gap: 8px; }
+.photo-read .wide { flex: 1; }
+.paste-target.compact { min-height: 0; padding: 8px 10px; font-size: 0.85rem; }
 .grid-12 { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
 .tap-preview { display: flex; flex-wrap: wrap; gap: 4px; font-family: ui-monospace, monospace; }
 .tap-bar { border-left: 2px solid var(--line); padding: 2px 8px; }

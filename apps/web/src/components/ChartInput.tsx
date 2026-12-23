@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { chartToText, EXAMPLE_CHARTS, parseChord, pcToName } from "@jcp/core";
-import { canReadLines, getReader, readChords, readLines, readMelody, type ReadFailure } from "../lib/api";
+import { chartToText, EXAMPLE_CHARTS, joinPages, parseChord, pcToName, type LeadSheetReadResult } from "@jcp/core";
+import { canReadLines, getReader, linesAlreadyRead, readChords, readLines, readMelody, type ReadFailure } from "../lib/api";
 import { imageFromClipboard, imageFromPasteEvent, prepareImage, type PreparedImage } from "../lib/image";
 
 type Tab = "type" | "photo" | "tap";
@@ -11,9 +11,11 @@ interface Props {
   warnings: string[];
   /** Load a chart and apply its header settings (tempo/feel). */
   onLoad: (text: string) => void;
-  /** A chart read from an image. "melody" is the second pass for the same image;
-   *  returns false if it was not applied because the chart changed in between. */
-  onImport: (text: string, stage: "chords" | "melody") => boolean;
+  /** A chart read from one or more pictures. "melody" is the second pass for the same pictures;
+   *  returns false if it was not applied because the chart changed in between. `sameSheet`:
+   *  these pictures were loaded before (a page was added, or they were read again), so the
+   *  tune they made is replaced rather than a second one saved. */
+  onImport: (text: string, stage: "chords" | "melody", sameSheet?: boolean) => boolean;
 }
 
 export function ChartInput({ text, setText, warnings, onLoad, onImport }: Props) {
@@ -68,49 +70,80 @@ function TypeTab({ text, setText, warnings, onLoad }: Props) {
   );
 }
 
-type ReadStage = "idle" | "preparing" | "lines" | "chords" | "melody";
+type ReadStage = "idle" | "lines" | "chords" | "melody";
+
+/** One picture of the sheet: a page, in the order the pages are read. */
+interface Page {
+  id: number;
+  image: PreparedImage;
+}
+let nextPageId = 1;
 
 function PhotoTab({ onImport }: { onImport: Props["onImport"] }) {
-  const [image, setImage] = useState<PreparedImage | null>(null);
+  const [pages, setPages] = useState<Page[]>([]);
+  /** Pictures still being opened and measured. */
+  const [preparing, setPreparing] = useState(0);
   const [stage, setStage] = useState<ReadStage>("idle");
   const [progress, setProgress] = useState(0);
+  const [pageNow, setPageNow] = useState(0);
   const [seconds, setSeconds] = useState(0);
   const [wantMelody, setWantMelody] = useState(true);
   const [message, setMessage] = useState<{ text: string; kind: "info" | "error" | "ok" } | null>(null);
   const [notes, setNotes] = useState<string[]>([]);
   const fileRef = useRef<HTMLInputElement>(null);
   const abort = useRef<AbortController | null>(null);
-  const busy = stage === "lines" || stage === "chords" || stage === "melody";
+  const busy = stage !== "idle";
   const [byLine, setByLine] = useState(false);
+  const [claude, setClaude] = useState(false);
   const [total, setTotal] = useState(0);
+  /** These pages have been loaded as a tune: reading them again (or with a page more) replaces it. */
+  const loaded = useRef(false);
+  const busyRef = useRef(false);
+  busyRef.current = busy;
 
-  const accept = async (blob: Blob) => {
-    setNotes([]);
-    setMessage(null);
-    setStage("preparing");
-    try {
-      const reader = await getReader();
-      const prepared = await prepareImage(blob, reader.maxImages);
-      setImage(prepared);
-      setByLine(await canReadLines(prepared));
-    } catch {
-      setMessage({ text: "That file couldn't be opened as an image.", kind: "error" });
+  const images = pages.map((p) => p.image);
+  const lineCount = images.reduce((a, img) => a + (img.systems?.length ?? 0), 0);
+
+  /** Add pictures as further pages, in the order given. */
+  const accept = async (blobs: Blob[]) => {
+    if (blobs.length === 0 || busyRef.current) return;
+    setPreparing((n) => n + blobs.length);
+    let bad = 0;
+    const reader = await getReader();
+    for (const blob of blobs) {
+      try {
+        const image = await prepareImage(blob, reader.maxImages);
+        setPages((list) => [...list, { id: nextPageId++, image }]);
+      } catch {
+        bad++;
+      }
+      setPreparing((n) => n - 1);
     }
-    setStage("idle");
+    if (bad) setMessage({ text: bad === 1 && blobs.length === 1 ? "That file couldn't be opened as an image." : `${bad} of those files couldn't be opened as images.`, kind: "error" });
+    else setMessage((m) => (m?.kind === "ok" ? { text: "Page added. Read again to take it in.", kind: "info" } : m?.kind === "error" ? null : m));
   };
 
-  useEffect(() => void getReader(), []);
+  useEffect(() => void getReader().then((r) => setClaude(r.kind === "claude")), []);
+  useEffect(() => {
+    let current = true;
+    void canReadLines(images).then((yes) => current && setByLine(yes));
+    return () => {
+      current = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pages]);
   useEffect(() => () => abort.current?.abort(), []); // stop if the editor is closed mid-read
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
       const file = imageFromPasteEvent(e);
       if (file) {
         e.preventDefault();
-        void accept(file);
+        void accept([file]);
       }
     };
     window.addEventListener("paste", onPaste);
     return () => window.removeEventListener("paste", onPaste);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEffect(() => {
     if (!busy) return;
@@ -122,7 +155,7 @@ function PhotoTab({ onImport }: { onImport: Props["onImport"] }) {
   const pasteButton = async () => {
     try {
       const blob = await imageFromClipboard();
-      if (blob) await accept(blob);
+      if (blob) await accept([blob]);
       else setMessage({ text: "No image on the clipboard. Copy a screenshot first, or choose a photo.", kind: "info" });
     } catch {
       setMessage({
@@ -132,32 +165,58 @@ function PhotoTab({ onImport }: { onImport: Props["onImport"] }) {
     }
   };
 
+  const forget = () => {
+    loaded.current = false;
+    setMessage(null);
+    setNotes([]);
+  };
+  const remove = (id: number) => {
+    if (pages.length === 1) forget();
+    setPages(pages.filter((p) => p.id !== id));
+  };
+  const move = (index: number, by: number) => {
+    const to = index + by;
+    if (to < 0 || to >= pages.length) return;
+    const next = [...pages];
+    [next[index], next[to]] = [next[to]!, next[index]!];
+    setPages(next);
+  };
+  const startOver = () => {
+    forget();
+    setPages([]);
+  };
+
   const asComments = (lines: string[]) => (lines.length ? lines.map((n) => `# ${n}`).join("\n") + "\n" : "");
+  const several = pages.length > 1;
+  const fromPages = several ? ` from ${pages.length} pages` : "";
 
   const read = async () => {
-    if (!image) return;
+    if (images.length === 0) return;
     const ctl = new AbortController();
     abort.current = ctl;
     setMessage(null);
     setNotes([]);
     setProgress(0);
+    setPageNow(0);
     if (byLine) {
       // Fast path: every line of music as its own close-up, chords and melody together.
       setStage("lines");
-      setTotal(image.systems?.length ?? 0);
+      setTotal(lineCount);
       try {
-        const res = await readLines(image, { signal: ctl.signal, onProgress: (d) => setProgress(d) });
+        // Asked to read pages that have all been read already: read them afresh.
+        const res = await readLines(images, { signal: ctl.signal, onProgress: (d) => setProgress(d), fresh: linesAlreadyRead(images) });
         const barCount = res.chart.sections.reduce((a, s) => a + s.bars.length, 0);
         if (barCount === 0) {
-          setMessage({ text: "No music could be read from that image.", kind: "error" });
+          setMessage({ text: several ? "No music could be read from those pages." : "No music could be read from that image.", kind: "error" });
           setNotes(res.uncertainties);
           return;
         }
         const allNotes = [...res.uncertainties, ...res.unknownSymbols.map((s) => `Check chord "${s}": the player didn't recognise it.`)];
         setNotes(allNotes);
-        onImport(asComments(allNotes) + chartToText(res.chart), "chords");
+        onImport(asComments(allNotes) + chartToText(res.chart), "chords", loaded.current);
+        loaded.current = true;
         setMessage({
-          text: `Loaded ${barCount} bars${res.barsWithMelody ? `, melody in ${res.barsWithMelody}` : ""}. It is saved in Tunes. Compare it with your sheet in Spectate, where you can tap any note to correct it; the notes below list what to double-check.`,
+          text: `Loaded ${barCount} bars${fromPages}${res.barsWithMelody ? `, melody in ${res.barsWithMelody}` : ""}. It is saved in Tunes. Compare it with your sheet in Spectate, where you can tap any note to correct it; the notes below list what to double-check.`,
           kind: "ok",
         });
       } catch (err) {
@@ -169,35 +228,57 @@ function PhotoTab({ onImport }: { onImport: Props["onImport"] }) {
       }
       return;
     }
+
+    // Whole pages, one after another: the chords of each, then (if wanted) the melody of each.
     setStage("chords");
     try {
-      const res = await readChords(image, { signal: ctl.signal, onProgress: setProgress });
+      const parts: (LeadSheetReadResult & { melodyIncluded: boolean })[] = [];
+      for (const [i, img] of images.entries()) {
+        setPageNow(i + 1);
+        setProgress(0);
+        const first = parts[0]?.chart;
+        const context = i > 0 && first ? { page: i + 1, of: images.length, timeSignature: first.timeSignature, key: first.key } : undefined;
+        parts.push(await readChords(img, { signal: ctl.signal, onProgress: setProgress, context }));
+      }
+      const res = joinPages(parts);
       const barCount = res.chart.sections.reduce((a, s) => a + s.bars.length, 0);
       if (barCount === 0) {
-        setMessage({ text: "No chord chart found in that image.", kind: "error" });
+        setMessage({ text: several ? "No chord chart found on those pages." : "No chord chart found in that image.", kind: "error" });
         setNotes(res.uncertainties);
         return;
       }
       const chordNotes = [...res.uncertainties, ...res.unknownSymbols.map((s) => `Check chord "${s}": the player didn't recognise it.`)];
       setNotes(chordNotes);
-      onImport(asComments(chordNotes) + chartToText(res.chart), "chords");
+      onImport(asComments(chordNotes) + chartToText(res.chart), "chords", loaded.current);
+      loaded.current = true;
 
-      if (!wantMelody || res.melodyIncluded) {
-        setMessage({ text: `Loaded ${barCount} bars and saved them in Tunes. Check them against your sheet, then tap Done.`, kind: "ok" });
+      if (!wantMelody || parts.every((p) => p.melodyIncluded)) {
+        setMessage({ text: `Loaded ${barCount} bars${fromPages} and saved them in Tunes. Check them against your sheet, then tap Done.`, kind: "ok" });
         return;
       }
 
       setProgress(0);
       setStage("melody");
       try {
-        const mel = await readMelody(image, res.chart, { signal: ctl.signal, onProgress: setProgress });
-        const allNotes = [...chordNotes, ...mel.uncertainties];
+        const withMelody: LeadSheetReadResult[] = [];
+        let barsWithMelody = 0;
+        for (const [i, img] of images.entries()) {
+          setPageNow(i + 1);
+          setProgress(0);
+          // A later page is read against its own bars, in the tune's key and time.
+          const own = { ...parts[i]!.chart, key: parts[i]!.chart.key ?? parts[0]!.chart.key, timeSignature: parts[0]!.chart.timeSignature };
+          const mel = await readMelody(img, own, { signal: ctl.signal, onProgress: setProgress });
+          withMelody.push({ chart: mel.chart, uncertainties: [...parts[i]!.uncertainties, ...mel.uncertainties], unknownSymbols: parts[i]!.unknownSymbols });
+          barsWithMelody += mel.barsWithMelody;
+        }
+        const joined = joinPages(withMelody);
+        const allNotes = [...joined.uncertainties, ...joined.unknownSymbols.map((s) => `Check chord "${s}": the player didn't recognise it.`)];
         setNotes(allNotes);
-        if (mel.barsWithMelody === 0) {
-          setMessage({ text: `Loaded ${barCount} bars of chords. No melody could be read from this image.`, kind: "ok" });
-        } else if (onImport(asComments(allNotes) + chartToText(mel.chart), "melody")) {
+        if (barsWithMelody === 0) {
+          setMessage({ text: `Loaded ${barCount} bars of chords${fromPages}. No melody could be read from ${several ? "these pages" : "this image"}.`, kind: "ok" });
+        } else if (onImport(asComments(allNotes) + chartToText(joined.chart), "melody")) {
           setMessage({
-            text: `Loaded ${barCount} bars with melody in ${mel.barsWithMelody}. It is saved in Tunes. Melody reading is a first draft: check it in Spectate, where you can tap any note to correct it.`,
+            text: `Loaded ${barCount} bars${fromPages} with melody in ${barsWithMelody}. It is saved in Tunes. Melody reading is a first draft: check it in Spectate, where you can tap any note to correct it.`,
             kind: "ok",
           });
         } else {
@@ -219,70 +300,103 @@ function PhotoTab({ onImport }: { onImport: Props["onImport"] }) {
     }
   };
 
+  const onPage = several && pageNow > 0 ? ` (page ${pageNow} of ${pages.length})` : "";
   const statusLine =
     stage === "lines"
       ? progress > 0
         ? `Reading… ${progress} of ${total} lines done`
-        : `Reading ${total} lines of music…`
+        : `Reading ${total} lines of music${several ? ` on ${pages.length} pages` : ""}…`
       : stage === "chords"
       ? progress > 0
-        ? `Reading chords… ${progress} so far`
-        : "Looking at the page… (this can take up to a minute)"
+        ? `Reading chords${onPage}… ${progress} so far`
+        : `Looking at the page${onPage}… (this can take up to a minute)`
       : stage === "melody"
         ? progress > 0
-          ? `Chords loaded. Reading melody… bar ${progress}`
-          : "Chords loaded. Reading the melody…"
+          ? `Chords loaded. Reading melody${onPage}… bar ${progress}`
+          : `Chords loaded. Reading the melody${onPage}…`
         : "";
+
+  const small = pages.map((p, i) => ({ page: i + 1, px: p.image.staffSpacing })).filter((p) => p.px !== undefined && p.px < 9);
+  const noStaves = pages.map((p, i) => ({ page: i + 1, found: (p.image.systems?.length ?? 0) > 0 })).filter((p) => !p.found);
 
   return (
     <div className="photo-tab">
       <div className="photo-actions">
-        <button className="btn" onClick={pasteButton} disabled={busy}>Paste screenshot</button>
-        <button className="btn" onClick={() => fileRef.current?.click()} disabled={busy}>Choose / take photo</button>
+        <button className="btn" onClick={pasteButton} disabled={busy}>{pages.length ? "Paste another page" : "Paste screenshot"}</button>
+        <button className="btn" onClick={() => fileRef.current?.click()} disabled={busy}>{pages.length ? "Add photos" : "Choose / take photos"}</button>
         <input
           ref={fileRef}
           type="file"
           accept="image/*"
+          multiple
           hidden
           onChange={(e) => {
-            const f = e.target.files?.[0];
-            if (f) void accept(f);
+            const files = [...(e.target.files ?? [])];
+            if (files.length) void accept(files);
             e.target.value = "";
           }}
         />
       </div>
-      {!image && stage !== "preparing" && (
-        <>
-          <div className="paste-target" contentEditable suppressContentEditableWarning inputMode="none" aria-label="Paste a screenshot here">
-            Long-press here and choose Paste
-          </div>
-          <p className="hint">
-            Use a sharp, straight-on screenshot or photo of one page. The chords are transcribed into an editable chart; reading the
-            melody as well takes longer.
-          </p>
-        </>
+      {!busy && (
+        <div className={`paste-target ${pages.length ? "compact" : ""}`} contentEditable suppressContentEditableWarning inputMode="none" aria-label="Paste a screenshot here">
+          {pages.length ? "Long-press here and choose Paste to add another page" : "Long-press here and choose Paste"}
+        </div>
       )}
-      {stage === "preparing" && <p className="hint">Preparing image…</p>}
-      {image && (
+      {pages.length === 0 && preparing === 0 && (
+        <p className="hint">
+          Use a sharp, straight-on screenshot or photo of each page. For a tune that runs over several pages, add them all, in order,
+          then read: they come out as one chart.
+        </p>
+      )}
+      {pages.length > 0 && (
+        <ol className={`photo-pages ${several ? "several" : ""}`}>
+          {pages.map((p, i) => (
+            <li key={p.id} className="photo-page">
+              <img className="photo-preview" src={p.image.dataUrl} alt={several ? `Page ${i + 1} of the lead sheet` : "Lead sheet to read"} />
+              <div className="photo-page-bar">
+                <span className="photo-page-name">
+                  {several ? `Page ${i + 1}` : "1 page"}
+                  {p.image.systems?.length ? ` · ${p.image.systems.length} lines` : ""}
+                </span>
+                {several && (
+                  <>
+                    <button className="icon-btn small" onClick={() => move(i, -1)} disabled={busy || i === 0} aria-label={`Move page ${i + 1} earlier`}>◀</button>
+                    <button className="icon-btn small" onClick={() => move(i, 1)} disabled={busy || i === pages.length - 1} aria-label={`Move page ${i + 1} later`}>▶</button>
+                  </>
+                )}
+                <button className="icon-btn small" onClick={() => remove(p.id)} disabled={busy} aria-label={`Remove page ${i + 1}`}>✕</button>
+              </div>
+            </li>
+          ))}
+        </ol>
+      )}
+      {preparing > 0 && <p className="hint">Preparing {preparing === 1 ? "image" : `${preparing} images`}…</p>}
+      {pages.length > 0 && (
         <>
-          <img className="photo-preview" src={image.dataUrl} alt="Lead sheet to read" />
           {byLine ? (
+            <p className="hint">
+              Found {lineCount} lines of music{several ? ` on ${pages.length} pages` : ""}. The app measures each note's height itself; Claude reads the chords and rhythms.
+            </p>
+          ) : (
             <>
-              <p className="hint">
-                Found {image.systems?.length} lines of music. The app measures each note's height itself; Claude reads the chords and rhythms.
-              </p>
-              {image.staffSpacing !== undefined && image.staffSpacing < 9 && (
-                <p className="error">
-                  This picture is small: the notes are only about {Math.round(image.staffSpacing)} pixels tall, so some may be misjudged.
-                  A sharper or more zoomed-in screenshot will read better.
+              {claude && several && noStaves.length > 0 && noStaves.length < pages.length && (
+                <p className="hint">
+                  The lines of music couldn't be found on page {noStaves.map((p) => p.page).join(" and ")}, so every page will be read whole,
+                  which is slower and less exact. A straighter, sharper picture of that page may fix it.
                 </p>
               )}
+              <label className="toggle">
+                <input type="checkbox" checked={wantMelody} onChange={(e) => setWantMelody(e.target.checked)} disabled={busy} />
+                Also read the melody (slower)
+              </label>
             </>
-          ) : (
-            <label className="toggle">
-              <input type="checkbox" checked={wantMelody} onChange={(e) => setWantMelody(e.target.checked)} disabled={busy} />
-              Also read the melody (slower)
-            </label>
+          )}
+          {byLine && small.length > 0 && (
+            <p className="error">
+              {several ? `Page ${small.map((p) => p.page).join(" and ")} is small` : "This picture is small"}: the notes are only about{" "}
+              {Math.round(Math.min(...small.map((p) => p.px!)))} pixels tall, so some may be misjudged. A sharper or more zoomed-in
+              screenshot will read better.
+            </p>
           )}
           {busy ? (
             <div className="read-status" role="status">
@@ -293,9 +407,12 @@ function PhotoTab({ onImport }: { onImport: Props["onImport"] }) {
               <button className="btn small" onClick={() => abort.current?.abort()}>Stop</button>
             </div>
           ) : (
-            <button className="btn primary wide" onClick={read}>
-              {message?.kind === "ok" ? "Read again" : "Read from image"}
-            </button>
+            <div className="photo-read">
+              <button className="btn primary wide" onClick={read} disabled={preparing > 0}>
+                {message?.kind === "ok" ? "Read again" : several ? `Read ${pages.length} pages` : "Read from image"}
+              </button>
+              <button className="btn" onClick={startOver}>Start over</button>
+            </div>
           )}
         </>
       )}

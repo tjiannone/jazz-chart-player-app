@@ -7,6 +7,7 @@ import {
   normalizeLeadSheet,
   type Chart,
   type LeadSheetReadResult,
+  type PageContext,
 } from "@jcp/core";
 import type { PreparedImage } from "./image";
 
@@ -98,70 +99,139 @@ function explain(err: unknown): ReadFailure {
 
 const count = (text: string, re: RegExp) => (text.match(re) ?? []).length;
 
-/** Whether this image can be read line by line (the fast, accurate path). */
-export async function canReadLines(img: PreparedImage): Promise<boolean> {
-  return (await getReader()).kind === "claude" && (img.systems?.length ?? 0) > 0;
+/** Whether these pages can be read line by line (the fast, accurate path): the staves were found on every one. */
+export async function canReadLines(pages: PreparedImage[]): Promise<boolean> {
+  return (await getReader()).kind === "claude" && pages.length > 0 && pages.every((img) => (img.systems?.length ?? 0) > 0);
 }
 
+/** What Claude said about a page's lines, kept so that adding a page doesn't mean reading the others again. */
+const lineReplies = new WeakMap<PreparedImage, { replies: unknown[]; sizes: number[] }>();
+
+/** Requests to Claude in flight at once. */
+const AT_ONCE = 2;
+
 /**
- * Read a sheet from its line close-ups: chords and melody together, with the
- * lines shared between a couple of requests that run at the same time.
- * `onProgress` gets (lines read so far, total lines).
+ * Read a sheet from its line close-ups: chords and melody together. The pages are read
+ * as one tune, in the order given; each page's lines are shared between a couple of
+ * requests, and two requests run at a time. A page that has been read already is not
+ * read again unless `fresh` is set. `onProgress` gets (lines read so far, total lines).
  */
 export async function readLines(
-  img: PreparedImage,
-  opts: { signal?: AbortSignal; onProgress?: (done: number, total: number) => void } = {},
+  pages: PreparedImage[],
+  opts: { signal?: AbortSignal; onProgress?: (done: number, total: number) => void; fresh?: boolean } = {},
 ): Promise<LeadSheetReadResult & { barsWithMelody: number }> {
   const reader = await getReader();
-  const systems = img.systems ?? [];
-  if (reader.kind !== "claude" || systems.length === 0) throw new ReadFailure("This image can't be read line by line.");
+  if (reader.kind !== "claude" || pages.length === 0 || pages.some((img) => !img.systems?.length)) {
+    throw new ReadFailure("This image can't be read line by line.");
+  }
+  const total = pages.reduce((a, img) => a + img.systems!.length, 0);
+  let finished = 0;
+  /** Lines done so far in each request that is still running. */
+  const partial = new Map<object, number>();
+  const report = () => opts.onProgress?.(Math.min(total, finished + [...partial.values()].reduce((a, b) => a + b, 0)), total);
 
-  // Two requests at a time is what a page may run; more only if a request can't hold its share.
-  const perCall = Math.max(1, reader.maxImages - (img.header ? 1 : 0));
-  const calls = Math.max(Math.min(2, systems.length), Math.ceil(systems.length / perCall));
-  const size = Math.ceil(systems.length / calls);
-  const done = new Array<number>(calls).fill(0);
-  const report = () => opts.onProgress?.(Math.min(systems.length, done.reduce((a, b) => a + b, 0)), systems.length);
+  // Every request there is to make: a page's lines in order, a few to a request.
+  interface Job {
+    page: number;
+    slot: number;
+    run: () => Promise<unknown>;
+  }
+  const jobs: Job[] = [];
+  const results = pages.map((img, page) => {
+    const known = opts.fresh ? undefined : lineReplies.get(img);
+    if (known) {
+      finished += img.systems!.length;
+      return known;
+    }
+    const systems = img.systems!;
+    const header = page === 0 && img.header ? [img.header] : [];
+    // Two requests for a page where one would do: they run side by side, and each has less to get wrong.
+    const perCall = Math.max(1, reader.maxImages - header.length);
+    const calls = Math.max(Math.min(2, systems.length), Math.ceil(systems.length / perCall));
+    const size = Math.ceil(systems.length / calls);
+    const mine = { replies: new Array<unknown>(calls).fill(null), sizes: new Array<number>(calls).fill(0) };
+    for (let k = 0; k < calls; k++) {
+      const lines = systems.slice(k * size, (k + 1) * size);
+      mine.sizes[k] = lines.length;
+      if (lines.length === 0) continue;
+      const first = k === 0 ? header : [];
+      const key = {};
+      jobs.push({
+        page,
+        slot: k,
+        run: () =>
+          reader.sample!
+            .json(systemReadPrompt(lines.length, { hasHeader: first.length > 0, firstLine: k * size + 1, page: { number: page + 1, of: pages.length } }), {
+              images: [...first, ...lines],
+              modelTier: "complex",
+              signal: opts.signal,
+              onText: ({ text }) => {
+                // A line is finished when the next one's "bars" begins (or the lines array closes).
+                partial.set(key, Math.max(0, Math.min(lines.length, count(text, /"bars"\s*:/g) - 1)));
+                report();
+              },
+            })
+            .then((value) => {
+              partial.delete(key);
+              finished += lines.length;
+              report();
+              return value;
+            }),
+      });
+    }
+    return mine;
+  });
+  report();
 
   try {
-    const replies = await Promise.all(
-      Array.from({ length: calls }, (_, k) => {
-        const lines = systems.slice(k * size, (k + 1) * size);
-        if (lines.length === 0) return Promise.resolve(null);
-        const header = k === 0 && img.header ? [img.header] : [];
-        return reader.sample!.json(systemReadPrompt(lines.length, { hasHeader: header.length > 0, firstLine: k * size + 1 }), {
-          images: [...header, ...lines],
-          modelTier: "complex",
-          signal: opts.signal,
-          onText: ({ text }) => {
-            // A line is finished when the next one's "bars" begins (or the lines array closes).
-            done[k] = Math.max(0, Math.min(lines.length, count(text, /"bars"\s*:/g) - 1));
-            report();
-          },
-        }).then((v) => {
-          done[k] = lines.length;
-          report();
-          return v;
-        });
-      }),
-    );
+    // Work through the requests a couple at a time; the first failure stops the rest.
+    let next = 0;
+    let failed: unknown = null;
+    const worker = async () => {
+      while (next < jobs.length && !failed) {
+        const job = jobs[next++]!;
+        try {
+          results[job.page]!.replies[job.slot] = await job.run();
+        } catch (err) {
+          failed ??= err;
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(AT_ONCE, jobs.length) }, worker));
+    // A page whose requests all came back is kept, even if another page failed: a retry starts from there.
+    pages.forEach((img, page) => {
+      const r = results[page]!;
+      if (r.replies.every((reply, k) => reply !== null || r.sizes[k] === 0)) lineReplies.set(img, r);
+    });
+    if (failed) throw failed;
     // Pitches come from the noteheads the app measured; the replies supply everything else.
-    const sizes = Array.from({ length: calls }, (_, k) => systems.slice(k * size, (k + 1) * size).length);
-    return buildChartFromLines(replies, { measured: img.measured, linesPerReply: sizes });
+    return buildChartFromLines(
+      results.flatMap((r) => r.replies),
+      {
+        measured: pages.flatMap((img) => img.measured ?? new Array(img.systems!.length).fill(undefined)),
+        linesPerReply: results.flatMap((r) => r.sizes),
+        linesPerPage: pages.map((img) => img.systems!.length),
+      },
+    );
   } catch (err) {
     throw explain(err);
   }
 }
 
+/** Whether every one of these pages has been read line by line already (so reading again means starting over). */
+export function linesAlreadyRead(pages: PreparedImage[]): boolean {
+  return pages.length > 0 && pages.every((img) => lineReplies.has(img));
+}
+
 /** Pass 1: chords and form. On the server path the melody comes back in the same request. */
 export async function readChords(
   img: PreparedImage,
-  opts: ReadOptions = {},
+  opts: ReadOptions & { /** For page 2 onward of a tune on several pages. */ context?: PageContext } = {},
 ): Promise<LeadSheetReadResult & { melodyIncluded: boolean }> {
   const reader = await getReader();
   if (reader.kind === "claude") {
     try {
-      const value = await reader.sample!.json(leadSheetChordPrompt(img.stripCount), {
+      const value = await reader.sample!.json(leadSheetChordPrompt(img.stripCount, opts.context), {
         images: img.images,
         modelTier: "complex",
         signal: opts.signal,
@@ -179,7 +249,7 @@ export async function readChords(
     res = await fetch("/api/read-chart", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ images: await Promise.all(img.images.map(toBase64)), mediaType: "image/jpeg" }),
+      body: JSON.stringify({ images: await Promise.all(img.images.map(toBase64)), mediaType: "image/jpeg", context: opts.context }),
       signal: opts.signal,
     });
   } catch (err) {
