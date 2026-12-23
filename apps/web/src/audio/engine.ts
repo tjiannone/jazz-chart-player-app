@@ -148,7 +148,7 @@ export class Engine {
     if (!this.rig) return;
     const old = this.rig[part];
     old.synth.releaseAll();
-    this.rig[part] = createVoice(id, this.rig.volumes[part]);
+    this.rig[part] = createVoice(id, this.rig.volumes[part], part === "melody");
     setTimeout(() => old.dispose(), 1500); // let release tails finish
   }
 
@@ -550,7 +550,7 @@ function createRig(sounds: { lead: SoundId; melody: SoundId }, vibe: Vibe): Rig 
     out,
     kit: createKit(vibe, out),
     lead: createVoice(sounds.lead, volumes.lead),
-    melody: createVoice(sounds.melody, volumes.melody),
+    melody: createVoice(sounds.melody, volumes.melody, true),
   };
   applyVibe(rig, vibe);
   return rig;

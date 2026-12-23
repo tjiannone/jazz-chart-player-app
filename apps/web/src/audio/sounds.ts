@@ -38,6 +38,9 @@ export interface VoiceVibrato {
   rate: number;
 }
 
+/** One oscillator against a detuned pair: this much quieter, to come out as loud as the pair does. */
+const SINGLE_DB = -5.2;
+
 /** The delay the vibrato sweeps over. Kept short: half of it is added to every note, played or not. */
 export const VIBRATO_DELAY = 0.003;
 
@@ -51,8 +54,13 @@ export interface Voice {
 /**
  * Build a polyphonic voice for a sound preset, routed into `out`.
  * All synthesized (no sample downloads), so they work offline and in artifacts.
+ *
+ * `single`: one oscillator to a note. Three of the sounds (sax, soft lead, synth lead) are made
+ * thick with a pair of oscillators tuned a few cents apart, which is two instruments in unison:
+ * right under your own fingers, wrong for a melody line, where it is heard as the tune being
+ * doubled. The melody is played with `single`, at the level the pair would have had.
  */
-export function createVoice(id: SoundId, out: Tone.InputNode): Voice {
+export function createVoice(id: SoundId, out: Tone.InputNode, single = false): Voice {
   const effects: Tone.ToneAudioNode[] = [];
   let vibrato: VoiceVibrato | undefined;
   /** This sound's vibrato: silent until a held note asks for it (see the engine). */
@@ -105,7 +113,7 @@ export function createVoice(id: SoundId, out: Tone.InputNode): Voice {
     case "sax":
       return chain(
         new Tone.PolySynth(Tone.Synth, {
-          oscillator: { type: "fatsawtooth", count: 2, spread: 8 },
+          ...(single ? { oscillator: { type: "sawtooth" as const }, volume: SINGLE_DB } : { oscillator: { type: "fatsawtooth" as const, count: 2, spread: 8 } }),
           envelope: { attack: 0.03, decay: 0.25, sustain: 0.7, release: 0.2 },
         }),
         new Tone.Filter({ type: "lowpass", frequency: 1600, Q: 1.5 }),
@@ -140,7 +148,7 @@ export function createVoice(id: SoundId, out: Tone.InputNode): Voice {
     case "synth":
       return chain(
         new Tone.PolySynth(Tone.Synth, {
-          oscillator: { type: "fatsquare", count: 2, spread: 14 },
+          ...(single ? { oscillator: { type: "square" as const }, volume: SINGLE_DB } : { oscillator: { type: "fatsquare" as const, count: 2, spread: 14 } }),
           envelope: { attack: 0.005, decay: 0.2, sustain: 0.6, release: 0.3 },
         }),
         new Tone.Filter({ type: "lowpass", frequency: 2600, Q: 2 }),
@@ -196,7 +204,7 @@ export function createVoice(id: SoundId, out: Tone.InputNode): Voice {
     default:
       return chain(
         new Tone.PolySynth(Tone.Synth, {
-          oscillator: { type: "fattriangle", count: 2, spread: 12 },
+          ...(single ? { oscillator: { type: "triangle" as const }, volume: SINGLE_DB } : { oscillator: { type: "fattriangle" as const, count: 2, spread: 12 } }),
           envelope: { attack: 0.005, decay: 0.3, sustain: 0.5, release: 0.4 },
         }),
         vib(11),

@@ -6,26 +6,28 @@ const note = (seconds: number, more: Partial<Parameters<typeof vibratoShape>[0]>
 describe("vibrato on held notes", () => {
   it("leaves short notes straight", () => {
     for (const seconds of [0.1, 0.25, 0.5]) expect(note(seconds)).toBeNull();
-    // Eighths and quarters at 200: nothing. A half note: a little.
-    expect(note(60 / 200)).toBeNull();
-    expect(note(120 / 200)).not.toBeNull();
+    // At 200 to the minute: nothing on eighths, quarters or half notes. A whole note: a little.
+    for (const beats of [0.5, 1, 2]) expect(note((beats * 60) / 200, { tempo: 200 })).toBeNull();
+    expect(note(240 / 200, { tempo: 200 })).not.toBeNull();
+    // At a medium tempo a half note is long enough.
+    expect(note(120 / 120)).not.toBeNull();
   });
 
   it("holds the note straight first, then opens out", () => {
-    for (const seconds of [0.7, 1, 2, 4, 8]) {
+    for (const seconds of [1, 2, 4, 8]) {
       const v = note(seconds)!;
       expect(v.onset).toBeGreaterThanOrEqual(0.28);
       expect(v.onset).toBeLessThanOrEqual(0.65);
       expect(v.onset + v.bloom).toBeLessThan(seconds);
-      // Room for at least a cycle and a half, or it is not vibrato.
-      expect((seconds - v.onset) * v.rate).toBeGreaterThanOrEqual(1.5);
+      // It goes round at least two and a half times, or it is not heard as vibrato.
+      expect((seconds - v.onset) * v.rate).toBeGreaterThanOrEqual(2.5);
     }
   });
 
   it("is wider the longer the note, up to the instrument's full width", () => {
-    const depths = [0.6, 0.8, 1, 1.5, 3, 6].map((s) => note(s)!.depth);
+    const depths = [1, 1.25, 1.5, 2, 3, 6].map((s) => note(s)!.depth);
     for (let i = 1; i < depths.length; i++) expect(depths[i]!).toBeGreaterThanOrEqual(depths[i - 1]!);
-    expect(depths[0]!).toBeLessThan(0.5);
+    expect(depths[0]!).toBeLessThan(0.65);
     expect(depths[depths.length - 1]!).toBeGreaterThan(0.85);
     expect(Math.max(...depths)).toBeLessThanOrEqual(1);
   });

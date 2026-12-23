@@ -26,8 +26,8 @@ export interface VibratoShape {
   rate: number;
 }
 
-/** Shorter than this, a note is played straight: quarter notes at a medium tempo, and anything quicker. */
-export const VIBRATO_FROM_SECONDS = 0.55;
+/** Shorter than this, a note is played straight: quarter notes at a medium tempo, half notes at a fast one. */
+export const VIBRATO_FROM_SECONDS = 0.7;
 
 const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
 
@@ -44,8 +44,9 @@ export function vibratoShape(c: VibratoContext): VibratoShape | null {
   // The longer the note, the later it starts (up to a point) and the wider it gets.
   const onset = clamp(0.12 + 0.3 * c.seconds, 0.28, 0.6) + (ending ? 0 : 0.05);
   const room = c.seconds - onset;
-  // Less than a cycle and a half of it would only sound like a wobble.
-  if (room * rate < 1.5) return null;
+  // It has to go round a few times to be heard as vibrato. A cycle or so at the end of a note
+  // is only a bend in the pitch, which sounds like a second instrument a little out of tune.
+  if (room * rate < 2.5) return null;
   const length = clamp((c.seconds - VIBRATO_FROM_SECONDS) / 1.0, 0, 1);
   let depth = 0.4 + 0.6 * length;
   depth *= ending ? 1 : 0.7;
