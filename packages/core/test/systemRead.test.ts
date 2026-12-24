@@ -455,4 +455,20 @@ describe("a direction that the bass carries on", () => {
   it("asks for it", () => {
     expect(systemReadPrompt(3, { hasHeader: false, firstLine: 1 })).toContain('"bass_cue": "simile" | "walk" | null');
   });
+
+  it("is understood however it is reported: the word asked for, the words on the page, or once for the line", () => {
+    const withCue = (cue: unknown, where: "bar" | "line") => {
+      const r = JSON.parse(JSON.stringify(reply));
+      r.lines[2].bars[0].bass_cue = where === "bar" ? cue : null;
+      if (where === "line") r.lines[2].bass_cue = cue;
+      return buildChartFromLines([r]).chart.sections.flatMap((s) => s.bars).map((b) => b.bassCue);
+    };
+    for (const words of ["Simile", "BASS CONTINUES SIMILIE, FOLLOW CHANGES", "bass sim.", "cont. bass figure", "bass ostinato continues"]) {
+      expect(withCue(words, "bar")).toEqual([undefined, undefined, "simile", undefined]);
+    }
+    expect(withCue("simile", "line")).toEqual([undefined, undefined, "simile", undefined]);
+    expect(withCue("bass walks", "bar")).toEqual([undefined, undefined, "walk", undefined]);
+    expect(withCue("straight 8ths", "bar")).toEqual([undefined, undefined, undefined, undefined]);
+    expect(withCue(null, "bar")).toEqual([undefined, undefined, undefined, undefined]);
+  });
 });

@@ -10,7 +10,9 @@ import {
   FEELS,
   melodyOf,
   neighbourNote,
+  bassSimile,
   impliedBassChords,
+  setBassSimile,
   noteGuide,
   parseKey,
   parseChartText,
@@ -387,6 +389,9 @@ export default function App() {
     setNoteSel(result.select);
     if (edit.type !== "length" && edit.type !== "tie" && edit.type !== "delete" && edit.type !== "fit") blip(noteAt(result.chart, result.select)?.pitch);
   };
+  /** Whether the tune's written bass figure can carry on under the rest of it, and whether it is set to. */
+  const simile = useMemo(() => bassSimile(chart), [chart]);
+  const toggleSimile = (on: boolean) => setText(chartTextAfterEdit(text, setBassSimile(chart, on)));
   const undoEdit = () => {
     const previous = undoStack.current.pop();
     setUndoCount(undoStack.current.length);
@@ -664,6 +669,13 @@ export default function App() {
               <button className={sheetLayout === "follow" ? "on" : ""} onClick={() => setSheetLayout("follow")}>Follow</button>
               <button className={sheetLayout === "page" ? "on" : ""} onClick={() => setSheetLayout("page")}>Full page</button>
             </div>
+            {/* Only for a tune with a written bass line: whether its figure carries on under the rest ("bass continues simile"). */}
+            {simile.possible && (
+              <label className="toggle" title="The written bass figure carries on through the tune, following the chords (bass continues simile)">
+                <input type="checkbox" checked={simile.on} onChange={(e) => toggleSimile(e.target.checked)} aria-label="Bass continues simile" />
+                Bass sim.
+              </label>
+            )}
             {sheetLayout === "page" && (
               <>
                 <div className="zoom" role="group" aria-label="Sheet size">

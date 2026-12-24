@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { arrange, barTimeline, chartToText, continueBass, impliedBassChords, parseChartText, parseKey, parsePitch, type NoteEvent } from "../src";
+import { arrange, barTimeline, bassSimile, chartToText, continueBass, impliedBassChords, parseChartText, parseKey, parsePitch, setBassSimile, type NoteEvent } from "../src";
 
 // An original tune: a one-bar bass figure written over no chord, then a head it carries on under.
 // (The figure ends on a note tied over the bar line: the next bar's first note come early.)
@@ -134,5 +134,32 @@ describe("a bass figure that carries on (simile)", () => {
     expect(impliedBassChords(barsOf("key: F\n| N.C. | N.C. |\nb| D3 F3 A3 C4 | D3 F3 A3 C4 |\n"), parseKey("F"))).toEqual(["Dm7", "Dm7"]);
     expect(impliedBassChords(barsOf("key: F\n| N.C. | Gm7 |\nb| D3 A3 D3 A3 | G2 D3 G2 D3 |\n"), parseKey("F"))).toEqual(["Dm", null]);
     expect(impliedBassChords(barsOf("key: C\n| N.C. |\nb| G2 B2 D3 F3 |\n"), parseKey("C"))).toEqual(["G7"]);
+  });
+});
+
+describe("switching the figure on and off by hand", () => {
+  const plain = TUNE.replace("b| simile\n", "");
+
+  it("is offered where a written bass line has bars after it to carry on through", () => {
+    expect(bassSimile(parseChartText(plain).chart)).toEqual({ possible: true, on: false });
+    expect(bassSimile(parseChartText(TUNE).chart)).toEqual({ possible: true, on: true });
+    // Nothing written, or everything written: nothing to switch.
+    expect(bassSimile(parseChartText("| C | F | G | C |\n").chart).possible).toBe(false);
+    expect(bassSimile(parseChartText("| C | F |\nb| C3 G3 C3 G3 | F2 C3 F2 C3 |\n").chart).possible).toBe(false);
+  });
+
+  it("puts the direction on the first bar after the written ones, and takes it out again", () => {
+    const off = parseChartText(plain).chart;
+    const on = setBassSimile(off, true);
+    // Exactly what the page's own direction gives.
+    expect(on).toEqual(parseChartText(TUNE).chart);
+    expect(chartToText(on)).toContain("b| simile |");
+    expect(barTimeline(on).bars.slice(2).every((b) => b.bassDerived)).toBe(true);
+    expect(setBassSimile(on, false)).toEqual(off);
+    expect(off.sections[1]!.bars[0]!.bassCue).toBeUndefined(); // the chart handed in is left as it was
+    // A "walk" written further on stays where it is either way.
+    const walk = parseChartText("| C | C | C | C |\nb| C3 G3 C3 G3 | simile | | walk |\n").chart;
+    expect(setBassSimile(walk, false).sections[0]!.bars.map((b) => b.bassCue)).toEqual([undefined, undefined, undefined, "walk"]);
+    expect(setBassSimile(setBassSimile(walk, false), true)).toEqual(walk);
   });
 });

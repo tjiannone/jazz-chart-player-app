@@ -2,7 +2,7 @@ import { parseChord } from "./chord";
 import type { ParsedKey } from "./key";
 import { parsePitch, snapBeats } from "./melody";
 import { midiToName, mod12 } from "./notes";
-import type { Bar, MelodyNote, ParsedChord } from "./types";
+import type { Bar, Chart, MelodyNote, ParsedChord } from "./types";
 import { BASS_HIGH, BASS_LOW } from "./voicing";
 
 /**
@@ -279,4 +279,41 @@ function impliedChord(run: Bar[], key?: ParsedKey | null): string | null {
   const seventh = uses.has(10) ? "7" : uses.has(11) && !third ? "maj7" : "";
   const symbol = `${name}${third}${seventh}`;
   return parseChord(symbol) ? symbol : parseChord(name) ? name : null;
+}
+
+/**
+ * Where a "simile" would go if the chart had none: the first bar with no written bass line after
+ * some that have one (flat index over the chart's bars). -1 if there is no such bar: nothing is
+ * written, or everything is.
+ */
+function simileBar(bars: Bar[]): number {
+  const first = bars.findIndex(isWritten);
+  if (first < 0) return -1;
+  return bars.findIndex((b, i) => i > first && !isWritten(b) && !b.pickup);
+}
+
+/** Whether the chart's written bass line could carry on, and whether it is set to. */
+export function bassSimile(chart: Chart): { possible: boolean; on: boolean } {
+  const bars = chart.sections.flatMap((s) => s.bars);
+  return { possible: simileBar(bars) >= 0, on: bars.some((b) => b.bassCue === "simile") };
+}
+
+/**
+ * Set the chart's written bass figure to carry on through the tune (from the first bar after it),
+ * or take that direction out again, so that the bass plays a line of its own wherever none is
+ * written. Returns a new chart.
+ */
+export function setBassSimile(chart: Chart, on: boolean): Chart {
+  const at = on ? simileBar(chart.sections.flatMap((s) => s.bars)) : -1;
+  let index = 0;
+  const sections = chart.sections.map((section) => ({
+    ...section,
+    bars: section.bars.map((bar) => {
+      const here = index++ === at;
+      if (!here && bar.bassCue !== "simile") return bar;
+      const { bassCue: _cue, ...rest } = bar;
+      return here ? { ...rest, bassCue: "simile" as const } : rest;
+    }),
+  }));
+  return { ...chart, sections };
 }

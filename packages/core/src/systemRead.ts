@@ -187,6 +187,18 @@ Reply with only a JSON object:
 }
 
 const str = (v: unknown): string | undefined => (typeof v === "string" && v.trim() ? v.trim() : undefined);
+
+/**
+ * A direction to the bass, however it was reported: the word asked for, or the words on the
+ * page copied out ("Bass continues similie, follow changes").
+ */
+export function bassCueOf(raw: unknown): "simile" | "walk" | undefined {
+  if (typeof raw !== "string") return undefined;
+  const t = raw.toLowerCase();
+  if (/\bwalk/.test(t)) return "walk";
+  if (/simil|\bsim\b|contin|\bcont\b|ostinato|\bsame\b|as before/.test(t)) return "simile";
+  return undefined;
+}
 const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === "object" ? (v as Record<string, unknown>) : {});
 
@@ -401,7 +413,8 @@ export function buildChartFromLines(replies: unknown[], options: BuildOptions = 
         }
         const end = String(bo.bar_end ?? "single").toLowerCase();
         const ending = Number(bo.ending);
-        const cue = String(bo.bass_cue ?? "").toLowerCase().trim();
+        // (Asked for bar by bar; taken from the line too, for its first bar, if that is where it was put.)
+        const cue = bassCueOf(bo.bass_cue) ?? (barInLine === 0 ? bassCueOf(obj(line).bass_cue) : undefined);
         raw.push({
           line: lineNo - 1,
           barInLine: kept++,
@@ -412,7 +425,7 @@ export function buildChartFromLines(replies: unknown[], options: BuildOptions = 
           section: str(bo.section),
           chords,
           notes,
-          ...(cue === "simile" || cue === "walk" ? { bassCue: cue } : {}),
+          ...(cue ? { bassCue: cue } : {}),
         });
       });
     }
