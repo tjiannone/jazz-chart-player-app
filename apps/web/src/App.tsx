@@ -473,16 +473,23 @@ export default function App() {
 
   /** A melody pitch described against the chord (and chosen scale) at that moment. */
   const contextFor = useCallback(
-    (barIndex: number, beatInBar: number, midi: number): NoteContext | null => {
+    (barIndex: number, beatInBar: number, midi: number, bass = false): NoteContext | null => {
       const t = timing[barIndex];
       const slot = t ? slotAtBeat(slots, t.startBeat + beatInBar) : undefined;
       const chord = slot ? parseChord(slot.symbol) : null;
-      if (!slot || !chord) return null;
-      const g = noteGuide(chord, "scale", resolveChoice(overrides, slot.barIndex, slot.slotIndex, slot.symbol), musicKey);
-      const n = g.notes[midi % 12]!;
+      if (slot && chord) {
+        const g = noteGuide(chord, "scale", resolveChoice(overrides, slot.barIndex, slot.slotIndex, slot.symbol), musicKey);
+        const n = g.notes[midi % 12]!;
+        return { degree: n.degree, role: n.role };
+      }
+      // A bass note over a bar with no chord: against the chord the bass line itself spells out.
+      const implied = bass ? impliedChords[barIndex] : null;
+      const spelled = implied ? parseChord(implied) : null;
+      if (!spelled) return null;
+      const n = noteGuide(spelled, "scale", undefined, musicKey).notes[midi % 12]!;
       return { degree: n.degree, role: n.role };
     },
-    [timing, slots, overrides, musicKey],
+    [timing, slots, overrides, musicKey, impliedChords],
   );
 
   /** What the selected note is against its chord, e.g. "b7 of C7". */

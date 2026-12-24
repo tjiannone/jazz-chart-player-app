@@ -29,8 +29,11 @@ export type SheetLayout = "follow" | "page" | "stage";
 
 interface Props {
   chart: Chart;
-  /** Degree/role of a melody pitch against the chord sounding at that beat. */
-  contextFor: (barIndex: number, beatInBar: number, midi: number) => NoteContext | null;
+  /**
+   * Degree/role of a pitch against the chord sounding at that beat. For a note of a written bass
+   * line (`bass`), over a bar with no chord, it is against the chord the bass line itself spells out.
+   */
+  contextFor: (barIndex: number, beatInBar: number, midi: number, bass?: boolean) => NoteContext | null;
   showDegrees: boolean;
   layout: SheetLayout;
   /** Page view only: 1 fits the page to the screen's width; larger zooms in (and scrolls sideways). */
@@ -155,6 +158,8 @@ const CLOSEST_SETTING_LARGE = 0.6;
  * every line of a tune that has one. Its lines are closer together and its notes smaller.
  */
 const BASS_BAND = 62;
+/** And this much more when degrees are shown: room under the bass staff for its notes' degrees (two staggered lines of them). */
+const BASS_DEGREES = 28;
 const BASS_SPACING = 8;
 const BASS_GLYPH = 31;
 
@@ -168,9 +173,16 @@ interface BassModel {
   first: StaveNote | null;
   last: StaveNote | null;
   tieOut: boolean;
+  /** The degree of each note against its chord, to be written under the bass staff. */
+  degrees: { note: StaveNote; text: string; role: NoteRole }[];
 }
 
-function bassModel(barIndex: number, line: MelodyNote[], barBeats: number, keySpec: string): BassModel {
+function bassModel(
+  barIndex: number, line: MelodyNote[], barBeats: number, keySpec: string,
+  /** What a note at this beat of the bar is against its chord; null when degrees are not shown. */
+  degreeOf: ((beatInBar: number, midi: number) => NoteContext | null) | null,
+): BassModel {
+  const degrees: BassModel["degrees"] = [];
   const notes: StaveNote[] = [];
   const starts: number[] = [];
   const ties: [StaveNote, StaveNote][] = [];
@@ -195,6 +207,10 @@ function bassModel(barIndex: number, line: MelodyNote[], barBeats: number, keySp
       if (pitch) sn.setStemLength(28);
       if (dots) Dot.buildAndAttach([sn], { all: true });
       sn.setAttribute("id", `n${bassNoteId(barIndex, i)}-${k}`);
+      if (pitch && k === 0 && degreeOf) {
+        const c = degreeOf(pos, pitch.midi);
+        if (c) degrees.push({ note: sn, text: c.degree, role: c.role });
+      }
       if (lastPiece && pitch) ties.push([lastPiece, sn]);
       firstPiece ??= sn;
       lastPiece = sn;
@@ -239,7 +255,7 @@ function bassModel(barIndex: number, line: MelodyNote[], barBeats: number, keySp
       return group.length > 1 ? Beam.generateBeams(group, { maintain_stem_directions: true }) : [];
     }),
   ];
-  return { notes, ties, tuplets, beams, voice, first, last: prevLast, tieOut: prevTie };
+  return { notes, ties, tuplets, beams, voice, first, last: prevLast, tieOut: prevTie, degrees };
 }
 
 /** One bar's notes, built and measured before it is known where the bar will go. */
@@ -301,14 +317,23 @@ function spreadLabels(labels: ChordLabel[], lo: number, hi: number): void {
  *
  * Each label is put inside its note's own group, so it lights up and fades with the note.
  */
-function placeDegrees(svg: SVGSVGElement, degrees: { x: number; text: string; role: NoteRole; note: StaveNote }[], below = Infinity): void {
+function placeDegrees(
+  svg: SVGSVGElement,
+  degrees: { x: number; text: string; role: NoteRole; note: StaveNote }[],
+  /**
+   * Which staff of the line these are for. Only what belongs to that staff is in the way: its own
+   * notes (a bass note's id says so), and the beams and ties on its side of `split`. `floor`: the
+   * labels start no higher than this (just under the staff's bottom line).
+   */
+  staff: { bass: boolean; split: number; floor: number },
+): void {
   if (!degrees.length) return;
-  let lowest = SHEET_ROW.staffBottom + 6;
+  let lowest = staff.floor;
   for (const g of svg.querySelectorAll<SVGGraphicsElement>("g.vf-stavenote, g.vf-beam, g.vf-stavetie")) {
-    // Only what belongs to the melody's staff: a bass staff underneath (from `below` down) is not in the way.
-    if (g.id.startsWith("vf-nb")) continue;
     const b = g.getBBox?.();
-    if (b && (b.width || b.height) && b.y + b.height / 2 < below) lowest = Math.max(lowest, b.y + b.height);
+    if (!b || !(b.width || b.height)) continue;
+    const ofBass = g.classList.contains("vf-stavenote") ? g.id.startsWith("vf-nb") : b.y + b.height / 2 >= staff.split;
+    if (ofBass === staff.bass) lowest = Math.max(lowest, b.y + b.height);
   }
   const top = lowest + 3;
   const tiers = [-Infinity, -Infinity, -Infinity]; // where the last label on each line ends
@@ -382,7 +407,7 @@ export const Sheet = memo(function Sheet({ chart, contextFor, showDegrees, layou
     const baseHeight = tight ? (showDegrees ? 140 : 120) : showDegrees ? 150 : 132;
     // A tune with a written bass line has a second, small staff under every line.
     const hasBass = bars.some((b) => b.bass?.length);
-    const rowHeight = baseHeight + (hasBass ? BASS_BAND : 0);
+    const rowHeight = baseHeight + (hasBass ? BASS_BAND + (showDegrees ? BASS_DEGREES : 0) : 0);
     const pageWidth = box.width < 560 ? PAGE_WIDTH_NARROW : PAGE_WIDTH;
     let width = layout === "page" ? pageWidth : box.width - 8;
     if (stage) {
@@ -507,7 +532,9 @@ export const Sheet = memo(function Sheet({ chart, contextFor, showDegrees, layou
         ];
         m.voice = voice;
       }
-      if (bar.bass?.length) m.bass = bassModel(barIndex, bar.bass, barBeats, keySpec);
+      if (bar.bass?.length) {
+        m.bass = bassModel(barIndex, bar.bass, barBeats, keySpec, showDegrees ? (beatInBar, midi) => contextFor(barIndex, beatInBar, midi, true) : null);
+      }
       // The two staves are set together, so that notes sounding together stand one above the other.
       const voices = [m.voice, m.bass?.voice].filter((v): v is Voice => !!v);
       if (voices.length) {
@@ -570,6 +597,8 @@ export const Sheet = memo(function Sheet({ chart, contextFor, showDegrees, layou
       let x = 1;
       const rowLabels: ChordLabel[] = [];
       const rowDegrees: { x: number; text: string; role: NoteRole; note: StaveNote }[] = [];
+      const rowBassDegrees: typeof rowDegrees = [];
+      let bassBottom = baseHeight + 46;
 
       row.forEach((barIndex, j) => {
         const bar: Bar = bars[barIndex]!;
@@ -615,6 +644,7 @@ export const Sheet = memo(function Sheet({ chart, contextFor, showDegrees, layou
           }
           low.setContext(ctx).draw();
           low.setNoteStartX(stave.getNoteStartX());
+          bassBottom = low.getYForLine(4);
           if (j === 0) new StaveConnector(stave, low).setType("singleLeft").setContext(ctx).draw();
         }
 
@@ -632,6 +662,7 @@ export const Sheet = memo(function Sheet({ chart, contextFor, showDegrees, layou
           const before = j > 0 ? models[row[j - 1]!]!.bass : null;
           if (before?.tieOut && before.last && m.bass.first) ties.unshift([before.last, m.bass.first]);
           ties.forEach(([a, b]) => new StaveTie({ first_note: a, last_note: b, first_indices: [0], last_indices: [0] }).setContext(ctx).draw());
+          for (const d of m.bass.degrees) rowBassDegrees.push({ ...d, x: (d.note.getNoteHeadBeginX() + d.note.getNoteHeadEndX()) / 2 });
         }
         if (m.voice && m.formatter) {
           m.voice.draw(ctx, stave);
@@ -722,7 +753,10 @@ export const Sheet = memo(function Sheet({ chart, contextFor, showDegrees, layou
         l.el.setAttribute("x", String(Math.round(l.x * 10) / 10));
       }
 
-      placeDegrees(svg, rowDegrees, hasBass ? baseHeight - 6 : Infinity);
+      const split = hasBass ? baseHeight - 6 : Infinity;
+      placeDegrees(svg, rowDegrees, { bass: false, split, floor: SHEET_ROW.staffBottom + 6 });
+      // The bass's degrees, under its own staff, in the same way.
+      placeDegrees(svg, rowBassDegrees, { bass: true, split, floor: bassBottom + 6 });
     });
 
     // Page view: the page fills the screen's width (times the reader's zoom) and scrolls.

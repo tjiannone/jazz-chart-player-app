@@ -274,10 +274,10 @@ export class Engine {
     this.chartOffset = offset;
 
     for (const e of arrangement.countIn) {
-      this.scheduled.push(transport.schedule((time) => this.trigger(e, time, ticks), ticks(e.time + clickShift)));
+      this.scheduled.push(transport.schedule((time) => this.sound(e, time, ticks), ticks(e.time + clickShift)));
     }
     for (const e of arrangement.events) {
-      this.scheduled.push(transport.schedule((time) => this.trigger(e, time, ticks), ticks(e.time + offset)));
+      this.scheduled.push(transport.schedule((time) => this.sound(e, time, ticks), ticks(e.time + offset)));
     }
     // How much air follows each melody note (in beats), which decides how it is sung: see `vibrato`.
     this.restAfter = new Map();
@@ -432,6 +432,20 @@ export class Engine {
     const transport = Tone.getTransport();
     for (const id of this.scheduled) transport.clear(id);
     this.scheduled = [];
+  }
+
+  /**
+   * One event of the arrangement, played. When the page has been held up (a heavy redraw, the
+   * phone busy), notes that fell due meanwhile all come at once, and a single-voiced synth refuses
+   * a second start at the very instant of its first. That one note is let go: it must not take
+   * the rest of the beat's notes with it.
+   */
+  private sound(e: PerformanceEvent, time: number, ticks: (b: number) => string): void {
+    try {
+      this.trigger(e, time, ticks);
+    } catch {
+      // (Nothing to do: the note is skipped.)
+    }
   }
 
   private trigger(e: PerformanceEvent, time: number, ticks: (b: number) => string): void {
