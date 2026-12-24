@@ -500,6 +500,17 @@ export async function saveFile(blob: Blob, filename: string): Promise<{ ok: true
       return { ok: false, message: "The video couldn't be saved from this view." };
     }
   }
+  // On a phone the share sheet is the way into the photo library ("Save Video"); a download link is not.
+  const file = new File([blob], filename, { type: blob.type || "video/mp4" });
+  if (window.matchMedia?.("(pointer: coarse)").matches && navigator.canShare?.({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file] });
+      return { ok: true };
+    } catch (e) {
+      if ((e as { name?: string } | null)?.name === "AbortError") return { ok: false, message: "Not saved. Tap Save again when you're ready." };
+      // (Anything else: fall back to an ordinary download.)
+    }
+  }
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
   a.download = filename;

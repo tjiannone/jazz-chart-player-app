@@ -10,6 +10,7 @@ import {
   type PageContext,
 } from "@jcp/core";
 import type { PreparedImage } from "./image";
+import { ownKey, ownKeySample, readerModel } from "./ownKey";
 
 /**
  * Minimal view of the claude.ai artifact runtime's `sample` capability (ask Claude).
@@ -33,11 +34,21 @@ export interface Reader {
   /** Most images one request may carry (overview + strips). */
   maxImages: number;
   sample?: SampleFn;
+  /** Whose Claude it is: the viewer's account (inside claude.ai), or the person's own API key. */
+  through?: "claude.ai" | "own key";
 }
 
 let readerPromise: Promise<Reader> | null = null;
 
-/** How this build can read images: Claude in the page (claude.ai artifact) or our own server. */
+/** Whether the page is running inside claude.ai (as an artifact), where Claude is lent to it. */
+export function insideClaude(): boolean {
+  return !!(window as unknown as { claude?: ClaudeRuntime }).claude?.use;
+}
+
+/**
+ * How this build can read images: Claude in the page (a claude.ai artifact), Claude through the
+ * person's own API key (the app on its own), or our own server (a self-hosted copy with one).
+ */
 export function getReader(): Promise<Reader> {
   readerPromise ??= (async (): Promise<Reader> => {
     const runtime = (window as unknown as { claude?: ClaudeRuntime }).claude;
@@ -45,14 +56,41 @@ export function getReader(): Promise<Reader> {
       try {
         const sample = (await runtime.use("sample")) as SampleFn | null;
         const limits = sample ? await sample.limits() : undefined;
-        if (sample && limits?.images) return { kind: "claude", maxImages: Math.max(1, limits.images.maxCount), sample };
+        if (sample && limits?.images) return { kind: "claude", maxImages: Math.max(1, limits.images.maxCount), sample, through: "claude.ai" };
       } catch {
-        /* fall through to the server */
+        /* fall through */
       }
+    }
+    const key = ownKey();
+    if (key) {
+      const sample = ownKeySample(key, readerModel());
+      return { kind: "claude", maxImages: (await sample.limits()).images.maxCount, sample, through: "own key" };
     }
     return { kind: "server", maxImages: 6 };
   })();
   return readerPromise;
+}
+
+/** Call after the key or the model is changed: the next read works out afresh how to read. */
+export function resetReader(): void {
+  readerPromise = null;
+}
+
+let serverThere: Promise<boolean> | null = null;
+
+/**
+ * What this copy of the app has to read a sheet with: Claude lent by claude.ai, the person's own
+ * API key, a server of its own (a self-hosted copy), or nothing yet (the app on its own, before a
+ * key has been put in).
+ */
+export async function readerStatus(): Promise<"claude.ai" | "own key" | "server" | "none"> {
+  const reader = await getReader();
+  if (reader.kind === "claude") return reader.through ?? "claude.ai";
+  if (insideClaude()) return "none";
+  serverThere ??= fetch("./api/health")
+    .then((res) => res.ok && (res.headers.get("content-type") ?? "").includes("json"))
+    .catch(() => false);
+  return (await serverThere) ? "server" : "none";
 }
 
 export interface ReadOptions {
@@ -92,6 +130,23 @@ function explain(err: unknown): ReadFailure {
     case "sampling_disabled":
     case "capability_disabled":
       return new ReadFailure("Reading images isn't available in this view of the app.");
+    // With the person's own API key:
+    case "bad_key":
+      return new ReadFailure("Anthropic didn't accept that API key. Check it (or make a new one) and save it again.");
+    case "no_credit":
+      return new ReadFailure("Your Anthropic account has no credit left for the API. Add some in the Anthropic Console, then try again.");
+    case "key_not_allowed":
+      return new ReadFailure(`This API key isn't allowed to do that. ${e.message ?? ""}`.trim());
+    case "key_rate_limited":
+      return new ReadFailure("Your API key has reached its rate limit for now. Try again in a minute.");
+    case "overloaded":
+      return new ReadFailure("Claude is busy at the moment. Try again in a minute.");
+    case "offline":
+      return new ReadFailure("Couldn't reach Anthropic. Check your connection and try again.");
+    case "too_long":
+      return new ReadFailure("The answer was too long to finish. Try reading fewer pages at once.");
+    case "api_error":
+      return new ReadFailure(`Couldn't read the image. ${e.message ?? "Try again."}`);
     default:
       return new ReadFailure(`Couldn't read the image${e.code ? ` (${e.code})` : ""}. ${e.message ?? "Try again."}`);
   }

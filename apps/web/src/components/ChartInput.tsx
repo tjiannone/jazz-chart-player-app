@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { chartToText, EXAMPLE_CHARTS, joinPages, parseChord, pcToName, type LeadSheetReadResult } from "@jcp/core";
-import { canReadLines, getReader, linesAlreadyRead, readChords, readLines, readMelody, type ReadFailure } from "../lib/api";
+import { canReadLines, getReader, linesAlreadyRead, readChords, readerStatus, readLines, readMelody, resetReader, type ReadFailure } from "../lib/api";
+import { ownKey, READER_MODELS, readerModel, saveOwnKey, saveReaderModel, type ReaderModel } from "../lib/ownKey";
 import { imageFromClipboard, imageFromPasteEvent, prepareImage, type PreparedImage } from "../lib/image";
 
 type Tab = "type" | "photo" | "tap";
@@ -123,7 +124,21 @@ function PhotoTab({ onImport }: { onImport: Props["onImport"] }) {
     else setMessage((m) => (m?.kind === "ok" ? { text: "Page added. Read again to take it in.", kind: "info" } : m?.kind === "error" ? null : m));
   };
 
-  useEffect(() => void getReader().then((r) => setClaude(r.kind === "claude")), []);
+  /** What there is to read a sheet with, and (bumped when a key is saved or removed) the cue to look again. */
+  const [status, setStatus] = useState<Awaited<ReturnType<typeof readerStatus>> | null>(null);
+  const [readerVersion, setReaderVersion] = useState(0);
+  const readerChanged = () => {
+    resetReader();
+    setReaderVersion((n) => n + 1);
+  };
+  useEffect(() => {
+    let current = true;
+    void getReader().then((r) => current && setClaude(r.kind === "claude"));
+    void readerStatus().then((s) => current && setStatus(s));
+    return () => {
+      current = false;
+    };
+  }, [readerVersion]);
   useEffect(() => {
     let current = true;
     void canReadLines(images).then((yes) => current && setByLine(yes));
@@ -131,7 +146,7 @@ function PhotoTab({ onImport }: { onImport: Props["onImport"] }) {
       current = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pages]);
+  }, [pages, readerVersion]);
   useEffect(() => () => abort.current?.abort(), []); // stop if the editor is closed mid-read
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
@@ -192,6 +207,10 @@ function PhotoTab({ onImport }: { onImport: Props["onImport"] }) {
 
   const read = async () => {
     if (images.length === 0) return;
+    if (status === "none") {
+      setMessage({ text: "Reading a sheet here needs your Anthropic API key: add it above, then read again.", kind: "error" });
+      return;
+    }
     const ctl = new AbortController();
     abort.current = ctl;
     setMessage(null);
@@ -321,6 +340,7 @@ function PhotoTab({ onImport }: { onImport: Props["onImport"] }) {
 
   return (
     <div className="photo-tab">
+      {(status === "none" || status === "own key") && <OwnKey has={status === "own key"} onChange={readerChanged} disabled={busy} />}
       <div className="photo-actions">
         <button className="btn" onClick={pasteButton} disabled={busy}>{pages.length ? "Paste another page" : "Paste screenshot"}</button>
         <button className="btn" onClick={() => fileRef.current?.click()} disabled={busy}>{pages.length ? "Add photos" : "Choose / take photos"}</button>
@@ -486,6 +506,83 @@ function TapTab({ append }: { append: (line: string) => void }) {
         <input className="text-input" value={section} onChange={(e) => setSection(e.target.value)} placeholder="Section name (A, B, Bridge)" aria-label="Section name" />
         <button className="btn" onClick={() => { if (section.trim()) { append(`[${section.trim()}]`); setSection(""); } }} disabled={!section.trim()}>+ Section</button>
       </div>
+    </div>
+  );
+}
+
+/**
+ * The app on its own (not inside claude.ai) reads sheets with the person's own Anthropic API key.
+ * This is where it is put in, changed and removed. It is kept on this device and goes only to Anthropic.
+ */
+function OwnKey({ has, onChange, disabled }: { has: boolean; onChange: () => void; disabled: boolean }) {
+  const [typed, setTyped] = useState("");
+  const [model, setModel] = useState<ReaderModel>(readerModel());
+  const [problem, setProblem] = useState<string | null>(null);
+  const save = () => {
+    const key = typed.trim();
+    if (!key) return;
+    if (!saveOwnKey(key)) return setProblem("This browser wouldn't store the key (private browsing?).");
+    setTyped("");
+    setProblem(null);
+    onChange();
+  };
+  if (has) {
+    const key = ownKey() ?? "";
+    return (
+      <div className="own-key has">
+        <span className="hint">Reading with your Anthropic API key (…{key.slice(-4)})</span>
+        <select
+          value={model}
+          disabled={disabled}
+          aria-label="Claude model used to read sheets"
+          onChange={(e) => {
+            const id = e.target.value as ReaderModel;
+            setModel(id);
+            saveReaderModel(id);
+            onChange();
+          }}
+        >
+          {READER_MODELS.map((m) => (
+            <option key={m.id} value={m.id}>{m.label} ({m.hint})</option>
+          ))}
+        </select>
+        <button
+          className="link-btn"
+          disabled={disabled}
+          onClick={() => {
+            saveOwnKey(null);
+            onChange();
+          }}
+        >
+          Remove key
+        </button>
+      </div>
+    );
+  }
+  return (
+    <div className="own-key">
+      <p className="hint">
+        <strong>Reading a sheet uses Claude.</strong> Here that takes your own Anthropic API key. Paste it once: it is kept on this
+        device only, and sent only to Anthropic when you read a sheet. Each read is charged to your API account.
+      </p>
+      <div className="own-key-row">
+        <input
+          type="password"
+          value={typed}
+          placeholder="sk-ant-…"
+          autoComplete="off"
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
+          aria-label="Anthropic API key"
+          onChange={(e) => setTyped(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && save()}
+        />
+        <button className="btn primary" onClick={save} disabled={!typed.trim()}>Save key</button>
+      </div>
+      {typed.trim() && !typed.trim().startsWith("sk-ant-") && <p className="hint">Anthropic API keys start with “sk-ant-”. Is this the right one?</p>}
+      {problem && <p className="error">{problem}</p>}
+      <p className="hint">Keys are made in the Claude Console (platform.claude.com), under API keys. Typing or tapping a chart in needs no key.</p>
     </div>
   );
 }

@@ -130,6 +130,8 @@ apps/web        React + Vite PWA, Tone.js audio
   lib/staves.ts, lib/noteheads.ts   Finding the staves and measuring the noteheads in a photo
   lib/settings.ts   Settings kept in the browser and with the account
   lib/library.ts    Saved tunes
+  lib/ownKey.ts     Reading sheets outside claude.ai: the Claude API, from the page, with the person's own key
+  service-worker.js Keeps the app on the phone for use with no connection (built into sw.js)
   lib/stageVideo.ts Draws the Shorts stage on a canvas and records it to a video file
   components/       ChartView, Sheet (VexFlow notation + karaoke highlight), NoteEditor,
                     ChartInput (type / screenshots / tap), Transport, TunesSheet,
@@ -139,9 +141,23 @@ apps/server     Express API: POST /api/read-chart (lead-sheet image -> Chart JSO
 
 The `Chart` type in `packages/core/src/types.ts` is the contract between everything: every input method produces one, and the arranger and improv guide consume it.
 
-## On your phone (no computer needed)
+## On your phone, as an app of its own
 
-The web app also runs as a private claude.ai artifact. There, screenshot reading uses the viewer's own Claude access (the artifact `sample` capability), so no server or API key is needed. Build with `npm run build --workspace @jcp/web` and upload `apps/web/dist`. `apps/web/src/lib/api.ts` uses Claude in the page when it's available and falls back to the `/api` server otherwise.
+The web app is complete without a server and without Claude's own app: opened at an ordinary web address it can be added to a phone's Home Screen, where it has its own icon, opens full screen, and goes on working with no connection.
+
+**Putting it up (once).** This repository carries a workflow (`.github/workflows/pages.yml`) that builds the app and serves it with GitHub Pages on every push to `main` of a public copy. Turn Pages on in the repository's settings: *Settings → Pages → Source: GitHub Actions*; then push, or run the workflow by hand from the *Actions* tab. The app is then at `https://<your-name>.github.io/<repository>/`. Any static host does as well: build with `npm run build --workspace @jcp/web` and serve `apps/web/dist` (all paths in it are relative, so a sub-folder is fine; it must be HTTPS).
+
+**On the phone.** Open the address in Safari, tap *Share*, then *Add to Home Screen* (in Chrome on Android: the menu, then *Install app*). After the first visit the app is kept on the phone: the page and its code at once, the recorded piano and bass as soon as they have been fetched, the clarinet and oboe the first time each is chosen. From then on it opens and plays with no connection; when there is one, it picks up a newer version by itself.
+
+**Reading screenshots.** Reading a sheet is done by Claude. Inside claude.ai the viewer's own account is used; on its own, the app asks once for an Anthropic API key (made in the [Claude Console](https://platform.claude.com/), under *API keys*) on the *Screenshot* tab. The key is kept in the browser's storage on that device, is not part of the settings that follow an account, and is sent only to Anthropic, straight from the page (`apps/web/src/lib/ownKey.ts`, with the official SDK), with each read. Each read is charged to that API account: a page is two requests, with a close-up of each line of music. The model is Claude Opus 5.6 unless Claude Sonnet 5.6 is chosen beside the key (about half the price); requests carry Anthropic's server-side fallback, so that a read the first model declines is tried on another within the same call. Anthropic keeps API requests for a time under its own terms (Claude Opus 5.6 is offered only to accounts with the standard 30-day retention). Typing a chart, tapping one in, playback, the sheet and Shorts videos need no key and no connection.
+
+**What is kept where.** Tunes and settings are kept in the browser's storage on the phone. They do not follow an account as they do inside claude.ai, and tunes saved there do not come across by themselves: copy a tune's text from *Edit* in one and paste it in the other. Removing the app from the Home Screen can remove what it kept.
+
+**Saving a Shorts video** goes through the phone's share sheet (*Save Video* puts it in Photos).
+
+### Inside claude.ai
+
+The web app also runs as a private claude.ai artifact. There, screenshot reading uses the viewer's own Claude access (the artifact `sample` capability), so no server or API key is needed, and tunes and settings are kept with the account. Build with `npm run build --workspace @jcp/web` and upload `apps/web/dist`. `apps/web/src/lib/api.ts` uses Claude in the page when it's there, then a key of the person's own, then the `/api` server of a self-hosted copy.
 
 ### How screenshot reading works
 
