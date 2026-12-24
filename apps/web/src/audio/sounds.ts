@@ -1,8 +1,9 @@
 import * as Tone from "tone";
 import { createChipSax, type HornGesture } from "./chipSax";
+import { createWind } from "./winds";
 
 export type SoundId =
-  | "soft" | "epiano" | "vibes" | "flute" | "sax" | "trumpet" | "organ" | "bell" | "synth"
+  | "soft" | "epiano" | "vibes" | "flute" | "sax" | "clarinet" | "oboe" | "trumpet" | "organ" | "bell" | "synth"
   | "pulse" | "square" | "bopsax" | "lofi" | "tape";
 
 export const SOUNDS: { id: SoundId; label: string }[] = [
@@ -11,6 +12,8 @@ export const SOUNDS: { id: SoundId; label: string }[] = [
   { id: "vibes", label: "Vibraphone" },
   { id: "flute", label: "Flute" },
   { id: "sax", label: "Sax" },
+  { id: "clarinet", label: "Clarinet" },
+  { id: "oboe", label: "Oboe" },
   { id: "trumpet", label: "Muted trumpet" },
   { id: "organ", label: "Organ" },
   { id: "bell", label: "Bells" },
@@ -68,7 +71,8 @@ export interface Voice {
 
 /**
  * Build a polyphonic voice for a sound preset, routed into `out`.
- * All synthesized (no sample downloads), so they work offline and in artifacts.
+ * All synthesized (nothing to download), except the clarinet and the oboe, which are recordings
+ * fetched when first chosen (see winds.ts), with a synth standing in until they arrive.
  *
  * `single`: one oscillator to a note. Three of the sounds (sax, soft lead, synth lead) are made
  * thick with a pair of oscillators tuned a few cents apart, which is two instruments in unison:
@@ -96,6 +100,13 @@ export function createVoice(id: SoundId, out: Tone.InputNode, single = false): V
     case "bopsax": {
       const sax = createChipSax(out);
       return { synth: sax, phrase: sax.phrase, dispose: sax.dispose };
+    }
+    case "clarinet":
+    case "oboe": {
+      // Recorded without vibrato; a held note is given a little, as a player would. An oboe's is the wider.
+      const vibrate = vib(id === "oboe" ? 12 : 8).connect(out);
+      const wind = createWind(id, vibrate, single);
+      return { synth: wind, vibrato, dispose: () => { wind.dispose(); vibrate.dispose(); } };
     }
     case "epiano":
       return chain(

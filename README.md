@@ -83,6 +83,8 @@ An earlier version tried much harder to be expressive (accents, ghosted notes, f
 
 It can be chosen as the melody sound in any vibe, and as the keyboard's sound, where a second key slurs from the first.
 
+**A recorded clarinet and oboe.** Two of the melody sounds are recordings, not synths: a clarinet and an oboe, from the same public-domain library as the piano and the bass. Each is a set of held notes, one every major third, with a loop marked in it so that a note lasts as long as it is written; the notes between are the nearest recording re-pitched. The originals are slow orchestral long notes, so they were prepared for a tune: each begins where the note has found its voice and is held at one level and on one pitch from there (some players start a note several cents flat), and all are brought to the same loudness. In a line, a note that follows straight on from another is slurred into; a note after a breath, or the same note again, is tongued. A held note is given a little vibrato after a straight start, as the other sounds are. Measured on a 48-note test line: no note stops early, tuning within about 2 cents, and an 8-second note holds its level within half a decibel with no join to be heard at the loop. The recordings (about 1.4 MB an instrument) are fetched the first time the instrument is chosen; a plain synth stands in until they arrive. They can be the keyboard's sound too.
+
 ### Tunes and settings
 
 The **Tunes** button lists saved charts. A tune read from a screenshot is saved by itself; any other chart can be saved with one tap, and changes to an open tune (notes, text, tempo, feel) are saved as you make them. Tunes are kept in the browser's storage; when the app runs as a claude.ai artifact they are also kept in the artifact's private per-person storage, so they follow you between devices.
@@ -122,6 +124,7 @@ apps/web        React + Vite PWA, Tone.js audio
   audio/kits.ts     The backing band for each vibe (default, chiptune, lo-fi)
   audio/sounds.ts   Selectable instrument sounds for the melody and your keyboard
   audio/chipSax.ts  The 8-bit bop sax: a horn built from four plain waves, played note by note
+  audio/winds.ts    The recorded clarinet and oboe: looped held notes, slurred within a line
   lib/staves.ts, lib/noteheads.ts   Finding the staves and measuring the noteheads in a photo
   lib/settings.ts   Settings kept in the browser and with the account
   lib/library.ts    Saved tunes
@@ -207,7 +210,7 @@ m| G4 A4 Bb4 C5 | D5:3 r | Eb5:1.5 D5:0.5 C5:2~ | C5 r:1 A4 F#4 |
 
 ## Roadmap ideas
 
-- Sampled drums (ride, hi-hat, brushes) and sampled melody instruments
+- Sampled drums (ride, hi-hat, brushes) and more recorded melody instruments
 - Repeat signs and 1st/2nd endings in the text format (the image reader already expands them)
 - Fresh comping/walking choices on each chorus (re-seed `arrange()` per loop)
 - Transpose, and practice loops over a range of bars
@@ -218,7 +221,7 @@ m| G4 A4 Bb4 C5 | D5:3 r | Eb5:1.5 D5:0.5 C5:2~ | C5 r:1 A4 F#4 |
 
 ## Credits
 
-Recorded piano and double bass samples are from [VSCO-2 Community Edition](https://github.com/sgossner/VSCO-2-CE) by Versilian Studios (CC0); the upright piano was sampled by Simon Dalzell of Ivy Audio. See `apps/web/public/samples/README.md`. Notation is drawn with [VexFlow](https://www.vexflow.com/), audio runs on [Tone.js](https://tonejs.github.io/).
+Recorded piano, double bass, clarinet and oboe samples are from [VSCO-2 Community Edition](https://github.com/sgossner/VSCO-2-CE) by Versilian Studios (CC0); the upright piano was sampled by Simon Dalzell of Ivy Audio. See `apps/web/public/samples/README.md`. Notation is drawn with [VexFlow](https://www.vexflow.com/), audio runs on [Tone.js](https://tonejs.github.io/).
 
 ## License
 
