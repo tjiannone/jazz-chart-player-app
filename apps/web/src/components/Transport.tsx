@@ -31,6 +31,9 @@ interface Props {
   /** Lo-fi tape drift, 0..100. */
   warble: number;
   setWarble: (n: number) => void;
+  /** Lo-fi: how loud the record's surface noise is, 0 (none) to 100. */
+  vinyl: number;
+  setVinyl: (n: number) => void;
   backing: "real" | "synth";
   setBacking: (b: "real" | "synth") => void;
   backingState: "real" | "loading" | "synth";
@@ -133,6 +136,13 @@ export function Transport(p: Props) {
                 Tape warble
                 <input type="range" min={0} max={100} value={p.warble} onChange={(e) => p.setWarble(Number(e.target.value))} aria-label="Tape warble amount" />
                 <span className="hint">{p.warble === 0 ? "off" : p.warble < 40 ? "subtle" : p.warble < 75 ? "medium" : "heavy"}</span>
+              </label>
+            )}
+            {p.vibe === "lofi" && (
+              <label className="inline-field warble">
+                Vinyl noise
+                <input type="range" min={0} max={100} value={p.vinyl} onChange={(e) => p.setVinyl(Number(e.target.value))} aria-label="Vinyl noise volume" />
+                <span className="hint">{p.vinyl === 0 ? "off" : p.vinyl < 35 ? "faint" : p.vinyl < 65 ? "medium" : "loud"}</span>
               </label>
             )}
           </div>

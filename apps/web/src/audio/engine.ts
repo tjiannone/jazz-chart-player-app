@@ -37,6 +37,8 @@ export class Engine {
   vibe: Vibe = "default";
   /** Lo-fi only: how far the tape drifts in pitch, 0 (steady) to 100. */
   private warble = 30;
+  /** Lo-fi only: how loud the record's surface noise is, 0 (none) to 100. */
+  private vinyl = 50;
   /** Beats between the transport's zero and the chart's first beat (pickup included). */
   private chartOffset = 0;
   readonly mute: Record<Track, boolean> = { bass: false, piano: false, drums: false, melody: false };
@@ -55,6 +57,7 @@ export class Engine {
     Tone.getContext().lookAhead = 0.05;
     this.rig = createRig(this.sounds, this.vibe);
     this.rig.wow.depth.value = this.warble / 100;
+    this.rig.kit.texture?.(this.vinyl);
     (Object.keys(this.levels) as Part[]).forEach((p) => (this.rig!.volumes[p].volume.value = levelToDb(p, this.levels[p])));
     this.loadSamples();
   }
@@ -72,6 +75,12 @@ export class Engine {
     this.rig?.wow.depth.rampTo(this.warble / 100, 0.1);
   }
 
+  /** Lo-fi record noise (crackle and hiss): 0 is none, 50 is as it was made, 100 is 12 dB more. */
+  setVinyl(level: number): void {
+    this.vinyl = Math.max(0, Math.min(100, level));
+    this.rig?.kit.texture?.(this.vinyl);
+  }
+
   /** Change the whole band: default jazz group, chiptune, or lo-fi. Safe while playing. */
   setVibe(vibe: Vibe): void {
     if (this.vibe === vibe) return;
@@ -84,6 +93,7 @@ export class Engine {
     this.sampled?.piano.releaseAll();
     this.sampled?.bass.releaseAll();
     rig.kit = createKit(vibe, rig.out);
+    rig.kit.texture?.(this.vinyl);
     applyVibe(rig, vibe);
     this.plugSampled();
     if (this.isPlaying) rig.kit.running?.(true);

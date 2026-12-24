@@ -25,6 +25,8 @@ export interface Kit {
   releaseAll(): void;
   /** Told when playback starts and stops, for background texture such as crackle. */
   running?(on: boolean): void;
+  /** How loud that background texture is: 0 (none) to 100, 50 being how it was made. */
+  texture?(level: number): void;
   dispose(): void;
 }
 
@@ -272,6 +274,11 @@ function chipKit(out: KitOut): Kit {
 // of the tape is applied to the whole band at the output (see engine.ts).
 // ---------------------------------------------------------------------------
 
+/** The record's surface noise at a slider setting: silent at 0, as it was made at 50, 12 dB more at 100. */
+function vinylDb(level: number): number {
+  return level <= 0 ? -Infinity : -16 + (Math.min(100, level) - 50) * 0.24;
+}
+
 /** A few seconds of record surface noise: faint hiss with ticks and the odd pop. */
 function crackle(): Tone.ToneAudioBuffer {
   const rate = Tone.getContext().sampleRate;
@@ -330,7 +337,8 @@ function lofiKit(out: KitOut): Kit {
 
   const surface = own(new Tone.Player(crackle()));
   surface.loop = true;
-  surface.chain(own(new Tone.Filter(700, "highpass")), own(new Tone.Volume(-16)), out.master);
+  const surfaceLevel = own(new Tone.Volume(vinylDb(50)));
+  surface.chain(own(new Tone.Filter(700, "highpass")), surfaceLevel, out.master);
 
   return {
     sampledIn: { piano: pianoIn, bass: bassIn },
@@ -350,6 +358,11 @@ function lofiKit(out: KitOut): Kit {
     releaseAll() {
       keys.releaseAll();
       bass.triggerRelease(Tone.now());
+    },
+    texture(level) {
+      const db = vinylDb(level);
+      surfaceLevel.mute = db === -Infinity;
+      if (db !== -Infinity) surfaceLevel.volume.rampTo(db, 0.05);
     },
     running(on) {
       if (on && surface.state !== "started") surface.start();
