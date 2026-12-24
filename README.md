@@ -1,34 +1,97 @@
 # Jazz Chart Player
 
-A phone-friendly practice app for jazz lead sheets.
+A phone-first practice app for jazz lead sheets. Paste a photo of a lead sheet, or type the changes, and a rhythm section plays the tune in the feel and tempo you choose. The sheet follows along note by note, and a keyboard shows what every note is against the chord of the moment.
 
-<img src="docs/screenshot-phone.png" width="300" alt="The app on a phone: chart with the current bar highlighted, transport, and the chord-aware keyboard">
+<p>
+  <img src="docs/practice.png" width="250" alt="Practice: the chord chart with the playing bar lit, and a keyboard coloured for the current chord">
+  <img src="docs/spectate.png" width="250" alt="Spectate: the lead sheet in notation with the sounding note lit, degrees under the notes, and the keyboard below">
+  <img src="docs/shorts.png" width="250" alt="A frame of a video made for YouTube Shorts: title, the whole sheet, and the keyboard">
+</p>
 
-You can:
+<sub>Practice · Spectate · a frame of a Shorts video</sub>
 
-1. **Get the chords in** by typing them, tapping them in, or pasting a screenshot of a lead sheet (Claude reads the chords from the image). A tune that runs over several pages is read as one chart: add the pages in order (they can be reordered and removed), or add a page after the first has been read, in which case only the new page is read.
-2. **Hear the changes played back** by a rhythm section (recorded upright piano and double bass, with synth drums; synth piano and bass are a switchable option) at any tempo, in a feel you pick, with adjustable swing amount and a count-in. The feels: swing; **bebop** (fast and light: short off-beat stabs, the bass drum dropping bombs); **hard bop** (heavier and bluesier: strong 2 and 4, a rim click on 4, piano figures stated and repeated like riffs); **Charleston** (beat 1 and the "and" of 2 on every bar); **four to the bar** (a chord on every beat over a strong walking bass, as in the Oscar Peterson trio); **modal** (bass pedal and ostinato, rolling triplet drums with three-against-four accents, hammered piano, as in the Coltrane quartet); two feel, ballad, bossa and even 8ths. A feel sets all three players, and each can leave it: the piano's rhythm, the bass line and the drum pattern have their own menus, which start on "Auto (follows the feel)". Each player makes their own random choices, so changing one leaves the other two playing exactly what they were. Each part has a volume slider and mute. Drums can follow the feel or be set to any of its patterns, or to brushes, hi-hat on 2 & 4, a metronome click or off. They also set up the harmony: at the end of a chord acting as a dominant (a V going to its I, or a tritone substitute) the drums lean into the resolution, played out so that it carries over the band. A passing resolution gets a stroke or two on the snare or bass drum, most of the time and never two bars running. The cadences the form turns on (into a section, the top of the form, an eight-bar phrase, or the tonic of the key) get a short fill on the snare, landing on the bass drum and the ride, in the pattern's own language: swung strokes or triplets, sixteenths in the straight feels, a brush sweep in a ballad. A fill uses only the drums the pattern is played on (no toms, no crash), and only the strokes of a fill are made louder; the pattern itself is untouched. It can be switched off. The piano has five comping styles: **standard** voicings; **quartal** (stacked fourths sliding through the chord's mode over heavy open fifths in the left hand); **shell** (the 3rd and the 7th only); **shell + extensions** (3rd and 7th with a colour tone: the tension the symbol names, or else whichever of the two that fit best leads most smoothly); and **rootless** (3rd, 7th and the extensions that fit the chord in the tune's key, in four voices, with no root and no fifth). Apart from quartal, which moves in parallel by design, every style is voiced for the whole chorus at once: the inversion of each chord is chosen so that the total movement of the voices is the least possible, counting the turn from the last chord back to the first, so a 7th falls by step to the next 3rd and a 3rd is held as the next 7th. A **vibe** switch changes the whole band: **Default** (the jazz group above), **Chiptune** (square-wave chords, triangle bass, noise-channel drums, no reverb; the chords are struck whole as three-note voicings, the 3rd, the 7th and one colour, so the harmony stays clear in a sound that buzzy) or **Lo-fi** (warbling tape piano, soft bass, muffled drums and vinyl crackle). Each vibe brings matching melody and keyboard sounds and remembers the ones you pick.
-3. **Improvise on top** with a touch keyboard that changes colour with every chord. You choose how much help it gives:
-   - **Chord tones**: root, 3rd, 5th, 7th
-   - **+ Extensions**: adds the 9ths, 11ths, 13ths and alterations that fit
-   - **Full scale**: the scale that best fits each chord (Dorian on m7, altered on 7alt, Locrian on m7b5, and so on)
-   - **All notes**: chromatic, with the chord colours still shown
+## What it does
 
-   Tap the scale name to pick your own scale for a chord, for every chord with that symbol or for just one bar. The picker suggests scales for the chord first and lets you preview them. It can also build a scale on another root (for example, B♭ melodic minor over A7alt). Choose a **Piano** view (other keys locked or dimmed) or a **Pads** view that shows only the notes you can play, as big buttons for small screens.
+- **Reads lead sheets.** Paste one or more screenshots and get an editable chart with chords and melody. Or type the chords, or tap them in.
+- **Plays the changes.** Piano, bass and drums in ten feels (swing, bebop, hard bop, Charleston, four to the bar, modal, two feel, ballad, bossa, even 8ths), at any tempo. Each player's style can be set on its own, the piano has five voicing styles with voice leading, and the whole band can turn chiptune or lo-fi.
+- **Shows the harmony as you play.** A touch keyboard recolours with every chord: chord tones, extensions, the fitting scale, or a scale you choose. On the sheet, tonic and dominant chords are set in typefaces of their own.
+- **Follows the melody.** Spectate mode draws the tune as real notation and lights each note as it sounds, with its degree against the chord underneath. Tap a note to correct it.
+- **Plays the tune like a player.** Held notes get vibrato late in the note, and the chiptune band's lead is a saxophone built from plain waves and phrased like a bebop horn.
+- **Keeps your tunes and settings**, in the browser and, when run as a claude.ai artifact, with your account.
+- **Makes YouTube Shorts.** A stage laid out clear of YouTube's overlays, and a Save video button that records exactly one chorus so the Short loops in time.
 
-4. **Spectate the melody.** In **Spectate** mode the lead sheet is the main view, drawn as real notation with chord symbols above the staff. While the tune plays, the melody note lights up karaoke-style, earlier notes fade, and the page scrolls along. The chord-aware keyboard underneath marks the melody key (♪) and shows what the note is against the current chord, for example "E♭5 · b7 · chord tone". You can show colour-coded degrees under every note. They are set like words under a tune: on one level line beneath each staff, below the lowest stem or beam, dropping to a second line where two would touch, so they never sit on the notes or on each other. Bars are as wide as their contents call for, and a line too crowded to read (four bars solid with eighth notes, or bars of sixteenths) is cut in two. Notes are beamed within the beat and never across a rest. What has been played on a line stays faded until the line is done, through rests and the gaps between notes. You can also mute the melody to follow silently, and pick the melody's sound (sax, flute, vibes, electric piano, muted trumpet, organ…). Your own keyboard sound is selectable too. **Tap any note on the sheet to correct it**: the keyboard gives way to a small editor with step up/down (following the key signature), sharp/flat, octave, length, rest, tie, add, delete and undo, and each change is heard and drawn at once. An empty bar can be tapped to write a note there.
+## In more detail
 
-   Spectate has two views: **Follow** (large notation that scrolls with the music) and **Full page** (the whole sheet scaled to fit the screen, like looking at the page itself). Each line carries the number of its first bar, small, over the clef.
+### Getting a chart in
 
-   **Tonic and dominant chords are set in typefaces of their own.** Every chord symbol is black; a chord at rest (tonic) is set in an upright serif, a chord pulling towards a resolution (dominant) in the italic, and every other chord keeps the plain face. The chart is read the way a player reads it: a dominant seventh that resolves (down a fifth, or down a semitone as a tritone substitute) or that follows its own ii is a dominant wherever it stands; chords of the key otherwise take the function of their degree; a chord outside the key that a dominant resolves into is a new, local tonic and what follows is read in that key; in a blues, I7 is home. Only typefaces a phone or computer already carries are used, so the marking goes into a video as it is on screen. The settings offer other pairs of faces (a slab or a typewriter face for the tonic), and the marking can be switched off there or in the sheet's tools.
+Type the chords, tap them in, or paste a screenshot of a lead sheet (Claude reads it; see [How screenshot reading works](#how-screenshot-reading-works)). A tune that runs over several pages is read as one chart: add the pages in order (they can be reordered and removed), or add a page after the first has been read, in which case only the new page is read.
 
-   **Held melody notes are sung, not just sustained.** A note is played straight at first and, if it lasts, a vibrato opens out and widens towards its end: later and wider on long notes, more on the last note of a phrase than on one that leads to the next, slower in a ballad and quicker and narrower at speed, and none at all on a note too short for it to go round a few times (under about 0.7 seconds; a half note at a fast tempo is played straight). How wide depends on the sound (a sax more than a flute; struck sounds such as vibes, bells and electric pianos have none). A key you hold on your own keyboard does the same. The melody is always one voice: the sax and the two synth leads are a pair of oscillators tuned a few cents apart when you play them yourself, which is two instruments in unison, and a single oscillator when they play the tune, where a pair is heard as the melody being doubled.
+### The band
 
-   **A horn that is played, not just sounded.** The chiptune band's melody is an **8-bit bop sax**: a saxophone made of a pulse, a sawtooth, a square and a triangle wave, and played the way a bebop horn is played. The line is read first (`hornPhrasing`): in a run of eighth notes the off-beats are tongued and the beats slurred into, so the accents fall off the beat, but the tongue inside a run is a light one and the air never stops (only the start of a phrase, a repeated note and a clipped last note are struck hard); the top of a line is leaned on, often flicked into from the half step below, the bottom of a turn is ghosted, and the note before an accent is held back; triplets go by under one slur; a phrase that ends short ends clipped and accented, sometimes falling away in pitch, and one that ends long rings, with a quick narrow vibrato coming in late; at speed fewer notes are tongued. The instrument then carries it out: one note at a time, the pitch sliding under the fingers through a slur while the sound goes on; the four waves built from harmonics that all add (so the second to fifth harmonics are nearly as strong as the fundamental, as a saxophone's are, and there is no digital fizz); three fixed resonances where a saxophone's are; brighter and buzzier the harder it is blown, mostly air and fundamental when soft and low; breath on the attacks and at the end of a phrase; vibrato that moves the loudness and brightness with the pitch; a little room around it; and it sits behind the beat. It can be chosen as the melody sound in any vibe, and as the keyboard's sound, where a second key slurs from the first.
+A rhythm section plays the changes: recorded upright piano and double bass with synth drums (synth piano and bass are a switchable option), at any tempo, with adjustable swing and a count-in. Each part has a volume slider and a mute.
 
-5. **Keep your tunes.** The **Tunes** button lists saved charts. A tune read from a screenshot is saved by itself; any other chart can be saved with one tap, and changes to an open tune (notes, text, tempo, feel) are saved as you make them. Tunes are kept in the browser's storage; when the app runs as a claude.ai artifact they are also kept in the artifact's private per-person storage, so they follow you between devices. Your settings are kept the same way (the mix, mutes, vibe, piano style, sounds, keyboard set-up, and which tune is open): in the browser, and with your account where the app runs as an artifact, since a viewer there may keep no storage of its own and the page reloads whenever a new version is put up. The Shorts panel shows the mix that is about to be recorded. When the page is closed, or on a phone put out of sight, the music stops and the output is shut within a few thousandths of a second, so nothing is left sounding as the page goes.
+**Feels.** Swing; **bebop** (fast and light: short off-beat stabs, the bass drum dropping bombs); **hard bop** (heavier and bluesier: strong 2 and 4, a rim click on 4, piano figures stated and repeated like riffs); **Charleston** (beat 1 and the "and" of 2 on every bar); **four to the bar** (a chord on every beat over a strong walking bass, as in the Oscar Peterson trio); **modal** (bass pedal and ostinato, rolling triplet drums with three-against-four accents, hammered piano, as in the Coltrane quartet); two feel, ballad, bossa and even 8ths.
 
-6. **Record a Short.** **Shorts** opens a bare stage for a vertical video: only the tune's title, the sheet and the chord-aware keyboard. The layout follows how YouTube actually shows a Short: it keeps the middle 9:16 of the picture and enlarges it to fill the screen above its navigation bar, which on a tall phone cuts about 5% off each side, and it draws a top bar, a column of buttons and a caption over the rest. The sheet shows whole lines: by default four bars a line, like a page, with the playing line second from the top; or two bars a line with larger notes. **Save video** makes the file directly: the stage is drawn on a 1080×1920 canvas and recorded with the sound (MP4 where the browser can encode H.264, otherwise WebM). The video is exactly one chorus, recorded with the band already going round, so the last frame and the last sound run straight into the first and the Short loops in time. To record the screen yourself instead, tap Start: the controls disappear, the tune plays once with no count-in, and a tap on the sheet stops it. A guide can show where YouTube's cuts and overlays will fall.
+**A style for each player.** A feel sets all three players, and each can leave it: the piano's rhythm, the bass line and the drum pattern have their own menus, which start on "Auto (follows the feel)". Each player makes their own random choices, so changing one leaves the other two playing exactly what they were. Drums can also be set to brushes, hi-hat on 2 & 4, a metronome click or off.
+
+**Drum fills into resolutions.** At the end of a chord acting as a dominant (a V going to its I, or a tritone substitute) the drums lean into the resolution, played out so that it carries over the band. A passing resolution gets a stroke or two on the snare or bass drum, most of the time and never two bars running. The cadences the form turns on (into a section, the top of the form, an eight-bar phrase, or the tonic of the key) get a short fill on the snare, landing on the bass drum and the ride, in the pattern's own language: swung strokes or triplets, sixteenths in the straight feels, a brush sweep in a ballad. A fill uses only the drums the pattern is played on (no toms, no crash), and only the strokes of a fill are made louder. It can be switched off.
+
+**Piano voicings.** Five comping styles: **standard** voicings; **quartal** (stacked fourths sliding through the chord's mode over heavy open fifths in the left hand); **shell** (the 3rd and the 7th only); **shell + extensions** (3rd and 7th with a colour tone: the tension the symbol names, or else whichever of the two that fit best leads most smoothly); and **rootless** (3rd, 7th and the extensions that fit the chord in the tune's key, in four voices, with no root and no fifth). Apart from quartal, which moves in parallel by design, every style is voiced for the whole chorus at once: the inversion of each chord is chosen so that the total movement of the voices is the least possible, counting the turn from the last chord back to the first, so a 7th falls by step to the next 3rd and a 3rd is held as the next 7th.
+
+**Vibes.** A switch changes the whole band: **Default** (the jazz group above), **Chiptune** (square-wave chords, triangle bass, noise-channel drums, no reverb; the chords are struck whole as three-note voicings, the 3rd, the 7th and one colour, so the harmony stays clear in a sound that buzzy) or **Lo-fi** (warbling tape piano, soft bass, muffled drums and vinyl crackle, with a slider each for the tape warble and the vinyl noise). Each vibe brings matching melody and keyboard sounds and remembers the ones you pick.
+
+### The keyboard
+
+Improvise on top with a touch keyboard that changes colour with every chord. You choose how much help it gives:
+
+- **Chord tones**: root, 3rd, 5th, 7th
+- **+ Extensions**: adds the 9ths, 11ths, 13ths and alterations that fit
+- **Full scale**: the scale that best fits each chord (Dorian on m7, altered on 7alt, Locrian on m7b5, and so on)
+- **All notes**: chromatic, with the chord colours still shown
+
+Tap the scale name to pick your own scale for a chord, for every chord with that symbol or for just one bar. The picker suggests scales for the chord first and lets you preview them. It can also build a scale on another root (for example, B♭ melodic minor over A7alt). Choose a **Piano** view (other keys locked or dimmed) or a **Pads** view that shows only the notes you can play, as big buttons for small screens.
+
+### The sheet
+
+In **Spectate** mode the lead sheet is the main view, drawn as real notation with chord symbols above the staff. While the tune plays, the melody note lights up karaoke-style, earlier notes fade, and the page scrolls along. The chord-aware keyboard underneath marks the melody key (♪) and shows what the note is against the current chord, for example "E♭5 · b7 · chord tone". You can mute the melody to follow silently.
+
+- **Two views.** **Follow** (large notation that scrolls with the music) and **Full page** (the whole sheet scaled to fit the screen, like looking at the page itself). Each line carries the number of its first bar, small, over the clef.
+- **Degrees under the notes.** Colour-coded, and set like words under a tune: on one level line beneath each staff, below the lowest stem or beam, dropping to a second line where two would touch, so they never sit on the notes or on each other.
+- **Laid out to be read.** Bars are as wide as their contents call for, and a line too crowded to read (four bars solid with eighth notes, or bars of sixteenths) is cut in two. Notes are beamed within the beat and never across a rest. What has been played on a line stays faded until the line is done, through rests and the gaps between notes.
+- **Tap any note to correct it.** The keyboard gives way to a small editor with step up/down (following the key signature), sharp/flat, octave, length, rest, tie, add, delete and undo, and each change is heard and drawn at once. An empty bar can be tapped to write a note there.
+
+**Tonic and dominant chords are set in typefaces of their own.** Every chord symbol is black; a chord at rest (tonic) is set in an upright serif, a chord pulling towards a resolution (dominant) in the italic, and every other chord keeps the plain face. The chart is read the way a player reads it: a dominant seventh that resolves (down a fifth, or down a semitone as a tritone substitute) or that follows its own ii is a dominant wherever it stands; chords of the key otherwise take the function of their degree; a chord outside the key that a dominant resolves into is a new, local tonic and what follows is read in that key; in a blues, I7 is home. Only typefaces a phone or computer already carries are used, so the marking goes into a video as it is on screen. The settings offer other pairs of faces (a slab or a typewriter face for the tonic), and the marking can be switched off there or in the sheet's tools.
+
+### The melody's voice
+
+The melody's sound can be chosen (sax, flute, vibes, electric piano, muted trumpet, organ and more), and so can your own keyboard's.
+
+**Held notes are sung, not just sustained.** A note is played straight at first and, if it lasts, a vibrato opens out and widens towards its end: later and wider on long notes, more on the last note of a phrase than on one that leads to the next, slower in a ballad and quicker and narrower at speed, and none at all on a note too short for it to go round a few times (under about 0.7 seconds; a half note at a fast tempo is played straight). How wide depends on the sound (a sax more than a flute; struck sounds such as vibes, bells and electric pianos have none). A key you hold on your own keyboard does the same.
+
+**The melody is always one voice.** The sax and the two synth leads are a pair of oscillators tuned a few cents apart when you play them yourself, which is two instruments in unison, and a single oscillator when they play the tune, where a pair is heard as the melody being doubled.
+
+**A horn that is played, not just sounded.** The chiptune band's melody is an **8-bit bop sax**: a saxophone made of a pulse, a sawtooth, a square and a triangle wave, and played the way a bebop horn is played.
+
+- *How the line is played* (`hornPhrasing`). In a run of eighth notes the off-beats are tongued and the beats slurred into, so the accents fall off the beat, but the tongue inside a run is a light one and the air never stops (only the start of a phrase, a repeated note and a clipped last note are struck hard). The top of a line is leaned on, often flicked into from the half step below; the bottom of a turn is ghosted; the note before an accent is held back. Triplets go by under one slur. A phrase that ends short ends clipped and accented, sometimes falling away in pitch; one that ends long rings, with a quick narrow vibrato coming in late. At speed fewer notes are tongued.
+- *The instrument* (`chipSax`). One note at a time, the pitch sliding under the fingers through a slur while the sound goes on. The four waves are built from harmonics that all add, so the second to fifth harmonics are nearly as strong as the fundamental, as a saxophone's are, and there is no digital fizz. Three fixed resonances sit where a saxophone's are. It is brighter and buzzier the harder it is blown, and mostly air and fundamental when soft and low. There is breath on the attacks and at the end of a phrase, vibrato that moves the loudness and brightness with the pitch, a little room around it, and it sits behind the beat.
+
+It can be chosen as the melody sound in any vibe, and as the keyboard's sound, where a second key slurs from the first.
+
+### Tunes and settings
+
+The **Tunes** button lists saved charts. A tune read from a screenshot is saved by itself; any other chart can be saved with one tap, and changes to an open tune (notes, text, tempo, feel) are saved as you make them. Tunes are kept in the browser's storage; when the app runs as a claude.ai artifact they are also kept in the artifact's private per-person storage, so they follow you between devices.
+
+Your settings are kept the same way (the mix, mutes, vibe, piano style, sounds, keyboard set-up, and which tune is open): in the browser, and with your account where the app runs as an artifact, since a viewer there may keep no storage of its own and the page reloads whenever a new version is put up.
+
+When the page is closed, or on a phone put out of sight, the music stops and the output is shut within a few thousandths of a second, so nothing is left sounding as the page goes.
+
+### Shorts
+
+**Shorts** opens a bare stage for a vertical video: only the tune's title, the sheet and the chord-aware keyboard. The layout follows how YouTube actually shows a Short: it keeps the middle 9:16 of the picture and enlarges it to fill the screen above its navigation bar, which on a tall phone cuts about 5% off each side, and it draws a top bar, a column of buttons and a caption over the rest. The sheet shows whole lines: by default four bars a line, like a page, with the playing line second from the top; or two bars a line with larger notes. The panel shows the mix that is about to be recorded.
+
+**Save video** makes the file directly: the stage is drawn on a 1080×1920 canvas and recorded with the sound (MP4 where the browser can encode H.264, otherwise WebM). The video is exactly one chorus, recorded with the band already going round, so the last frame and the last sound run straight into the first and the Short loops in time. A tune with a pickup starts on the pickup, and so stops where the pickup comes round again, just short of the last bar line.
+
+To record the screen yourself instead, tap Start: the controls disappear, the tune plays once with no count-in, and a tap on the sheet stops it. A guide can show where YouTube's cuts and overlays will fall.
 
 ## Layout
 
@@ -38,22 +101,28 @@ packages/core   Pure TypeScript music engine (no DOM, fully unit-tested)
   chart.ts        Text chart format <-> Chart model, bar timeline
   voicing.ts      The notes of a full comping chord, and its inversions
   guideVoicing.ts Shell, shell + extensions and rootless voicings; voice leading over a whole chorus
-  arrange.ts      Feels -> bass / piano / drum events (walking bass, comping, ride)
+  arrange.ts      Feels -> bass / piano / drum events (walking bass, comping, patterns, fills)
+  function.ts     What each chord is doing in the harmony: tonic, subdominant, dominant
   improv.ts       Scale library, chord->scale suggestions, note guides per level
   melody.ts       Melody notes: pitch parsing, the m| text format, note ids
+  vibrato.ts      When a held note gets vibrato, and how much
+  hornPhrasing.ts How a bebop horn plays a line: tongue, slur, accent, ghost, bend
   key.ts          Keys: parsing, key signatures, in-key scale choice
-  leadSheet.ts    Fallback reader: instructions + clean-up for whole-page reading
+  leadSheet.ts    Fallback reader: instructions + clean-up for whole-page reading; joining pages
   systemRead.ts   Line-by-line reader: pairs Claude's reading with measured noteheads
   edit.ts         Corrections to one melody note (step, semitone, length, rest, add, delete)
 apps/web        React + Vite PWA, Tone.js audio
   audio/engine.ts   Schedules arrangements, loops choruses, hosts the lead synth
   audio/kits.ts     The backing band for each vibe (default, chiptune, lo-fi)
-  audio/chipSax.ts  The 8-bit bop sax: a horn built from three plain waves, played note by note
   audio/sounds.ts   Selectable instrument sounds for the melody and your keyboard
+  audio/chipSax.ts  The 8-bit bop sax: a horn built from four plain waves, played note by note
+  lib/staves.ts, lib/noteheads.ts   Finding the staves and measuring the noteheads in a photo
+  lib/settings.ts   Settings kept in the browser and with the account
+  lib/library.ts    Saved tunes
   lib/stageVideo.ts Draws the Shorts stage on a canvas and records it to a video file
-  components/       ChartView, Sheet (VexFlow notation + karaoke highlight),
-                    ChartInput (type / screenshot / tap), Transport,
-                    ImprovPanel + ImprovKeyboard, ScalePicker
+  components/       ChartView, Sheet (VexFlow notation + karaoke highlight), NoteEditor,
+                    ChartInput (type / screenshots / tap), Transport, TunesSheet,
+                    ImprovPanel + ImprovKeyboard, ScalePicker, ShortsStage + ShortsVideo
 apps/server     Express API: POST /api/read-chart (lead-sheet image -> Chart JSON via Claude)
 ```
 
