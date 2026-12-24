@@ -96,3 +96,8 @@ export function melodyBarToText(notes: MelodyNote[], beatsPerBar: number): strin
 export function melodyNoteId(barIndex: number, noteIndex: number): string {
   return `${barIndex}-${noteIndex}`;
 }
+
+/** The id of a note of a written bass line: as a melody note's, with a "b" in front. */
+export function bassNoteId(barIndex: number, noteIndex: number): string {
+  return `b${barIndex}-${noteIndex}`;
+}

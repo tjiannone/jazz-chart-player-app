@@ -345,3 +345,78 @@ describe("a tune on several pages", () => {
     expect(systemReadPrompt(1, { hasHeader: false, firstLine: 3, page: { number: 2, of: 2 } })).toContain("(line 3 of page 2 of 2)");
   });
 });
+
+describe("a bass line written under the melody", () => {
+  const note = (pos: string, beats: number, more: Record<string, unknown> = {}) => ({ pos, acc: "none", beats, tie: false, ...more });
+  const bar = (notes: unknown[], chords: unknown[] = [], more: Record<string, unknown> = {}) => ({ repeat_start: false, ending: null, section: null, chords, acc_count: 0, notes, bar_end: "single", ...more });
+  // Two systems of two staves each: melody over a bass part.
+  const reply = {
+    title: "Vamp",
+    composer: null,
+    key_signature: { type: "flats", count: 1 },
+    time_signature: { beats: 4, unit: 4 },
+    lines: [
+      { clef: "treble", bars: [bar([note("on blue", 2), note("on purple", 2)], [{ symbol: "Dm7", beats: 4 }]), bar([note("blue-purple", 4)], [{ symbol: "Dm7", beats: 4 }])] },
+      // On a bass staff the same positions are other notes: "on green" is D3, "on purple" A3, the first ledger line above is middle C.
+      { clef: "bass", bars: [bar([note("on green", 1.5), note("on purple", 0.5), note("rest", 1), note("ledger above 1", 1)]), bar([note("on green", 1), note("on blue", 1), note("on purple", 1, { tie: true }), note("on purple", 1)])] },
+      { clef: "treble", bars: [bar([note("on green", 2, { acc: "natural" }), note("orange-green", 2)], [{ symbol: "G7", beats: 4 }]), bar([note("green-blue", 4)], [{ symbol: "Cmaj7", beats: 4 }])] },
+      { clef: "bass", bars: [bar([note("on red", 2), note("on orange", 2, { acc: "natural" })]), bar([note("orange-green", 4)])] },
+    ],
+    uncertain: [],
+  };
+
+  it("is read as the bass part of the bars above it, with a bass staff's note names", () => {
+    const { chart, uncertainties } = buildChartFromLines([reply]);
+    const bars = chart.sections.flatMap((s) => s.bars);
+    expect(uncertainties).toEqual([]);
+    // Four bars, not eight: the bass lines add no bars of their own.
+    expect(bars).toHaveLength(4);
+    expect(bars.map((b) => b.chords[0]!.symbol)).toEqual(["Dm7", "Dm7", "G7", "Cmaj7"]);
+    expect(bars[0]!.melody!.map((n) => n.pitch)).toEqual(["D5", "F5"]);
+    expect(bars[0]!.bass).toEqual([
+      { pitch: "D3", beats: 1.5 },
+      { pitch: "A3", beats: 0.5 },
+      { pitch: null, beats: 1 },
+      { pitch: "C4", beats: 1 },
+    ]);
+    // The tie holds within the bass part; the key signature (one flat) reaches it too.
+    expect(bars[1]!.bass!.map((n) => n.pitch)).toEqual(["D3", "F3", "A3", "A3"]);
+    expect(bars[1]!.bass![2]!.tie).toBe(true);
+    expect(bars[2]!.bass!.map((n) => n.pitch)).toEqual(["G2", "B2"]);
+    expect(bars[3]!.bass!.map((n) => n.pitch)).toEqual(["C3"]);
+    // And the melody is untouched by it: B natural as marked, then A.
+    expect(bars[2]!.melody!.map((n) => n.pitch)).toEqual(["B4", "A4"]);
+  });
+
+  it("takes the flat of the key on a bass staff's own B, and says when a bar has nothing above it", () => {
+    const flat = { ...reply, lines: [reply.lines[0], { clef: "bass", bars: [bar([note("on orange", 4)]), bar([note("on orange", 4)]), bar([note("on red", 4)])] }] };
+    const { chart, uncertainties } = buildChartFromLines([flat]);
+    const bars = chart.sections.flatMap((s) => s.bars);
+    expect(bars).toHaveLength(2);
+    expect(bars[0]!.bass!.map((n) => n.pitch)).toEqual(["Bb2"]);
+    expect(uncertainties.some((u) => /bass line has no bar of melody above it/.test(u))).toBe(true);
+  });
+
+  it("uses the heights measured on the bass staff, past its clef", () => {
+    const head = (x: number, step: number, hollow = false) => ({ x, step, residual: 0, hollow });
+    const measured = [
+      { hasClef: true, barLines: [24], notes: [head(10, 6, true), head(17, 8, true), head(30, 7, true)] },
+      // A bass clef is not seen by measuring (hasClef false), and its dot measures like a notehead at x = 1.5:
+      // it must not be taken for the first note. The model read the first note a step out; the measurement puts it right.
+      { hasClef: false, barLines: [24], notes: [head(1.5, 6), head(10, 4), head(14, 8), head(21, 10), head(27, 4), head(31, 6), head(35, 8), head(39, 8)] },
+    ];
+    const wrong = JSON.parse(JSON.stringify({ ...reply, lines: reply.lines.slice(0, 2) }));
+    wrong.lines[1].bars[0].notes[0].pos = "green-blue";
+    const { chart } = buildChartFromLines([wrong], { measured, linesPerReply: [2] });
+    const bars = chart.sections.flatMap((s) => s.bars);
+    expect(bars[0]!.bass!.map((n) => n.pitch)).toEqual(["D3", "A3", null, "C4"]);
+    expect(bars[1]!.bass!.map((n) => n.pitch)).toEqual(["D3", "F3", "A3", "A3"]);
+    expect(bars[0]!.melody!.map((n) => n.pitch)).toEqual(["D5", "F5"]);
+  });
+
+  it("asks for the clef of every line", () => {
+    const prompt = systemReadPrompt(4, { hasHeader: false, firstLine: 1 });
+    expect(prompt).toContain('"clef": "treble" | "bass"');
+    expect(prompt).toMatch(/bass clef/);
+  });
+});

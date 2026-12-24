@@ -3,7 +3,7 @@ import { isNoChord, parseChord } from "./chord";
 import { defaultScaleFor, getScale } from "./improv";
 import type { ParsedKey } from "./key";
 import { mod12, nearestWithPc } from "./notes";
-import { melodyNoteId, parsePitch } from "./melody";
+import { bassNoteId, melodyNoteId, parsePitch } from "./melody";
 import type { Bar, BarTiming, Chart, DrumEvent, DrumVoice, MelodyEvent, NoteEvent, ParsedChord, PerformanceEvent } from "./types";
 import { fullVoicings, GUIDE_ZONE, guideVoicings, type GuideVoicing, type VoicingZone } from "./guideVoicing";
 import { BASS_HIGH, BASS_LOW } from "./voicing";
@@ -265,6 +265,7 @@ export function arrange(chart: Chart, options: ArrangeOptions): Arrangement {
     for (const e of events) e.time += pickupBeats;
   }
   events.push(...melodyEvents(ctx, bars, timing, pickupBeats));
+  playWrittenBass(events, writtenBass(ctx, bars, timing, pickupBeats), bars, timing);
   events.sort((a, b) => a.time - b.time);
 
   const countInBars = options.countInBars ?? 1;
@@ -763,6 +764,73 @@ function quartalComp(ctx: Ctx, key: ParsedKey | null | undefined): NoteEvent[] {
 }
 
 // --- Melody -------------------------------------------------------------
+
+/**
+ * A bass line written on the page, as the bass plays it: swing on the off-beat eighths, tied
+ * notes held as one. A bass part is written an octave above where a double bass sounds, so a
+ * line that goes above the top of the instrument here (E3) is played an octave down, all of it.
+ */
+function writtenBass(ctx: Ctx, bars: Bar[], timing: BarTiming[], pickupBeats: number): NoteEvent[] {
+  const swung = (t: number) => sw(ctx, t - pickupBeats) + pickupBeats;
+  const out: NoteEvent[] = [];
+  let tied: { event: NoteEvent; endStraight: number } | null = null;
+  bars.forEach((bar, barIndex) => {
+    let pos = timing[barIndex]!.startBeat;
+    if (!bar.bass?.length) {
+      tied = null;
+      return;
+    }
+    bar.bass.forEach((note, i) => {
+      const start = pos;
+      pos += note.beats;
+      const id = bassNoteId(barIndex, i);
+      const pitch = note.pitch ? parsePitch(note.pitch) : null;
+      if (!pitch) {
+        tied = null;
+        return;
+      }
+      const t: { event: NoteEvent; endStraight: number } | null = tied;
+      if (t && t.event.midi[0] === pitch.midi && Math.abs(t.endStraight - start) < 1e-6) {
+        t.event.ids!.push(id);
+        t.endStraight = pos;
+        t.event.duration = swung(pos) - t.event.time;
+        tied = note.tie ? t : null;
+        return;
+      }
+      const time = swung(start);
+      const onBeat = Math.abs(start - pickupBeats - Math.round(start - pickupBeats)) < 1e-6;
+      const event: NoteEvent = { track: "bass", time, duration: swung(pos) - time, midi: [pitch.midi], velocity: onBeat ? 0.88 : 0.8, ids: [id] };
+      out.push(event);
+      tied = note.tie ? { event, endStraight: pos } : null;
+    });
+  });
+  if (!out.length) return out;
+  const top = Math.max(...out.map((e) => e.midi[0]!));
+  const down = top > BASS_HIGH ? 12 : 0;
+  for (const e of out) {
+    e.midi = [e.midi[0]! - down];
+    // A hair of space, so that a repeated note is heard to be struck again.
+    e.duration = Math.max(0.1, e.duration - 0.04);
+  }
+  return out;
+}
+
+/** In the bars that have a written bass line, the bass plays that and nothing of its own. */
+function playWrittenBass(events: PerformanceEvent[], written: NoteEvent[], bars: Bar[], timing: BarTiming[]): void {
+  const spans = bars.flatMap((bar, i) => (bar.bass?.length ? [[timing[i]!.startBeat, timing[i]!.startBeat + timing[i]!.beats] as const] : []));
+  if (!spans.length) return;
+  for (let k = events.length - 1; k >= 0; k--) {
+    const e = events[k]!;
+    if (e.track !== "bass") continue;
+    if (spans.some(([from, to]) => e.time >= from - 1e-6 && e.time < to - 1e-6)) events.splice(k, 1);
+    else {
+      // A note of the bass's own that would ring on into a written bar stops at the bar line.
+      const into = spans.find(([from]) => e.time < from && e.time + e.duration > from);
+      if (into) e.duration = Math.max(0.05, into[0] - e.time - 0.02);
+    }
+  }
+  events.push(...written);
+}
 
 /** Melody notes as played: swing applied to off-beat 8ths, tied notes merged. */
 function melodyEvents(ctx: Ctx, bars: Bar[], timing: BarTiming[], pickupBeats: number): MelodyEvent[] {

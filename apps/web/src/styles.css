@@ -255,6 +255,16 @@ input[type="range"] { accent-color: var(--accent); }
   user-select: none;
   -webkit-user-select: none;
 }
+/* A tune with a written bass line: the melody's keyboard over the bass's, each a little over half height. */
+.keys-split { display: flex; flex-direction: column; gap: 4px; }
+.keys-split .keys { height: clamp(53px, 10.8vh, 103px); }
+.improv.compact .keys-split .keys { height: clamp(46px, 7.8dvh, 73px); }
+.page-view .improv.compact .keys-split .keys { height: clamp(37px, 5.8dvh, 58px); }
+.shorts .keys-split, .shorts .keys-one { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
+.shorts .keys-split .keys { flex: 1 1 0; height: auto; min-height: 0; }
+.keys-split .key { padding-bottom: 3px; font-size: 0.86em; }
+/* At this height the note sign would sit on the key's own label: the orange frame says it alone. */
+.keys-split .key.melody-now::before { display: none; }
 .key { position: relative; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; padding-bottom: 6px; }
 /* Solid colours only: every key keeps a crisp edge, and a black key always reads as a black key.
    White keys light up in the bright role colour, black keys in a deep shade of the same colour. */

@@ -29,6 +29,8 @@ export interface ChartParseResult {
  *     Use "/" to hold the previous chord for one beat, e.g. "C7 / / F7".
  *   - "%" repeats the previous bar, "N.C." is no chord.
  *   - A line with no "|" at all is read as one chord per bar (quick to type on a phone).
+ *   - A line starting with "b|" (or "bass:") holds a written bass line in the same way; the bass
+ *     plays it in those bars instead of its own line.
  *   - A line starting with "m|" holds the melody for the chord line above it, bar for bar:
  *       | Cm7 F7      | Bbmaj7 |
  *       m| G4 A4 Bb4 C5 | D5:3 r |
@@ -62,21 +64,24 @@ export function parseChartText(text: string): ChartParseResult {
     // Comment lines: "# note" or "// note" (a bare "#" inside a chord like F#7 is fine).
     if (!line || /^(#\s|#$|\/\/)/.test(line)) return;
 
-    const mel = /^(?:m|melody)\s*([|:])(.*)$/i.exec(line);
+    // A melody line ("m|" or "melody:") or a written bass line ("b|" or "bass:") for the chord line above.
+    // (The short bass form is lower-case only: "B | E | A" is three chords.)
+    const mel = /^(m|melody)\s*([|:])(.*)$/i.exec(line) ?? /^(b)(\|)(.*)$/.exec(line) ?? /^(bass)\s*([|:])(.*)$/i.exec(line);
     if (mel) {
+      const voice = /^b/i.test(mel[1]!) ? "bass" : "melody";
       // "m| a | b |" already used its first bar line; "melody: | a | b |" has its own.
-      let body = mel[2]!.trim();
-      if (mel[1] === ":") body = body.replace(/^\|/, "");
+      let body = mel[3]!.trim();
+      if (mel[2] === ":") body = body.replace(/^\|/, "");
       body = body.replace(/\|\s*$/, "");
       const parts = body.split("|").map((p) => p.trim());
       if (parts.length > lastLineBars.length) {
-        warnings.push(`Line ${lineNo + 1}: melody has ${parts.length} bars but the chord line above has ${lastLineBars.length}`);
+        warnings.push(`Line ${lineNo + 1}: ${voice} has ${parts.length} bars but the chord line above has ${lastLineBars.length}`);
       }
       parts.slice(0, lastLineBars.length).forEach((part, i) => {
         if (!part) return;
         const bar = lastLineBars[i]!;
         const beats = bar.chords.reduce((a, c) => a + c.beats, 0) || timeSignature.beats;
-        bar.melody = parseMelodyBar(part, beats, (msg) => warnings.push(`Line ${lineNo + 1}: ${msg}`));
+        bar[voice] = parseMelodyBar(part, beats, (msg) => warnings.push(`Line ${lineNo + 1}: ${msg}`));
       });
       return;
     }
@@ -238,8 +243,9 @@ export function chartToText(chart: Chart, extraMeta: Record<string, string | num
     for (let i = 0; i < section.bars.length; i += i < lead ? lead : 4) {
       const rowBars = section.bars.slice(i, i < lead ? lead : i + 4);
       out.push(`| ${rowBars.map((bar) => barToText(bar, beats)).join(" | ")} |`);
-      if (rowBars.some((b) => b.melody?.length)) {
-        out.push(`m| ${rowBars.map((b) => melodyBarToText(b.melody ?? [], b.chords.reduce((a, c) => a + c.beats, 0) || beats)).join(" | ")} |`);
+      for (const [mark, voice] of [["m", "melody"], ["b", "bass"]] as const) {
+        if (!rowBars.some((b) => b[voice]?.length)) continue;
+        out.push(`${mark}| ${rowBars.map((b) => melodyBarToText(b[voice] ?? [], b.chords.reduce((a, c) => a + c.beats, 0) || beats)).join(" | ")} |`);
       }
     }
   }

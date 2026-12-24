@@ -28,6 +28,8 @@ export class Engine {
   private arrangement: Arrangement | null = null;
   private melodyListeners = new Set<(now: MelodyNow | null) => void>();
   private melodyNow: MelodyNow | null = null;
+  private bassListeners = new Set<(now: MelodyNow | null) => void>();
+  private bassNow: MelodyNow | null = null;
   private sounds: { lead: SoundId; melody: SoundId } = { lead: "soft", melody: "sax" };
   private sampled: Sampled | null = null;
   private samplesLoading = false;
@@ -168,6 +170,18 @@ export class Engine {
   onMelody(fn: (now: MelodyNow | null) => void): () => void {
     this.melodyListeners.add(fn);
     return () => this.melodyListeners.delete(fn);
+  }
+
+  /** The note of a written bass line sounding now (none while the bass plays a line of its own). */
+  onBass(fn: (now: MelodyNow | null) => void): () => void {
+    this.bassListeners.add(fn);
+    return () => this.bassListeners.delete(fn);
+  }
+
+  private emitBass(now: MelodyNow | null): void {
+    if (this.bassNow === now) return;
+    this.bassNow = now;
+    this.bassListeners.forEach((fn) => fn(now));
   }
 
   private emitMelody(now: MelodyNow | null): void {
@@ -373,6 +387,7 @@ export class Engine {
     this.rig?.melody.synth.releaseAll();
     this.positionListeners.forEach((fn) => fn(-1));
     this.emitMelody(null);
+    this.emitBass(null);
   }
 
   onPosition(fn: (beat: number) => void): () => void {
@@ -462,6 +477,15 @@ export class Engine {
         vibrate(rig.melody, time, seconds, vibratoShape({ seconds, restAfter: rest, tempo, midi: e.midi }));
       }
       return;
+    }
+    if (e.track === "bass" && e.ids) {
+      // A written note: shown on the sheet and the keyboard as it sounds, muted or not.
+      const now: MelodyNow = { ids: e.ids, midi: e.midi[0]! };
+      const draw = Tone.getDraw();
+      draw.schedule(() => this.emitBass(now), time);
+      draw.schedule(() => {
+        if (this.bassNow === now) this.emitBass(null);
+      }, time + Tone.Time(ticks(e.duration)).toSeconds());
     }
     if (this.mute[e.track]) return;
     const kit = rig.kit;

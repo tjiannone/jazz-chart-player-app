@@ -171,6 +171,14 @@ export default function App() {
   const [melodyNow, setMelodyNow] = useState<MelodyNow | null>(null);
   useEffect(() => engine.onPosition(setBeat), []);
   useEffect(() => engine.onMelody(setMelodyNow), []);
+  /** A written bass line gets a keyboard of its own: from the C at or below its lowest note as played. */
+  const bassLow = useMemo(() => {
+    const lowest = arrangement.events.reduce((m, e) => (e.track === "bass" && e.ids ? Math.min(m, e.midi[0]!) : m), Infinity);
+    return lowest === Infinity ? null : Math.floor(lowest / 12) * 12;
+  }, [arrangement]);
+  /** The note of a written bass line sounding now. */
+  const [bassNow, setBassNow] = useState<MelodyNow | null>(null);
+  useEffect(() => engine.onBass(setBassNow), []);
   useEffect(() => engine.onBacking(setBackingState), []);
   useEffect(() => engine.setBacking(backing), [backing]);
   useEffect(() => engine.setVibe(vibe), [vibe]);
@@ -494,6 +502,7 @@ export default function App() {
     sheetDrawn,
     // On the stage the playing line sits at the top, or one line down when the page shows several.
     shorts ? (shortsBars === 4 ? 1 : 0) : "center",
+    bassNow?.ids ?? null,
   );
 
   const applyOverride = (bar: number, slot: number, symbol: string, choice: ScaleChoice | null, scope: OverrideScope) => {
@@ -552,6 +561,9 @@ export default function App() {
         guide={guide}
         melody={melodyReadout}
         low={((displayOctave ?? improv.octave) + 1) * 12}
+        bassLow={bassLow}
+        bassMidi={bassNow?.midi ?? null}
+        bassIds={bassNow?.ids ?? null}
         octaves={improv.octaves}
         lock={improv.lock}
         onNoteOn={noteOn}
@@ -756,6 +768,8 @@ export default function App() {
           onNoteOff={noteOff}
           melody={melodyReadout}
           displayOctave={displayOctave}
+          bassLow={bassLow}
+          bassMidi={bassNow?.midi ?? null}
           leadSound={leadSound}
           setLeadSound={setLeadSound}
           compact={mode === "spectate" && !showEditor}

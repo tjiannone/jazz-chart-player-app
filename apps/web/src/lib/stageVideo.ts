@@ -118,7 +118,7 @@ export async function captureSheet(host: HTMLElement): Promise<SheetAssets> {
     let firstNoteX = Infinity;
     let bandTop = Infinity;
     for (const g of svg.querySelectorAll<SVGGElement>('g.vf-stavenote[id^="vf-n"]')) {
-      const m = /^vf-n(\d+-\d+)-/.exec(g.id);
+      const m = /^vf-n(b?\d+-\d+)-/.exec(g.id);
       if (!m) continue;
       // Heads, stems, flags and accidentals; not the degree written underneath.
       let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
@@ -155,6 +155,9 @@ export interface StageState {
   low: number;
   octaves: number;
   lock: boolean;
+  /** A written bass line: a second keyboard from this note (a C), with the bass note sounding marked. */
+  bassLow: number | null;
+  bassMidi: number | null;
 }
 
 const ROLE = { root: "#f2c14e", chord: "#6fd3c7", tension: "#b48cff", scale: "#7f93ad", avoid: "#d97a7a", outside: "#8d93a3" } as const;
@@ -254,7 +257,14 @@ export class StageRenderer {
 
     // --- keyboard
     const ky = (split + 8 + 34 + 6) * u;
-    this.drawKeys(s, lx, ky, lw, bottom * u - ky);
+    const kh = bottom * u - ky;
+    if (s.bassLow === null) this.drawKeys(s, lx, ky, lw, kh, s.low, s.melody?.midi ?? -1);
+    else {
+      // Two keyboards, the melody's over the bass's.
+      const upper = Math.round(kh * 0.55);
+      this.drawKeys(s, lx, ky, lw, upper, s.low, s.melody?.midi ?? -1);
+      this.drawKeys(s, lx, ky + upper + 5 * u, lw, kh - upper - 5 * u, s.bassLow, s.bassMidi ?? -1);
+    }
   }
 
   private drawSheet(s: StageState, now: number, x: number, y: number, w: number, h: number): void {
@@ -335,17 +345,16 @@ export class StageRenderer {
     ctx.restore();
   }
 
-  private drawKeys(s: StageState, x: number, y: number, w: number, h: number): void {
+  private drawKeys(s: StageState, x: number, y: number, w: number, h: number, low: number, melodyKey: number): void {
     const { ctx } = this;
     const u = UNIT;
-    const high = s.low + s.octaves * 12;
+    const high = low + s.octaves * 12;
     const whites: number[] = [];
-    for (let m = s.low; m <= high; m++) if (!BLACK_KEYS.has(m % 12)) whites.push(m);
+    for (let m = low; m <= high; m++) if (!BLACK_KEYS.has(m % 12)) whites.push(m);
     const ww = w / whites.length;
     const info = (m: number): GuideNote | undefined => s.guide?.notes[m % 12];
     const playable = (m: number) => !s.lock || !s.guide || info(m)?.enabled === true;
     const lit = (m: number) => !!s.guide && info(m)?.enabled === true;
-    const melodyKey = s.melody?.midi ?? -1;
 
     ctx.textAlign = "center";
     whites.forEach((m, i) => {
@@ -369,7 +378,7 @@ export class StageRenderer {
       }
       if (m === melodyKey) this.markMelody(kx, y, ww, h, 0.66, "#e8590c");
     });
-    for (let m = s.low; m <= high; m++) {
+    for (let m = low; m <= high; m++) {
       if (!BLACK_KEYS.has(m % 12)) continue;
       const index = whites.findIndex((wm) => wm > m);
       const bw = ww * 0.64;

@@ -6,12 +6,13 @@ import {
   Formatter,
   Renderer,
   Stave,
+  StaveConnector,
   StaveNote,
   StaveTie,
   Tuplet,
   Voice,
 } from "vexflow";
-import { barTimeline, melodyNoteId, parseKey, parsePitch, type Bar, type Chart, type HarmonicFunction, type MelodyNote, type NoteRef, type NoteRole } from "@jcp/core";
+import { barTimeline, bassNoteId, melodyNoteId, parseKey, parsePitch, type Bar, type Chart, type HarmonicFunction, type MelodyNote, type NoteRef, type NoteRole } from "@jcp/core";
 import { faceFor, type FunctionFaces } from "../lib/functionFaces";
 import { prettySymbol } from "./ChartView";
 
@@ -149,6 +150,98 @@ const BAR_OVERHEAD = 26;
 const CLOSEST_SETTING = 0.86;
 const CLOSEST_SETTING_LARGE = 0.6;
 
+/**
+ * A written bass line gets a small staff of its own under the melody's: this much is added to
+ * every line of a tune that has one. Its lines are closer together and its notes smaller.
+ */
+const BASS_BAND = 62;
+const BASS_SPACING = 8;
+const BASS_GLYPH = 31;
+
+/** A bar of a written bass line, built like the melody's. */
+interface BassModel {
+  notes: StaveNote[];
+  ties: [StaveNote, StaveNote][];
+  tuplets: Tuplet[];
+  beams: Beam[];
+  voice: Voice;
+  first: StaveNote | null;
+  last: StaveNote | null;
+  tieOut: boolean;
+}
+
+function bassModel(barIndex: number, line: MelodyNote[], barBeats: number, keySpec: string): BassModel {
+  const notes: StaveNote[] = [];
+  const starts: number[] = [];
+  const ties: [StaveNote, StaveNote][] = [];
+  const groups = tripletGroups(line);
+  const groupNotes = new Map<number, StaveNote[]>();
+  let pos = 0;
+  let first: StaveNote | null = null;
+  let prevLast: StaveNote | null = null;
+  let prevTie = false;
+  line.forEach((n, i) => {
+    const pitch = n.pitch ? parsePitch(n.pitch) : null;
+    // A rest sits on the middle line of the bass staff.
+    const keyName = pitch ? `${pitch.letter.toLowerCase()}${pitch.accidental}/${pitch.octave}` : "d/3";
+    const inTriplet = groups[i]! >= 0;
+    const drawn = inTriplet ? [pieces(n.beats * 1.5)[0]!] : pieces(n.beats);
+    let firstPiece: StaveNote | null = null;
+    let lastPiece: StaveNote | null = null;
+    let piecePos = pos;
+    drawn.forEach(([dur, dots], k) => {
+      const sn = new StaveNote({ clef: "bass", keys: [keyName], duration: pitch ? dur : `${dur}r`, dots, auto_stem: true, glyph_font_scale: BASS_GLYPH });
+      // Smaller heads on a closer staff: shorter stems to match.
+      if (pitch) sn.setStemLength(28);
+      if (dots) Dot.buildAndAttach([sn], { all: true });
+      sn.setAttribute("id", `n${bassNoteId(barIndex, i)}-${k}`);
+      if (lastPiece && pitch) ties.push([lastPiece, sn]);
+      firstPiece ??= sn;
+      lastPiece = sn;
+      notes.push(sn);
+      starts.push(piecePos);
+      piecePos += inTriplet ? n.beats : (DURATIONS.find(([, d, dd]) => d === dur && dd === dots)?.[0] ?? 0.25);
+      if (inTriplet) {
+        sn.setStemDirection(1);
+        groupNotes.set(groups[i]!, [...(groupNotes.get(groups[i]!) ?? []), sn]);
+      }
+    });
+    if (i === 0) first = pitch ? firstPiece : null;
+    if (prevTie && prevLast && pitch && firstPiece) ties.push([prevLast, firstPiece]);
+    prevLast = pitch ? lastPiece : null;
+    prevTie = !!n.tie;
+    pos += n.beats;
+  });
+  const tuplets = [...groupNotes.values()].map((g) => new Tuplet(g, { num_notes: 3, notes_occupied: 2, bracketed: true, ratioed: false }));
+  const voice = new Voice({ num_beats: barBeats, beat_value: 4 }).setMode(Voice.Mode.SOFT);
+  voice.addTickables(notes);
+  Accidental.applyAccidentals([voice], keySpec);
+  // Beamed within the beat, and never across a rest, as the melody is.
+  const inTuplet = new Set(tuplets.flatMap((t) => t.getNotes()));
+  const beamed: StaveNote[][] = [];
+  let run: StaveNote[] = [];
+  let runBeat = -1;
+  notes.forEach((n, k) => {
+    const beamable = !n.isRest() && !inTuplet.has(n) && ["8", "16", "32"].includes(n.getDuration());
+    const beat = Math.floor(starts[k]! + 1e-6);
+    if (!beamable || beat !== runBeat) {
+      if (run.length > 1) beamed.push(run);
+      run = [];
+    }
+    if (beamable) run.push(n);
+    runBeat = beamable ? beat : -1;
+  });
+  if (run.length > 1) beamed.push(run);
+  const beams = [
+    ...beamed.map((group) => new Beam(group, true)),
+    ...tuplets.flatMap((t) => {
+      const group = (t.getNotes() as StaveNote[]).filter((n) => !n.isRest());
+      return group.length > 1 ? Beam.generateBeams(group, { maintain_stem_directions: true }) : [];
+    }),
+  ];
+  return { notes, ties, tuplets, beams, voice, first, last: prevLast, tieOut: prevTie };
+}
+
 /** One bar's notes, built and measured before it is known where the bar will go. */
 interface BarModel {
   notes: StaveNote[];
@@ -158,6 +251,8 @@ interface BarModel {
   tuplets: Tuplet[];
   beams: Beam[];
   voice: Voice | null;
+  /** The bar's written bass line, if it has one. */
+  bass: BassModel | null;
   formatter: Formatter | null;
   degrees: { note: StaveNote; text: string; role: NoteRole }[];
   /** The least width the notes can be set in, and the width the chord symbols want. */
@@ -206,12 +301,14 @@ function spreadLabels(labels: ChordLabel[], lo: number, hi: number): void {
  *
  * Each label is put inside its note's own group, so it lights up and fades with the note.
  */
-function placeDegrees(svg: SVGSVGElement, degrees: { x: number; text: string; role: NoteRole; note: StaveNote }[]): void {
+function placeDegrees(svg: SVGSVGElement, degrees: { x: number; text: string; role: NoteRole; note: StaveNote }[], below = Infinity): void {
   if (!degrees.length) return;
   let lowest = SHEET_ROW.staffBottom + 6;
   for (const g of svg.querySelectorAll<SVGGraphicsElement>("g.vf-stavenote, g.vf-beam, g.vf-stavetie")) {
+    // Only what belongs to the melody's staff: a bass staff underneath (from `below` down) is not in the way.
+    if (g.id.startsWith("vf-nb")) continue;
     const b = g.getBBox?.();
-    if (b && (b.width || b.height)) lowest = Math.max(lowest, b.y + b.height);
+    if (b && (b.width || b.height) && b.y + b.height / 2 < below) lowest = Math.max(lowest, b.y + b.height);
   }
   const top = lowest + 3;
   const tiers = [-Infinity, -Infinity, -Infinity]; // where the last label on each line ends
@@ -282,7 +379,10 @@ export const Sheet = memo(function Sheet({ chart, contextFor, showDegrees, layou
     const beatsPerBar = chart.timeSignature.beats;
     // Four bars to a line are packed a little tighter, like a printed sheet.
     const tight = layout === "page" || (stage && perRow === 4);
-    const rowHeight = tight ? (showDegrees ? 140 : 120) : showDegrees ? 150 : 132;
+    const baseHeight = tight ? (showDegrees ? 140 : 120) : showDegrees ? 150 : 132;
+    // A tune with a written bass line has a second, small staff under every line.
+    const hasBass = bars.some((b) => b.bass?.length);
+    const rowHeight = baseHeight + (hasBass ? BASS_BAND : 0);
     const pageWidth = box.width < 560 ? PAGE_WIDTH_NARROW : PAGE_WIDTH;
     let width = layout === "page" ? pageWidth : box.width - 8;
     if (stage) {
@@ -316,7 +416,7 @@ export const Sheet = memo(function Sheet({ chart, contextFor, showDegrees, layou
     // Build every bar's notes first, and measure them: the width a bar gets, and how many
     // bars share a line, depend on what is in it.
     const models: BarModel[] = bars.map((bar: Bar, barIndex) => {
-      const m: BarModel = { notes: [], starts: [], ties: [], tuplets: [], beams: [], voice: null, formatter: null, degrees: [], noteNeed: 0, chordNeed: 0, first: null, last: null, tieOut: false };
+      const m: BarModel = { notes: [], starts: [], ties: [], tuplets: [], beams: [], voice: null, bass: null, formatter: null, degrees: [], noteNeed: 0, chordNeed: 0, first: null, last: null, tieOut: false };
       const melody = bar.melody ?? [];
       const barBeats = timing[barIndex]!.beats;
       m.chordNeed = bar.chords.reduce((a, c) => a + (bar.pickup && c.symbol === "N.C." ? 0 : prettySymbol(c.symbol).length * 8.5 + LABEL_GAP), 0);
@@ -406,8 +506,14 @@ export const Sheet = memo(function Sheet({ chart, contextFor, showDegrees, layou
           }),
         ];
         m.voice = voice;
-        m.formatter = new Formatter().joinVoices([voice]);
-        m.noteNeed = m.formatter.preCalculateMinTotalWidth([voice]);
+      }
+      if (bar.bass?.length) m.bass = bassModel(barIndex, bar.bass, barBeats, keySpec);
+      // The two staves are set together, so that notes sounding together stand one above the other.
+      const voices = [m.voice, m.bass?.voice].filter((v): v is Voice => !!v);
+      if (voices.length) {
+        m.formatter = new Formatter();
+        for (const v of voices) m.formatter.joinVoices([v]);
+        m.noteNeed = m.formatter.preCalculateMinTotalWidth(voices);
       }
       return m;
     });
@@ -499,12 +605,35 @@ export const Sheet = memo(function Sheet({ chart, contextFor, showDegrees, layou
         bg.setAttribute("id", `sheet-bar-${barIndex}`);
         svg.insertBefore(bg, svg.firstChild);
 
+        // The bass staff: small, close under the melody's, joined to it at the start of the line.
+        let low: Stave | null = null;
+        if (hasBass) {
+          low = new Stave(x, baseHeight - 18, w, { spacing_between_lines_px: BASS_SPACING });
+          if (j === 0) {
+            low.addClef("bass", "small");
+            if (key && key.accidentals !== 0) low.addKeySignature(keySpec);
+          }
+          low.setContext(ctx).draw();
+          low.setNoteStartX(stave.getNoteStartX());
+          if (j === 0) new StaveConnector(stave, low).setType("singleLeft").setContext(ctx).draw();
+        }
+
         const { notes, starts, tuplets } = m;
         const melody = bar.melody ?? [];
         const barBeats = timing[barIndex]!.beats;
 
+        const voices = [m.voice, m.bass?.voice].filter((v): v is Voice => !!v);
+        if (m.formatter && voices.length) m.formatter.formatToStave(voices, stave);
+        if (m.bass && low) {
+          m.bass.voice.draw(ctx, low);
+          m.bass.beams.forEach((b) => b.setContext(ctx).draw());
+          m.bass.tuplets.forEach((t) => t.setContext(ctx).draw());
+          const ties = [...m.bass.ties];
+          const before = j > 0 ? models[row[j - 1]!]!.bass : null;
+          if (before?.tieOut && before.last && m.bass.first) ties.unshift([before.last, m.bass.first]);
+          ties.forEach(([a, b]) => new StaveTie({ first_note: a, last_note: b, first_indices: [0], last_indices: [0] }).setContext(ctx).draw());
+        }
         if (m.voice && m.formatter) {
-          m.formatter.formatToStave([m.voice], stave);
           m.voice.draw(ctx, stave);
           m.beams.forEach((b) => b.setContext(ctx).draw());
           tuplets.forEach((t) => t.setContext(ctx).draw());
@@ -593,7 +722,7 @@ export const Sheet = memo(function Sheet({ chart, contextFor, showDegrees, layou
         l.el.setAttribute("x", String(Math.round(l.x * 10) / 10));
       }
 
-      placeDegrees(svg, rowDegrees);
+      placeDegrees(svg, rowDegrees, hasBass ? baseHeight - 6 : Infinity);
     });
 
     // Page view: the page fills the screen's width (times the reader's zoom) and scrolls.
@@ -647,7 +776,7 @@ export const Sheet = memo(function Sheet({ chart, contextFor, showDegrees, layou
     const el = inner.current;
     if (!onNoteTap || !el) return;
     let best: { distance: number; id: string } | null = null;
-    for (const g of el.querySelectorAll<SVGGElement>('g.vf-stavenote[id^="vf-n"]')) {
+    for (const g of el.querySelectorAll<SVGGElement>('g.vf-stavenote[id^="vf-n"]:not([id^="vf-nb"])')) {
       const r = (g.querySelector(".vf-notehead") ?? g).getBoundingClientRect();
       // Sideways distance counts in full, up-and-down only half: a tap on a stem still means that note.
       const distance = Math.hypot(e.clientX - (r.left + r.width / 2), (e.clientY - (r.top + r.height / 2)) / 2);
@@ -678,6 +807,8 @@ export function useSheetHighlight(
   /** Where the playing line is kept: the middle of the view, or this many lines down from its top
    *  (the lines to come below it). */
   align: "center" | number = "center",
+  /** The notes of a written bass line sounding now. */
+  bassIds: string[] | null = null,
 ) {
   const lastRow = useRef<Element | null>(null);
 
@@ -710,6 +841,7 @@ export function useSheetHighlight(
 
   // The last note that sounded: how far the tune has got while nothing is sounding.
   const reached = useRef<{ bar: number; note: number } | null>(null);
+  const reachedLow = useRef<{ bar: number; note: number } | null>(null);
 
   useEffect(() => {
     const root = container.current;
@@ -727,6 +859,13 @@ export function useSheetHighlight(
       const [b, n] = ids[ids.length - 1]!.split("-").map(Number);
       reached.current = { bar: b!, note: n! };
     }
+    // The written bass line is followed in the same way, on its own staff.
+    for (const id of bassIds ?? []) root.querySelectorAll(`g[id^="vf-n${id}-"]`).forEach((g) => g.classList.add("now"));
+    if (bar < 0) reachedLow.current = null;
+    else if (bassIds?.length) {
+      const [b, n] = bassIds[bassIds.length - 1]!.slice(1).split("-").map(Number);
+      reachedLow.current = { bar: b!, note: n! };
+    }
 
     // Karaoke: dim what has already been sung on this line. It stays dimmed through rests and
     // the gaps between notes; only the note sounding now is lit.
@@ -734,9 +873,16 @@ export function useSheetHighlight(
     const row = playing?.closest(".sheet-row") ?? null;
     const at = reached.current;
     const past = new Set<Element>();
+    const low = reachedLow.current;
     if (row) {
       for (const g of row.querySelectorAll("g.vf-stavenote")) {
         if (g.classList.contains("now")) continue;
+        const bassNote = /^vf-nb(\d+)-(\d+)-/.exec(g.id);
+        if (bassNote) {
+          const b = Number(bassNote[1]);
+          if (b < bar || (low !== null && low.bar === b && b <= bar && Number(bassNote[2]) <= low.note)) past.add(g);
+          continue;
+        }
         if (first) {
           if (g.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING) past.add(g);
           continue;
@@ -750,5 +896,5 @@ export function useSheetHighlight(
     }
     root.querySelectorAll("g.past").forEach((g) => !past.has(g) && g.classList.remove("past"));
     past.forEach((g) => g.classList.add("past"));
-  }, [container, ids, bar, drawn]);
+  }, [container, ids, bassIds, bar, drawn]);
 }

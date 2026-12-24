@@ -30,6 +30,10 @@ interface Props {
   low: number;
   octaves: number;
   lock: boolean;
+  /** A written bass line: the second keyboard's lowest note (a C), the note sounding, and its ids on the sheet. */
+  bassLow: number | null;
+  bassMidi: number | null;
+  bassIds: string[] | null;
   onNoteOn: (midi: number) => void;
   onNoteOff: (midi: number) => void;
   playing: boolean;
@@ -188,7 +192,12 @@ export function ShortsStage(p: Props) {
             </span>
           )}
         </div>
-        <ImprovKeyboard guide={g} view="keys" low={p.low} octaves={p.octaves} lock={p.lock} melodyMidi={p.melody?.midi ?? null} onNoteOn={p.onNoteOn} onNoteOff={p.onNoteOff} />
+        <div className={p.bassLow !== null ? "keys-split" : "keys-one"}>
+  <ImprovKeyboard guide={g} view="keys" low={p.low} octaves={p.octaves} lock={p.lock} melodyMidi={p.melody?.midi ?? null} onNoteOn={p.onNoteOn} onNoteOff={p.onNoteOff} />
+          {p.bassLow !== null && (
+            <ImprovKeyboard guide={g} view="keys" low={p.bassLow} octaves={p.octaves} lock={p.lock} melodyMidi={p.bassMidi} onNoteOn={p.onNoteOn} onNoteOff={p.onNoteOff} />
+          )}
+        </div>
       </div>
 
       {guides && controls && (
@@ -252,6 +261,9 @@ export function ShortsStage(p: Props) {
           guide={p.guide}
           melody={p.melody}
           low={p.low}
+          bassLow={p.bassLow}
+          bassMidi={p.bassMidi}
+          bassIds={p.bassIds}
           octaves={p.octaves}
           lock={p.lock}
           playing={p.playing}

@@ -28,6 +28,11 @@ export interface Bar {
   chords: ChordSlot[];
   /** Optional melody for this bar. */
   melody?: MelodyNote[];
+  /**
+   * A bass line written out for this bar, as on the page (bass clef). Where a bar has one, the
+   * bass plays it instead of making up a line of its own; a bar of rests here is a bar of silence.
+   */
+  bass?: MelodyNote[];
   /** A pickup (anacrusis): a short bar before bar 1. Only ever the chart's first bar.
    *  It plays once, over the end of the count-in, and is not part of the looped form. */
   pickup?: boolean;
@@ -85,6 +90,8 @@ export interface NoteEvent {
   midi: number[];
   /** 0..1 */
   velocity: number;
+  /** A written bass note: the ids of the notes on the page that it plays (see bassNoteId). */
+  ids?: string[];
 }
 
 export interface DrumEvent {

@@ -39,6 +39,9 @@ interface Props {
   melody?: MelodyReadout | null;
   /** Override the keyboard's lowest octave (e.g. to follow the melody). */
   displayOctave?: number;
+  /** A tune with a written bass line shows a second keyboard for it: its lowest note (a C), and the note sounding. */
+  bassLow?: number | null;
+  bassMidi?: number | null;
   leadSound: SoundId;
   setLeadSound: (s: SoundId) => void;
   /** Spectate mode: shorter keyboard, settings folded away. */
@@ -59,6 +62,8 @@ export function ImprovPanel({
   onChangeScale,
   melody,
   displayOctave,
+  bassLow,
+  bassMidi,
   leadSound,
   setLeadSound,
   compact,
@@ -136,16 +141,21 @@ export function ImprovPanel({
         )}
       </div>}
 
-      <ImprovKeyboard
-        guide={guide}
-        view={settings.view}
-        low={(octave + 1) * 12}
-        melodyMidi={melody?.midi ?? null}
-        octaves={settings.octaves}
-        lock={settings.lock}
-        onNoteOn={onNoteOn}
-        onNoteOff={onNoteOff}
-      />
+      <div className={bassLow != null && settings.view === "keys" ? "keys-split" : "keys-one"}>
+        <ImprovKeyboard
+          guide={guide}
+          view={settings.view}
+          low={(octave + 1) * 12}
+          melodyMidi={melody?.midi ?? null}
+          octaves={settings.octaves}
+          lock={settings.lock}
+          onNoteOn={onNoteOn}
+          onNoteOff={onNoteOff}
+        />
+        {bassLow != null && settings.view === "keys" && (
+          <ImprovKeyboard guide={guide} view="keys" low={bassLow} melodyMidi={bassMidi ?? null} octaves={settings.octaves} lock={settings.lock} onNoteOn={onNoteOn} onNoteOff={onNoteOff} />
+        )}
+      </div>
 
       {showTools && <div className="legend">
         <span className="role-root">root</span>

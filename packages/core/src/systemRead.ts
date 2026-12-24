@@ -61,6 +61,8 @@ const POSITIONS = [
 ] as const;
 
 const LETTERS = ["C", "D", "E", "F", "G", "A", "B"];
+/** The bottom line of a bass staff is G2: this many steps below the bottom line of a treble staff, E4. */
+const BASS_CLEF_STEPS = 12;
 
 /** Letter and octave for a staff position, e.g. step 5 -> C5. */
 function stepToNatural(step: number): { letter: string; octave: number } {
@@ -160,6 +162,8 @@ For every bar, in order, report:
 5. "ending": 1 or 2 if the bar is under a numbered ending bracket, otherwise null.
 6. "section": a rehearsal letter or name boxed above this bar (A, B, C, Bridge...), otherwise null.
 
+For every line, also report "clef": "treble" for an ordinary line of melody, or "bass" if the line begins with a bass clef (the sign like a backwards C with two dots after it). A line in bass clef is a bass part written under the melody line directly above it, and has the same bars as that line. Read its notes in exactly the same way, from the coloured lines; do not work out their names. Chord symbols are not normally written over it: leave "chords" empty there unless they are.
+
 Also report, when visible (usually only at the start of the first line): "key_signature" (the flats or sharps drawn right after the clef) and "time_signature".
 
 Reply with only a JSON object:
@@ -169,7 +173,8 @@ Reply with only a JSON object:
   "key_signature": { "type": "flats" | "sharps" | "none", "count": number } | null,
   "time_signature": { "beats": number, "unit": number } | null,
   "lines": [   // one entry per close-up, in order
-    { "bars": [ { "repeat_start": boolean, "ending": number | null, "section": string | null,
+    { "clef": "treble" | "bass",
+      "bars": [ { "repeat_start": boolean, "ending": number | null, "section": string | null,
                   "chords": [ { "symbol": string, "beats": number } ],
                   "acc_count": number,
                   "notes": [ { "pos": string, "acc": string, "beats": number, "tie": boolean } ],
@@ -187,6 +192,8 @@ interface RawBar {
   /** Line of the page (0-based) and bar within it, for messages and for pairing with measurements. */
   line: number;
   barInLine: number;
+  /** A line in bass clef is a bass part for the line of melody above it. */
+  bass: boolean;
   repeatStart: boolean;
   repeatEnd: boolean;
   ending: number | null;
@@ -365,6 +372,7 @@ export function buildChartFromLines(replies: unknown[], options: BuildOptions = 
     }
     for (const [lineIndex, line] of linesRead.entries()) {
       lineNo = replyStart + placed[lineIndex]! + 1;
+      const bass = String(obj(line).clef ?? "").toLowerCase().trim() === "bass";
       let kept = 0;
       arr(obj(line).bars).forEach((b, barInLine) => {
         const bo = obj(b);
@@ -392,6 +400,7 @@ export function buildChartFromLines(replies: unknown[], options: BuildOptions = 
         raw.push({
           line: lineNo - 1,
           barInLine: kept++,
+          bass,
           repeatStart: bo.repeat_start === true,
           repeatEnd: end.includes("repeat"),
           ending: ending === 1 || ending === 2 ? ending : null,
@@ -412,19 +421,29 @@ export function buildChartFromLines(replies: unknown[], options: BuildOptions = 
   const keyAcc = keySignatureAccidentals(sigRead ?? { type: "none", count: 0 });
 
   // --- heights: replace the model's estimate of each note with the measured one ---
-  const nameOf = (step: number) => {
-    const { letter, octave } = stepToNatural(step);
-    return `${letter}${keyAcc.get(letter) ?? ""}${octave}`;
-  };
   const lineNumbers = [...new Set(raw.map((b) => b.line))];
+  /** The line of melody a bass line is written under: the nearest line above it that is not a bass line. */
+  const bassLines = new Set(raw.filter((b) => b.bass).map((b) => b.line));
+  const melodyLineOf = (line: number) => {
+    for (let l = line - 1; l >= 0; l--) if (lineNumbers.includes(l) && !bassLines.has(l)) return l;
+    return -1;
+  };
   for (const line of lineNumbers) {
     const m = options.measured?.[line];
     if (!m) continue;
     const bars = raw.filter((b) => b.line === line);
+    const low = bassLines.has(line);
+    const nameOf = (step: number) => {
+      const { letter, octave } = stepToNatural(step - (low ? BASS_CLEF_STEPS : 0));
+      return `${letter}${keyAcc.get(letter) ?? ""}${octave}`;
+    };
     // After a clef come the key signature and (on the first line) the time signature:
     // nothing measured in that stretch is a note or a bar line.
     // (Widths in staff spaces: clef about 4, one per sharp or flat, time signature about 2.6, and a little air.)
-    const prefix = m.hasClef ? 4 + Math.min(7, sigRead?.count ?? 0) + (line === 0 && timeRead ? 2.6 : 0) + 0.8 : 0;
+    // A bass clef does not reach outside the staff as a treble clef does, so it is not seen by measuring;
+    // but a line read as a bass part always starts with one, and with the time signature if its melody line does.
+    const first = line === 0 || (low && melodyLineOf(line) === 0);
+    const prefix = m.hasClef || low ? 4 + Math.min(7, sigRead?.count ?? 0) + (first && timeRead ? 2.6 : 0) + 0.8 : 0;
     const heads = m.notes.filter((n) => n.x >= prefix);
     const barLines = m.barLines.filter((x) => x >= prefix);
     const pitched = (b: RawBar) => b.notes.filter((n) => n.pos === "note");
@@ -454,13 +473,13 @@ export function buildChartFromLines(replies: unknown[], options: BuildOptions = 
       }
       return count ? sum / count : 0;
     };
-    const wholeLine: Pairing = [pair(named(line), bars.flatMap(pitched), heads, m.hasClef)];
+    const wholeLine: Pairing = [pair(named(line), bars.flatMap(pitched), heads, m.hasClef || low)];
     let chosen = wholeLine;
     if (barLines.length + 1 === bars.length) {
       // The bar lines agree with the bars that were read: pair bar by bar, unless that fits
       // clearly worse than pairing the line as a whole (a sign the bar lines were misjudged).
       const byBar: Pairing = bars.map((bar, k) =>
-        pair(`${named(line)}, bar ${k + 1}`, pitched(bar), heads.filter((h) => barLines.filter((x) => x < h.x).length === k), k === 0 && m.hasClef),
+        pair(`${named(line)}, bar ${k + 1}`, pitched(bar), heads.filter((h) => barLines.filter((x) => x < h.x).length === k), k === 0 && (m.hasClef || low)),
       );
       if (disagreement(byBar) <= disagreement(wholeLine) + 0.5) chosen = byBar;
     }
@@ -507,17 +526,20 @@ export function buildChartFromLines(replies: unknown[], options: BuildOptions = 
 
   if (options.measured?.length) {
     // --- ties: both notes of a tie are the same pitch, so a height measured on one serves the other ---
-    const inOrder = raw.flatMap((b) => b.notes);
     const share = (from: RawBar["notes"][number], to: RawBar["notes"][number]) => {
       if (to.pos !== "note" || from.pos !== "note" || from.step === null) return;
       if (from.unmeasured || !to.unmeasured) return; // only a measured (or settled) note fills in an unmeasured one
       to.step = from.step;
       delete to.unmeasured;
     };
-    for (let i = 0; i + 1 < inOrder.length; i++) if (inOrder[i]!.tie) share(inOrder[i]!, inOrder[i + 1]!);
-    for (let i = inOrder.length - 2; i >= 0; i--) if (inOrder[i]!.tie) share(inOrder[i + 1]!, inOrder[i]!);
-    for (const n of inOrder) {
-      if (n.unmeasured) uncertainties.push(`${n.unmeasured}: one note couldn't be measured on the page, so its pitch is an estimate.`);
+    // (The melody and a bass line are each followed on their own: a tie joins notes of one part.)
+    for (const part of [raw.filter((b) => !b.bass), raw.filter((b) => b.bass)]) {
+      const inOrder = part.flatMap((b) => b.notes);
+      for (let i = 0; i + 1 < inOrder.length; i++) if (inOrder[i]!.tie) share(inOrder[i]!, inOrder[i + 1]!);
+      for (let i = inOrder.length - 2; i >= 0; i--) if (inOrder[i]!.tie) share(inOrder[i + 1]!, inOrder[i]!);
+      for (const n of inOrder) {
+        if (n.unmeasured) uncertainties.push(`${n.unmeasured}: one note couldn't be measured on the page, so its pitch is an estimate.`);
+      }
     }
 
     // --- lengths: a solid head is shorter than a half note, a hollow one is a half note or longer ---
@@ -553,27 +575,25 @@ export function buildChartFromLines(replies: unknown[], options: BuildOptions = 
   const unknown = new Set<string>();
   const adjusted: number[] = [];
   let lastChord = "N.C.";
-  let tiedPitch: string | null = null;
   let hasPickup = false;
 
-  const built: (Bar & { _raw: RawBar })[] = raw.map((rb, index) => {
-    const total = rb.notes.reduce((a, n) => a + n.beats, 0);
-    const isPickup = index === 0 && rb.notes.length > 0 && total < beats - 0.02 && raw.length > 1;
-    if (isPickup) hasPickup = true;
-    const barBeats = isPickup ? snapBeats(total) : beats;
-
+  /**
+   * One bar of one part (the melody, or a bass line) as notes with their names. `tied` carries the
+   * pitch a tie was started on from one bar of that part to the next.
+   */
+  const voice = (rb: RawBar, barBeats: number, isPickup: boolean, tied: { pitch: string | null }, onAdjusted: () => void): MelodyNote[] => {
     const inBar = new Map<string, string>(); // "B4" -> accidental set earlier in this bar
     let melody: MelodyNote[] = rb.notes.map((n, k) => {
       if (n.step === null) {
         if (n.pos === "note") uncertainties.push(`${named(rb.line)}, bar ${rb.barInLine + 1}: a note couldn't be placed and became a rest.`);
-        tiedPitch = null;
+        tied.pitch = null;
         return { pitch: null, beats: n.beats };
       }
-      const { letter, octave } = stepToNatural(n.step);
+      const { letter, octave } = stepToNatural(n.step - (rb.bass ? BASS_CLEF_STEPS : 0));
       const slot = `${letter}${octave}`;
       let pitch: string;
-      if (k === 0 && tiedPitch && tiedPitch.replace(/[#b]/g, "") === slot && n.acc === "none") {
-        pitch = tiedPitch; // the end of a tie keeps the pitch it started with
+      if (k === 0 && tied.pitch && tied.pitch.replace(/[#b]/g, "") === slot && n.acc === "none") {
+        pitch = tied.pitch; // the end of a tie keeps the pitch it started with
       } else {
         if (n.acc === "flat") inBar.set(slot, "b");
         else if (n.acc === "sharp") inBar.set(slot, "#");
@@ -581,7 +601,7 @@ export function buildChartFromLines(replies: unknown[], options: BuildOptions = 
         const acc = inBar.has(slot) ? inBar.get(slot)! : (keyAcc.get(letter) ?? "");
         pitch = `${letter}${acc}${octave}`;
       }
-      tiedPitch = n.tie ? pitch : null;
+      tied.pitch = n.tie ? pitch : null;
       const note: MelodyNote = { pitch, beats: n.beats };
       if (n.tie) note.tie = true;
       return note;
@@ -591,7 +611,7 @@ export function buildChartFromLines(replies: unknown[], options: BuildOptions = 
     if (melody.length && !isPickup) {
       let sum = melody.reduce((a, n) => a + n.beats, 0);
       if (Math.abs(sum - barBeats) > 0.02) {
-        adjusted.push(index);
+        onAdjusted();
         while (sum > barBeats + 0.02 && melody.length) {
           const last = melody[melody.length - 1]!;
           const over = sum - barBeats;
@@ -606,7 +626,18 @@ export function buildChartFromLines(replies: unknown[], options: BuildOptions = 
         if (sum < barBeats - 0.02) melody.push({ pitch: null, beats: snapBeats(barBeats - sum) });
       }
     }
-    if (!melody.some((n) => n.pitch)) melody = [];
+    return melody.some((n) => n.pitch) ? melody : [];
+  };
+
+  // The bars of the tune are the bars of the melody's lines; a bass line is added to them afterwards.
+  const upper = raw.filter((b) => !b.bass);
+  const melodyTie = { pitch: null as string | null };
+  const built: (Bar & { _raw: RawBar })[] = upper.map((rb, index) => {
+    const total = rb.notes.reduce((a, n) => a + n.beats, 0);
+    const isPickup = index === 0 && rb.notes.length > 0 && total < beats - 0.02 && upper.length > 1;
+    if (isPickup) hasPickup = true;
+    const barBeats = isPickup ? snapBeats(total) : beats;
+    const melody = voice(rb, barBeats, isPickup, melodyTie, () => adjusted.push(index));
 
     // Chords: nothing written means the previous chord carries on.
     let chords = rb.chords.length ? rb.chords : isPickup ? [{ symbol: "N.C.", beats: barBeats }] : [{ symbol: lastChord, beats: barBeats }];
@@ -621,6 +652,24 @@ export function buildChartFromLines(replies: unknown[], options: BuildOptions = 
     if (isPickup) bar.pickup = true;
     return bar;
   });
+
+  // --- a bass line: each of its bars belongs to the bar of melody written above it ---
+  const bassTie = { pitch: null as string | null };
+  for (const rb of raw.filter((b) => b.bass)) {
+    const above = melodyLineOf(rb.line);
+    const partner = built.find((b) => b._raw.line === above && b._raw.barInLine === rb.barInLine);
+    const where = `${named(rb.line)}, bar ${rb.barInLine + 1}`;
+    if (!partner) {
+      uncertainties.push(`${where}: a bar of the bass line has no bar of melody above it and was left out.`);
+      bassTie.pitch = null;
+      continue;
+    }
+    const barBeats = partner.chords.reduce((a, c) => a + c.beats, 0);
+    const notes = voice(rb, barBeats, partner.pickup === true, bassTie, () =>
+      uncertainties.push(`${where}: the bass line's rhythm didn't add up; lengths were adjusted, so check it.`),
+    );
+    if (notes.length) partner.bass = notes;
+  }
 
   // --- form: expand repeats and endings ---
   const order = expandRepeats(built.map((b) => b._raw));
@@ -641,6 +690,7 @@ export function buildChartFromLines(replies: unknown[], options: BuildOptions = 
     }
     const bar: Bar = { chords: src.chords.map((c) => ({ ...c })) };
     if (src.melody) bar.melody = src.melody.map((n) => ({ ...n }));
+    if (src.bass) bar.bass = src.bass.map((n) => ({ ...n }));
     if (src.pickup && k === 0) bar.pickup = true;
     current.bars.push(bar);
   });
