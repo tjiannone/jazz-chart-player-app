@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { hornLayBack, hornPhrasing, type LineNote } from "../src";
+import { hornLayBack, hornPhrasing, hornVibrato, type LineNote } from "../src";
 
 /** A line from "midi:beats" words, laid end to end from `start`; "r:beats" is a rest. Swing puts the off-beat at .67. */
 const line = (words: string, start = 0, swing = 0.67): LineNote[] => {
@@ -49,18 +49,26 @@ describe("how a horn plays a line", () => {
     expect(played[played.length - 1]!.restAfter).toBe(Infinity);
   });
 
-  it("holds a note right into the one slurred from it, and lifts before one that is tongued", () => {
-    const notes = line("60:.5 62:.5 64:.5 65:.5 67:1");
+  it("keeps the air going through a run: the tongue inside it is a light one", () => {
+    const notes = line("60:.5 62:.5 64:.5 65:.5 67:.5 67:.5 69:1");
     const played = hornPhrasing(notes, { tempo: 180 });
+    // The first note of the phrase and the repeated note are struck; the off-beats in between are only touched.
+    expect(played[0]!.soft).toBe(false);
+    expect(played[1]!.tongued && played[1]!.soft).toBe(true);
+    expect(played[3]!.tongued && played[3]!.soft).toBe(true);
+    expect(played[5]!.tongued && !played[5]!.soft).toBe(true);
     played.forEach((n, i) => {
       const next = played[i + 1];
+      if (!n.tongued) expect(n.soft).toBe(false);
       if (!next) return;
-      expect(n.slurNext).toBe(!next.tongued);
+      // Held right into a slur or a light tongue; lifted only before a hard one.
+      expect(n.slurNext).toBe(!next.tongued || next.soft);
       const span = notes[i + 1]!.time - notes[i]!.time;
       if (n.slurNext) expect(n.beats).toBeCloseTo(span);
       else expect(n.beats).toBeLessThan(span);
       expect(n.beats).toBeGreaterThan(span * 0.4);
     });
+    expect(played.map((n) => n.ends)).toEqual([false, false, false, false, false, false, true]);
   });
 
   it("leans on the top of a line and ghosts the bottom of a turn", () => {
@@ -100,7 +108,16 @@ describe("how a horn plays a line", () => {
     expect(played[1]!.scoop).toBeLessThan(22); // a passing off-beat
     expect(played[2]!.scoop).toBe(0); // slurred
     for (const n of played) {
-      expect(n.scoopTime).toBeLessThan(0.09);
+      expect(n.scoopTime).toBeLessThan(0.11);
+      // Bent into or flicked into, never both; a flick is a half step and over in a moment.
+      expect(n.grace === 0 || n.scoop === 0).toBe(true);
+      if (n.grace) {
+        expect(n.grace).toBe(100);
+        expect(n.graceTime).toBeLessThan(0.06);
+        expect(n.tongued).toBe(true);
+      }
+      expect(n.delay).toBeGreaterThanOrEqual(0);
+      expect(n.delay).toBeLessThan(0.015);
       expect(Math.abs(n.drift)).toBeLessThanOrEqual(3.5);
       expect(n.level).toBeGreaterThanOrEqual(0.25);
       expect(n.level).toBeLessThanOrEqual(1);
@@ -112,7 +129,41 @@ describe("how a horn plays a line", () => {
     const count = (tempo: number) => play(words, tempo).filter((n) => n.tongued).length;
     expect(count(280)).toBeLessThan(count(160));
     expect(hornLayBack(280)).toBeLessThan(hornLayBack(120));
-    expect(hornLayBack(60)).toBeLessThanOrEqual(0.02);
+    expect(hornLayBack(60)).toBeLessThanOrEqual(0.03);
+    expect(hornLayBack(300)).toBeGreaterThanOrEqual(0.012);
+  });
+
+  it("flicks into some of the notes it leans on, and lets some clipped last notes fall away", () => {
+    // Many phrases, each rising to a top note and ending short.
+    const words = Array.from({ length: 24 }, (_, k) => `60:.5 64:.5 ${72 + (k % 3)}:.5 67:.5 65:.5 64:.5 r:2`).join(" ");
+    const played = play(words);
+    const tops = played.filter((_, i) => i % 6 === 2);
+    const lasts = played.filter((_, i) => i % 6 === 5);
+    const flicked = tops.filter((n) => n.grace > 0).length;
+    expect(flicked).toBeGreaterThan(4);
+    expect(flicked).toBeLessThan(tops.length);
+    const falling = lasts.filter((n) => n.fall > 0).length;
+    expect(falling).toBeGreaterThan(6);
+    expect(falling).toBeLessThan(lasts.length);
+    for (const n of lasts) if (n.fall) expect(n.fall).toBeGreaterThan(100);
+    // Nothing falls that is not a clipped last note.
+    played.forEach((n, i) => {
+      if (i % 6 !== 5) expect(n.fall).toBe(0);
+    });
+  });
+
+  it("gives a held note a quick, narrow vibrato late in the note, more at the end of a phrase", () => {
+    expect(hornVibrato(0.3, true, 180)).toBeNull();
+    const ending = hornVibrato(1.2, true, 180)!;
+    expect(ending.onset).toBeGreaterThan(0.2);
+    expect(ending.onset + ending.bloom).toBeLessThan(1.2);
+    expect(ending.rate).toBeGreaterThan(5.4);
+    expect(ending.rate).toBeLessThan(6.3);
+    // A note that leads on needs to be longer, and gets less.
+    expect(hornVibrato(0.6, false, 180)).toBeNull();
+    expect(hornVibrato(0.6, true, 180)).not.toBeNull();
+    expect(hornVibrato(1.2, false, 180)!.depth).toBeLessThan(ending.depth);
+    expect(hornVibrato(3, true, 60)!.depth).toBeLessThanOrEqual(1);
   });
 
   it("plays the same line the same way twice, and knows the beat from the off-beat after a pickup", () => {

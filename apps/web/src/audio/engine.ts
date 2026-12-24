@@ -1,5 +1,5 @@
 import * as Tone from "tone";
-import { heldVibrato, hornLayBack, hornPhrasing, vibratoDepthFor, vibratoShape, type Arrangement, type HornNote, type DrumVoice, type MelodyEvent, type PerformanceEvent, type Track, type VibratoShape } from "@jcp/core";
+import { heldVibrato, hornLayBack, hornPhrasing, hornVibrato, vibratoDepthFor, vibratoShape, type Arrangement, type HornNote, type DrumVoice, type MelodyEvent, type PerformanceEvent, type Track, type VibratoShape } from "@jcp/core";
 import { createKit, type Kit } from "./kits";
 import { createVoice, VIBRATO_DELAY, type SoundId, type Vibe, type Voice } from "./sounds";
 
@@ -433,13 +433,12 @@ export class Engine {
         const n = this.hornNote(e, tempo);
         if (n) {
           const seconds = (n.beats * 60) / tempo;
-          const rest = (n.restAfter * 60) / tempo;
           rig.melody.phrase({
             ...n,
             midi: e.midi,
-            time: time + hornLayBack(tempo),
+            time: time + hornLayBack(tempo) + n.delay,
             seconds,
-            vibrato: vibratoShape({ seconds, restAfter: n.slurNext ? 0 : rest, tempo, midi: e.midi }),
+            vibrato: hornVibrato(seconds, n.ends && !n.slurNext, tempo),
           });
           return;
         }
