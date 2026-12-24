@@ -172,7 +172,7 @@ npm run typecheck         # all workspaces
 npm run build && npm start   # production: the server also serves the built web app
 ```
 
-> **iPhone tip:** Web audio is silenced by the ring/silent switch. Flip it to ring if you hear nothing.
+> **iPhone:** a web page's sound is normally muted by the ring/silent switch. The app asks the system to treat its sound as media playback instead (`audio/session.ts`), so it should play in silent mode too. If you hear nothing, check the switch and the volume first.
 
 ## The text chart format
 

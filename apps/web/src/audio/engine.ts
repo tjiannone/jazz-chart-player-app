@@ -1,6 +1,7 @@
 import * as Tone from "tone";
 import { heldVibrato, hornLayBack, hornPhrasing, hornVibrato, vibratoDepthFor, vibratoShape, type Arrangement, type HornNote, type DrumVoice, type MelodyEvent, type PerformanceEvent, type Track, type VibratoShape } from "@jcp/core";
 import { createKit, type Kit } from "./kits";
+import { claimPlayback, releasePlayback } from "./session";
 import { createVoice, VIBRATO_DELAY, type SoundId, type Vibe, type Voice } from "./sounds";
 
 /** The melody note sounding right now (for the sheet highlight and keyboard). */
@@ -45,13 +46,15 @@ export class Engine {
 
   /** Must be called from a user gesture (tap) to unlock audio on phones. */
   async init(): Promise<void> {
+    // On an iPhone, say that this is music, not a notification sound: else the silent switch mutes it.
+    claimPlayback();
     if (this.rig) {
       // The instruments exist, but the audio clock may have been stopped (the page was put out of sight).
       this.unhush();
-      if (Tone.getContext().state !== "running") await Tone.start();
+      if (Tone.getContext().state !== "running") await started();
       return;
     }
-    await Tone.start();
+    await started();
     // Backing-track events are scheduled ahead of time, so a short look-ahead is plenty.
     // (Tone's default is 100 ms, which you'd hear as lag if it applied to live notes.)
     Tone.getContext().lookAhead = 0.05;
@@ -191,6 +194,7 @@ export class Engine {
     this.rig.lead.synth.releaseAll();
     this.heldKeys.clear();
     this.hushed = true;
+    releasePlayback();
     try {
       this.gate(false);
       // Once the silence has reached the output, stop the audio clock altogether.
@@ -517,6 +521,15 @@ function loadSampled(): Promise<Sampled> {
     bass: bass.sampler,
     out: { piano: piano.out, bass: bass.out },
   }));
+}
+
+/**
+ * Start the audio clock, without waiting on it for ever. After a phone call, or another app taking
+ * the sound, a phone can leave the clock "interrupted" and slow to answer; the tune should start
+ * anyway, and is heard from the moment the clock comes back.
+ */
+function started(): Promise<void> {
+  return Promise.race([Tone.start().catch(() => undefined), new Promise<void>((done) => setTimeout(done, 1200))]);
 }
 
 /**
