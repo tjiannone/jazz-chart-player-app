@@ -265,6 +265,17 @@ input[type="range"] { accent-color: var(--accent); }
 .keys-split .key { padding-bottom: 3px; font-size: 0.86em; }
 /* At this height the note sign would sit on the key's own label: the orange frame says it alone. */
 .keys-split .key.melody-now::before { display: none; }
+/* (And on a keyboard whose sounding keys carry their degrees: the comping's, the bass's.) */
+.keys.labelled .key.melody-now::before { display: none; }
+/* Three parts shown: three keyboards, shorter still. */
+.keys-rows-3 .keys { height: clamp(40px, 7.6vh, 74px); }
+.improv.compact .keys-rows-3 .keys { height: clamp(32px, 5.05dvh, 50px); }
+.page-view .improv.compact .keys-rows-3 .keys { height: clamp(29px, 4.3dvh, 44px); }
+.keys-rows-3 .key { padding-bottom: 2px; font-size: 0.8em; }
+/* Which parts of the band the keyboard shows: a switch for each. */
+.part-switches { display: flex; align-items: center; gap: 6px; }
+.part-switches-label { color: var(--muted); font-size: 0.78rem; margin-right: 2px; }
+.part-switches .chip.off { text-decoration: none; }
 .key { position: relative; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; padding-bottom: 6px; }
 /* Solid colours only: every key keeps a crisp edge, and a black key always reads as a black key.
    White keys light up in the bright role colour, black keys in a deep shade of the same colour. */

@@ -3,6 +3,7 @@ import type { Chart, HarmonicFunction, NoteGuide } from "@jcp/core";
 import { engine } from "../audio/engine";
 import { captureSheet, saveFile, SHEET_BOX, StageRenderer, VIDEO, videoFormat, type StageState } from "../lib/stageVideo";
 import type { FunctionFaces } from "../lib/functionFaces";
+import type { KeyboardRow } from "./ImprovKeyboard";
 import { ROLE_WORDS, type MelodyReadout } from "./ImprovPanel";
 import { Sheet, type NoteContext } from "./Sheet";
 
@@ -17,14 +18,10 @@ interface Props {
   faces: FunctionFaces | null;
   guide: NoteGuide | null;
   melody: MelodyReadout | null;
-  low: number;
-  octaves: number;
+  /** The keyboards shown, top to bottom. */
+  rows: KeyboardRow[];
   lock: boolean;
-  bassLow: number | null;
-  bassOctaves: number;
-  bassMidi: number | null;
   bassIds: string[] | null;
-  bassGuide: NoteGuide | null;
   playing: boolean;
   playingBar: number;
   nowIds: string[] | null;
@@ -77,12 +74,7 @@ export function ShortsVideo(p: Props) {
     melody: p.melody ? { ...p.melody, roleWord: ROLE_WORDS[p.melody.role] } : null,
     bar: p.playingBar,
     nowIds: [...(p.nowIds ?? []), ...(p.bassIds ?? [])],
-    low: p.low,
-    bassLow: p.bassLow,
-    bassOctaves: p.bassOctaves,
-    bassMidi: p.bassMidi,
-    bassGuide: p.bassGuide,
-    octaves: p.octaves,
+    rows: p.rows,
     lock: p.lock,
   };
   const playing = useRef(p.playing);

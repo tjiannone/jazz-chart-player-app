@@ -3,6 +3,28 @@ import { pcToName, type GuideNote, type NoteGuide } from "@jcp/core";
 
 export type KeyboardView = "keys" | "pads";
 
+/** A part of the band whose notes a keyboard can show as they sound. */
+export type KeyboardPart = "melody" | "keys" | "bass";
+export const KEYBOARD_PARTS: { id: KeyboardPart; label: string; hint: string }[] = [
+  { id: "melody", label: "Melody", hint: "The melody note sounding" },
+  { id: "keys", label: "Keys", hint: "The chords the piano is comping" },
+  { id: "bass", label: "Bass", hint: "The bass note sounding" },
+];
+
+/** One keyboard on the screen: a part's notes as they sound, in that part's own register. */
+export interface KeyboardRow {
+  /** Whose notes it shows; null for the plain keyboard with no part marked. */
+  part: KeyboardPart | null;
+  guide: NoteGuide | null;
+  /** Lowest note shown (a white key) and how many octaves. */
+  low: number;
+  octaves: number;
+  /** The part's notes sounding now. */
+  now: number[];
+  /** Whether a sounding key says what it is against the chord even where the level leaves it unlit. */
+  labelNow: boolean;
+}
+
 interface Props {
   guide: NoteGuide | null;
   view: KeyboardView;
@@ -11,8 +33,8 @@ interface Props {
   octaves: number;
   /** When true, notes outside the current level can't be played. */
   lock: boolean;
-  /** Melody note sounding now (marked on the keys), if any. */
-  melodyMidi?: number | null;
+  /** Notes sounding now (marked on the keys): the melody's, or a chord of the comping, or the bass's. */
+  now?: number[];
   /** Say what the sounding note is against the chord on its key, even where the level leaves that key unlit. */
   labelNow?: boolean;
   onNoteOn: (midi: number) => void;
@@ -25,7 +47,8 @@ const BLACK = new Set([1, 3, 6, 8, 10]);
  * Touch keyboard that re-colours itself for the chord being played.
  * Supports multi-touch and sliding a finger across keys (glissando).
  */
-export const ImprovKeyboard = memo(function ImprovKeyboard({ guide, view, low, octaves, lock, melodyMidi, labelNow, onNoteOn, onNoteOff }: Props) {
+export const ImprovKeyboard = memo(function ImprovKeyboard({ guide, view, low, octaves, lock, now, labelNow, onNoteOn, onNoteOff }: Props) {
+  const sounding = (midi: number) => !!now && now.includes(midi);
   const active = useRef(new Map<number, number>()); // pointerId -> midi
   const high = low + octaves * 12;
 
@@ -75,7 +98,7 @@ export const ImprovKeyboard = memo(function ImprovKeyboard({ guide, view, low, o
         {pads.map((m) => {
           const info = noteInfo(m);
           return (
-            <div key={m} data-midi={m} className={`pad role-${info?.role ?? "scale"} ${m === melodyMidi ? "melody-now" : ""}`}>
+            <div key={m} data-midi={m} className={`pad role-${info?.role ?? "scale"} ${sounding(m) ? "melody-now" : ""}`}>
               <span className="pad-name">{pcToName(m % 12)}</span>
               <span className="pad-degree">{info?.degree}</span>
             </div>
@@ -90,9 +113,9 @@ export const ImprovKeyboard = memo(function ImprovKeyboard({ guide, view, low, o
   const whiteWidth = 100 / whites.length;
 
   return (
-    <div className="keys" {...handlers}>
+    <div className={labelNow ? "keys labelled" : "keys"} {...handlers}>
       {whites.map((m) => (
-        <Key key={m} midi={m} info={noteInfo(m)} playable={playable(m)} guided={!!guide} melody={m === melodyMidi} labelNow={labelNow} style={{ width: `${whiteWidth}%` }} />
+        <Key key={m} midi={m} info={noteInfo(m)} playable={playable(m)} guided={!!guide} melody={sounding(m)} labelNow={labelNow} style={{ width: `${whiteWidth}%` }} />
       ))}
       {Array.from({ length: high - low + 1 }, (_, i) => low + i)
         .filter((m) => BLACK.has(m % 12))
@@ -106,7 +129,7 @@ export const ImprovKeyboard = memo(function ImprovKeyboard({ guide, view, low, o
               info={noteInfo(m)}
               playable={playable(m)}
               guided={!!guide}
-              melody={m === melodyMidi}
+              melody={sounding(m)}
               labelNow={labelNow}
               style={{ left: `${whiteIndex * whiteWidth - whiteWidth * 0.32}%`, width: `${whiteWidth * 0.64}%` }}
             />

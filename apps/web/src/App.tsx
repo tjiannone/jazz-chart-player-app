@@ -43,6 +43,7 @@ import { SOUNDS, VIBES, type SoundId, type Vibe } from "./audio/sounds";
 import { ChartInput } from "./components/ChartInput";
 import { ChartView, prettySymbol } from "./components/ChartView";
 import { DEFAULT_FACE_SET, FACE_SETS, facesOf, type FaceSetId } from "./lib/functionFaces";
+import type { KeyboardPart, KeyboardRow } from "./components/ImprovKeyboard";
 import { ImprovPanel, type ImprovSettings, type MelodyReadout } from "./components/ImprovPanel";
 import { Sheet, useSheetHighlight, type NoteContext, type SheetLayout } from "./components/Sheet";
 import { ScalePicker, type OverrideScope } from "./components/ScalePicker";
@@ -174,9 +175,37 @@ export default function App() {
   const [melodyNow, setMelodyNow] = useState<MelodyNow | null>(null);
   useEffect(() => engine.onPosition(setBeat), []);
   useEffect(() => engine.onMelody(setMelodyNow), []);
-  /** The note of a written bass line sounding now. */
+  /**
+   * Which parts of the band the keyboard shows the notes of. The bass is shown of its own accord
+   * for a tune with a written bass line, until it is switched one way or the other by hand.
+   */
+  const [keyboardParts, setKeyboardParts] = usePersistentState<{ melody: boolean; keys: boolean; bass: "auto" | "on" | "off" }>("keyboardParts", {
+    melody: true,
+    keys: false,
+    bass: "auto",
+  });
+  const hasWrittenBass = useMemo(() => arrangement.events.some((e) => e.track === "bass" && !!e.ids), [arrangement]);
+  const partsShown = useMemo(
+    () => ({ melody: keyboardParts.melody, keys: keyboardParts.keys, bass: keyboardParts.bass === "auto" ? hasWrittenBass : keyboardParts.bass === "on" }),
+    [keyboardParts, hasWrittenBass],
+  );
+  const setPart = useCallback(
+    (part: KeyboardPart, on: boolean) => setKeyboardParts((was) => ({ ...was, [part]: part === "bass" ? (on ? "on" : "off") : on })),
+    [setKeyboardParts],
+  );
+  /** The bass note sounding now: followed for a written line (on the sheet) and for a keyboard that shows the bass. */
   const [bassNow, setBassNow] = useState<MelodyNow | null>(null);
-  useEffect(() => engine.onBass(setBassNow), []);
+  const followBass = hasWrittenBass || partsShown.bass;
+  useEffect(() => {
+    if (!followBass) return setBassNow(null);
+    return engine.onBass(setBassNow);
+  }, [followBass]);
+  /** The chord the piano is playing now, for a keyboard that shows the comping. */
+  const [pianoNow, setPianoNow] = useState<number[] | null>(null);
+  useEffect(() => {
+    if (!partsShown.keys) return setPianoNow(null);
+    return engine.onPiano(setPianoNow);
+  }, [partsShown.keys]);
   useEffect(() => engine.onBacking(setBackingState), []);
   useEffect(() => engine.setBacking(backing), [backing]);
   useEffect(() => engine.setVibe(vibe), [vibe]);
@@ -443,26 +472,28 @@ export default function App() {
   );
 
   /**
-   * A written bass line gets a keyboard of its own, placed to hold the whole line as it sounds:
-   * from a C where that fits, else from the white key at or under its lowest note, else with more octaves.
+   * The bass and the comping each get a keyboard of their own when shown, placed to hold the whole
+   * part as it sounds: from a C where that fits, else from the white key at or under its lowest
+   * note, else with more octaves.
    */
-  const bassKeys = useMemo(() => {
-    let lowest = Infinity;
-    let highest = -Infinity;
-    for (const e of arrangement.events) {
-      if (e.track !== "bass" || !e.ids) continue;
-      lowest = Math.min(lowest, e.midi[0]!);
-      highest = Math.max(highest, e.midi[0]!);
-    }
-    if (lowest === Infinity) return null;
-    const c = Math.floor(lowest / 12) * 12;
-    if (highest <= c + improv.octaves * 12) return { low: c, octaves: improv.octaves };
-    const white = [1, 3, 6, 8, 10].includes(lowest % 12) ? lowest - 1 : lowest;
-    if (highest <= white + improv.octaves * 12) return { low: white, octaves: improv.octaves };
-    return { low: c, octaves: Math.ceil((highest - c) / 12) };
+  const partRanges = useMemo(() => {
+    const range = (track: "bass" | "piano") => {
+      let lowest = Infinity;
+      let highest = -Infinity;
+      for (const e of arrangement.events) {
+        if (e.track !== track) continue;
+        lowest = Math.min(lowest, ...e.midi);
+        highest = Math.max(highest, ...e.midi);
+      }
+      if (lowest === Infinity) return null;
+      const c = Math.floor(lowest / 12) * 12;
+      if (highest <= c + improv.octaves * 12) return { low: c, octaves: improv.octaves };
+      const white = [1, 3, 6, 8, 10].includes(lowest % 12) ? lowest - 1 : lowest;
+      if (highest <= white + improv.octaves * 12) return { low: white, octaves: improv.octaves };
+      return { low: c, octaves: Math.ceil((highest - c) / 12) };
+    };
+    return { bass: range("bass"), keys: range("piano") };
   }, [arrangement, improv.octaves]);
-  const bassLow = bassKeys?.low ?? null;
-  const bassOctaves = bassKeys?.octaves ?? improv.octaves;
   /** Over a bar with no chord, a written bass line still spells one out: its keyboard says what each note is against that. */
   const impliedChords = useMemo(() => impliedBassChords(barTimeline(chart).bars, musicKey), [chart, musicKey]);
   const impliedSymbol = pointedSlot && !parseChord(pointedSlot.symbol) ? (impliedChords[pointedSlot.barIndex] ?? null) : null;
@@ -527,6 +558,23 @@ export default function App() {
     if (m > high) return Math.floor(m / 12) - 1 - (improv.octaves - 1);
     return undefined;
   }, [mode, melodyReadout, improv.octave, improv.octaves]);
+
+  /**
+   * The keyboards on the screen, top to bottom: one for each part switched on, in that part's own
+   * register, with its notes marked as they sound. With none switched on, the plain keyboard.
+   */
+  const melodyKey = melodyReadout?.midi ?? null;
+  const bassKey = bassNow?.midi ?? null;
+  const keyboardRows = useMemo(() => {
+    const own = { guide, low: ((displayOctave ?? improv.octave) + 1) * 12, octaves: improv.octaves };
+    const rows: KeyboardRow[] = [];
+    if (partsShown.melody) rows.push({ part: "melody", ...own, now: melodyKey === null ? [] : [melodyKey], labelNow: false });
+    // (The comping and the bass go outside the level's notes all the time: their sounding keys always say what they are.)
+    if (partsShown.keys && partRanges.keys) rows.push({ part: "keys", guide, ...partRanges.keys, now: pianoNow ?? [], labelNow: true });
+    if (partsShown.bass && partRanges.bass) rows.push({ part: "bass", guide: bassGuide, ...partRanges.bass, now: bassKey === null ? [] : [bassKey], labelNow: true });
+    if (!rows.length) rows.push({ part: null, ...own, now: [], labelNow: false });
+    return rows;
+  }, [partsShown, guide, bassGuide, displayOctave, improv.octave, improv.octaves, partRanges, melodyKey, pianoNow, bassKey]);
 
   const sheetScroll = useRef<HTMLElement>(null);
   const [sheetDrawn, setSheetDrawn] = useState(0);
@@ -597,13 +645,10 @@ export default function App() {
         setFunctionMarks={setFunctionMarks}
         guide={guide}
         melody={melodyReadout}
-        low={((displayOctave ?? improv.octave) + 1) * 12}
-        bassLow={bassLow}
-        bassOctaves={bassOctaves}
-        bassMidi={bassNow?.midi ?? null}
+        rows={keyboardRows}
+        parts={partsShown}
+        setPart={setPart}
         bassIds={bassNow?.ids ?? null}
-        bassGuide={bassGuide}
-        octaves={improv.octaves}
         lock={improv.lock}
         onNoteOn={noteOn}
         onNoteOff={noteOff}
@@ -814,10 +859,9 @@ export default function App() {
           onNoteOff={noteOff}
           melody={melodyReadout}
           displayOctave={displayOctave}
-          bassLow={bassLow}
-          bassOctaves={bassOctaves}
-          bassMidi={bassNow?.midi ?? null}
-          bassGuide={bassGuide}
+          rows={keyboardRows}
+          parts={partsShown}
+          setPart={setPart}
           leadSound={leadSound}
           setLeadSound={setLeadSound}
           compact={mode === "spectate" && !showEditor}

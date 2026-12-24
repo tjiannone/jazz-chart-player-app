@@ -2,8 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { pcToName, type Chart, type HarmonicFunction, type NoteGuide } from "@jcp/core";
 import type { FunctionFaces } from "../lib/functionFaces";
 import { prettySymbol } from "./ChartView";
-import { ImprovKeyboard } from "./ImprovKeyboard";
-import { ROLE_WORDS, type MelodyReadout } from "./ImprovPanel";
+import type { KeyboardPart, KeyboardRow } from "./ImprovKeyboard";
+import { KeyboardRows, PartSwitches, ROLE_WORDS, type MelodyReadout } from "./ImprovPanel";
 import { Sheet, type NoteContext } from "./Sheet";
 import { ShortsVideo } from "./ShortsVideo";
 import { inFrame, SAFE } from "../lib/shortsLayout";
@@ -26,17 +26,14 @@ interface Props {
   setFunctionMarks: (on: boolean) => void;
   guide: NoteGuide | null;
   melody: MelodyReadout | null;
-  /** Keyboard: lowest note shown (a C), how many octaves, and whether other keys are locked. */
-  low: number;
-  octaves: number;
+  /** The keyboards to show, top to bottom (one for each part of the band switched on), and whether other keys are locked. */
+  rows: KeyboardRow[];
   lock: boolean;
-  /** A written bass line: the second keyboard's lowest note (a C), the note sounding, and its ids on the sheet. */
-  bassLow: number | null;
-  bassOctaves: number;
-  bassMidi: number | null;
+  /** Which parts are shown on the keyboard, and the switch for each. */
+  parts: Record<KeyboardPart, boolean>;
+  setPart: (part: KeyboardPart, on: boolean) => void;
+  /** The notes of a written bass line sounding now, by their ids on the sheet. */
   bassIds: string[] | null;
-  /** What the bass keyboard shows: the chord's guide, or over no chord the one the bass line spells out. */
-  bassGuide: NoteGuide | null;
   onNoteOn: (midi: number) => void;
   onNoteOff: (midi: number) => void;
   playing: boolean;
@@ -195,12 +192,7 @@ export function ShortsStage(p: Props) {
             </span>
           )}
         </div>
-        <div className={p.bassLow !== null ? "keys-split" : "keys-one"}>
-  <ImprovKeyboard guide={g} view="keys" low={p.low} octaves={p.octaves} lock={p.lock} melodyMidi={p.melody?.midi ?? null} onNoteOn={p.onNoteOn} onNoteOff={p.onNoteOff} />
-          {p.bassLow !== null && (
-            <ImprovKeyboard guide={p.bassGuide ?? g} view="keys" low={p.bassLow} octaves={p.bassOctaves} lock={p.lock} melodyMidi={p.bassMidi} labelNow onNoteOn={p.onNoteOn} onNoteOff={p.onNoteOff} />
-          )}
-        </div>
+        <KeyboardRows rows={p.rows} view="keys" lock={p.lock} onNoteOn={p.onNoteOn} onNoteOff={p.onNoteOff} />
       </div>
 
       {guides && controls && (
@@ -242,6 +234,9 @@ export function ShortsStage(p: Props) {
               Guide
             </label>
           </div>
+          <div className="shorts-controls-row">
+            <PartSwitches shown={p.parts} setPart={p.setPart} />
+          </div>
           <p className="hint shorts-mix">Mix: {p.mix} <span>(change it in the settings before coming here)</span></p>
           <p className="hint">
             {canFilm ? "Save video records exactly one chorus, so the Short loops in time, and gives you the finished file. Or record the screen yourself: " : ""}
@@ -263,13 +258,8 @@ export function ShortsStage(p: Props) {
           faces={p.faces}
           guide={p.guide}
           melody={p.melody}
-          low={p.low}
-          bassLow={p.bassLow}
-          bassOctaves={p.bassOctaves}
-          bassMidi={p.bassMidi}
+          rows={p.rows}
           bassIds={p.bassIds}
-          bassGuide={p.bassGuide}
-          octaves={p.octaves}
           lock={p.lock}
           playing={p.playing}
           playingBar={p.playingBar}

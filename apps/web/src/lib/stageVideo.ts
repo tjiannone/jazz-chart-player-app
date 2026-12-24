@@ -152,15 +152,9 @@ export interface StageState {
   /** Bar being played (-1 before the start), and the ids of the melody note sounding. */
   bar: number;
   nowIds: string[];
-  low: number;
-  octaves: number;
+  /** The keyboards, top to bottom: each a part of the band's notes as they sound, in its own register. */
+  rows: { guide: NoteGuide | null; low: number; octaves: number; now: number[]; labelNow: boolean }[];
   lock: boolean;
-  /** A written bass line: a second keyboard from this note (a C), with the bass note sounding marked. */
-  bassLow: number | null;
-  bassOctaves: number;
-  bassMidi: number | null;
-  /** What the bass keyboard shows: the chord's guide, or over no chord the one the bass line spells out. */
-  bassGuide: NoteGuide | null;
 }
 
 const ROLE = { root: "#f2c14e", chord: "#6fd3c7", tension: "#b48cff", scale: "#7f93ad", avoid: "#d97a7a", outside: "#8d93a3" } as const;
@@ -260,16 +254,19 @@ export class StageRenderer {
 
     // --- keyboard
     const ky = (split + 8 + 34 + 6) * u;
+    // The keyboards, one under another: a part of the band to each. (Two share the height a little in the upper one's favour.)
     const kh = bottom * u - ky;
-    const melodyKeys = { guide: s.guide, low: s.low, octaves: s.octaves, now: s.melody?.midi ?? -1, labelNow: false, sign: s.bassLow === null };
-    if (s.bassLow === null) this.drawKeys(s, lx, ky, lw, kh, melodyKeys);
-    else {
-      // Two keyboards, the melody's over the bass's.
-      const upper = Math.round(kh * 0.55);
-      this.drawKeys(s, lx, ky, lw, upper, melodyKeys);
-      // The bass's: its sounding key always says what the note is against the chord.
-      this.drawKeys(s, lx, ky + upper + 5 * u, lw, kh - upper - 5 * u, { guide: s.bassGuide ?? s.guide, low: s.bassLow, octaves: s.bassOctaves, now: s.bassMidi ?? -1, labelNow: true, sign: false });
-    }
+    const gap = 5 * u;
+    const rows = s.rows;
+    const shares = rows.length === 2 ? [0.55, 0.45] : rows.map(() => 1 / rows.length);
+    const usable = kh - gap * (rows.length - 1);
+    let y = ky;
+    rows.forEach((row, n) => {
+      const h = n === rows.length - 1 ? ky + kh - y : Math.round(usable * shares[n]!);
+      // The note sign goes on a sounding key only where the key has room for it and says nothing else.
+      this.drawKeys(s, lx, y, lw, h, { guide: row.guide, low: row.low, octaves: row.octaves, now: row.now, labelNow: row.labelNow, sign: rows.length === 1 && !row.labelNow });
+      y += h + gap;
+    });
   }
 
   private drawSheet(s: StageState, now: number, x: number, y: number, w: number, h: number): void {
@@ -352,11 +349,12 @@ export class StageRenderer {
 
   private drawKeys(
     s: StageState, x: number, y: number, w: number, h: number,
-    keys: { guide: NoteGuide | null; low: number; octaves: number; now: number; labelNow: boolean; sign: boolean },
+    keys: { guide: NoteGuide | null; low: number; octaves: number; now: number[]; labelNow: boolean; sign: boolean },
   ): void {
     const { ctx } = this;
     const u = UNIT;
-    const { guide, low, now: melodyKey } = keys;
+    const { guide, low } = keys;
+    const sounding = (m: number) => keys.now.includes(m);
     const high = low + keys.octaves * 12;
     const whites: number[] = [];
     for (let m = low; m <= high; m++) if (!BLACK_KEYS.has(m % 12)) whites.push(m);
@@ -365,7 +363,7 @@ export class StageRenderer {
     const playable = (m: number) => !s.lock || !guide || info(m)?.enabled === true;
     const lit = (m: number) => !!guide && info(m)?.enabled === true;
     /** A key that carries its degree: a lit one, and (on the bass's keyboard) the one sounding. */
-    const named = (m: number) => lit(m) || (keys.labelNow && m === melodyKey && !!info(m));
+    const named = (m: number) => lit(m) || (keys.labelNow && sounding(m) && !!info(m));
 
     ctx.textAlign = "center";
     whites.forEach((m, i) => {
@@ -382,12 +380,12 @@ export class StageRenderer {
         ctx.font = `700 ${13 * u}px ${FONT}`;
         ctx.fillText(info(m)!.degree, kx + ww / 2, y + h - 8 * u);
       }
-      if (m % 12 === 0 && m !== melodyKey) {
+      if (m % 12 === 0 && !sounding(m)) {
         ctx.fillStyle = "#4a505c";
         ctx.font = `400 ${8.8 * u}px ${FONT}`;
         ctx.fillText(`C${Math.floor(m / 12) - 1}`, kx + ww / 2, y + h - 24 * u);
       }
-      if (m === melodyKey) this.markMelody(kx, y, ww, h, 0.66, keys.sign ? "#e8590c" : null);
+      if (sounding(m)) this.markMelody(kx, y, ww, h, 0.66, keys.sign ? "#e8590c" : null);
     });
     for (let m = low; m <= high; m++) {
       if (!BLACK_KEYS.has(m % 12)) continue;
@@ -407,7 +405,7 @@ export class StageRenderer {
         ctx.font = `700 ${11.2 * u}px ${FONT}`;
         ctx.fillText(info(m)!.degree, kx + bw / 2, y + bh - 8 * u);
       }
-      if (m === melodyKey) this.markMelody(kx, y, bw, bh, 0.5, keys.sign ? "#ffb38a" : null);
+      if (sounding(m)) this.markMelody(kx, y, bw, bh, 0.5, keys.sign ? "#ffb38a" : null);
     }
   }
 

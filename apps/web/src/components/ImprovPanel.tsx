@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { GUIDE_LEVELS, pcToName, type GuideLevel, type NoteGuide, type NoteRole } from "@jcp/core";
 import { SOUNDS, type SoundId } from "../audio/sounds";
-import { ImprovKeyboard, type KeyboardView } from "./ImprovKeyboard";
+import { ImprovKeyboard, KEYBOARD_PARTS, type KeyboardPart, type KeyboardRow, type KeyboardView } from "./ImprovKeyboard";
 import { prettySymbol } from "./ChartView";
 
 /** The melody note playing now, described against the current chord. */
@@ -39,12 +39,11 @@ interface Props {
   melody?: MelodyReadout | null;
   /** Override the keyboard's lowest octave (e.g. to follow the melody). */
   displayOctave?: number;
-  /** A tune with a written bass line shows a second keyboard for it: its lowest note (a C), and the note sounding. */
-  bassLow?: number | null;
-  bassOctaves?: number;
-  bassMidi?: number | null;
-  /** What the bass keyboard shows: the chord's guide, or over no chord the one the bass line spells out. */
-  bassGuide?: NoteGuide | null;
+  /** The keyboards to show, top to bottom: one for each part of the band switched on. */
+  rows: KeyboardRow[];
+  /** Which parts are shown on the keyboard, and the switch for each. */
+  parts: Record<KeyboardPart, boolean>;
+  setPart: (part: KeyboardPart, on: boolean) => void;
   leadSound: SoundId;
   setLeadSound: (s: SoundId) => void;
   /** Spectate mode: shorter keyboard, settings folded away. */
@@ -65,10 +64,9 @@ export function ImprovPanel({
   onChangeScale,
   melody,
   displayOctave,
-  bassLow,
-  bassOctaves,
-  bassMidi,
-  bassGuide,
+  rows,
+  parts,
+  setPart,
   leadSound,
   setLeadSound,
   compact,
@@ -146,21 +144,9 @@ export function ImprovPanel({
         )}
       </div>}
 
-      <div className={bassLow != null && settings.view === "keys" ? "keys-split" : "keys-one"}>
-        <ImprovKeyboard
-          guide={guide}
-          view={settings.view}
-          low={(octave + 1) * 12}
-          melodyMidi={melody?.midi ?? null}
-          octaves={settings.octaves}
-          lock={settings.lock}
-          onNoteOn={onNoteOn}
-          onNoteOff={onNoteOff}
-        />
-        {bassLow != null && settings.view === "keys" && (
-          <ImprovKeyboard guide={bassGuide ?? guide} view="keys" low={bassLow} melodyMidi={bassMidi ?? null} labelNow octaves={bassOctaves ?? settings.octaves} lock={settings.lock} onNoteOn={onNoteOn} onNoteOff={onNoteOff} />
-        )}
-      </div>
+      <PartSwitches shown={parts} setPart={setPart} />
+
+      <KeyboardRows rows={settings.view === "pads" ? rows.slice(0, 1) : rows} view={settings.view} lock={settings.lock} onNoteOn={onNoteOn} onNoteOff={onNoteOff} />
 
       {showTools && <div className="legend">
         <span className="role-root">root</span>
@@ -171,6 +157,54 @@ export function ImprovPanel({
       </div>}
         </>
       )}
+    </div>
+  );
+}
+
+/** Which parts of the band the keyboard shows the notes of: a switch for each. */
+export function PartSwitches({ shown, setPart }: { shown: Record<KeyboardPart, boolean>; setPart: (part: KeyboardPart, on: boolean) => void }) {
+  return (
+    <div className="part-switches" role="group" aria-label="Parts shown on the keyboard">
+      <span className="part-switches-label">On the keys</span>
+      {KEYBOARD_PARTS.map((p) => (
+        <button key={p.id} className={`chip small ${shown[p.id] ? "on" : "off"}`} aria-pressed={shown[p.id]} title={p.hint} onClick={() => setPart(p.id, !shown[p.id])}>
+          {p.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** The keyboards, one under another: a part of the band to each, in its own register. All of them can be played. */
+export function KeyboardRows({
+  rows,
+  view,
+  lock,
+  onNoteOn,
+  onNoteOff,
+}: {
+  rows: KeyboardRow[];
+  view: KeyboardView;
+  lock: boolean;
+  onNoteOn: (midi: number) => void;
+  onNoteOff: (midi: number) => void;
+}) {
+  return (
+    <div className={rows.length > 1 ? `keys-split keys-rows-${rows.length}` : "keys-one"}>
+      {rows.map((row) => (
+        <ImprovKeyboard
+          key={row.part ?? "own"}
+          guide={row.guide}
+          view={view}
+          low={row.low}
+          octaves={row.octaves}
+          now={row.now}
+          labelNow={row.labelNow}
+          lock={lock}
+          onNoteOn={onNoteOn}
+          onNoteOff={onNoteOff}
+        />
+      ))}
     </div>
   );
 }

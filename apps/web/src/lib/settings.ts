@@ -31,7 +31,7 @@ interface Runtime {
  */
 const FOLLOWS = new Set([
   "levels", "mute", "vibe", "warble", "vinyl", "vibeSounds", "harmony", "drums", "drumFills", "functionMarks", "functionStyle", "bassStyle", "comping", "backing", "leadSound", "melodySound",
-  "showDegrees", "swing", "countIn", "shortsView", "sheetLayout", "pageKeys", "sheetZoom", "improv", "mode",
+  "showDegrees", "swing", "countIn", "shortsView", "sheetLayout", "pageKeys", "sheetZoom", "improv", "mode", "keyboardParts",
   "currentTune",
 ]);
 const STAMPS_KEY = "jcp:settingsStamps";

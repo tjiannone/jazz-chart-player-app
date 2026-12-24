@@ -5,6 +5,9 @@ import { claimPlayback, releasePlayback } from "./session";
 import { createVoice, VIBRATO_DELAY, type SoundId, type Vibe, type Voice } from "./sounds";
 
 /** The melody note sounding right now (for the sheet highlight and keyboard). */
+/** How long a chord of the comping stays marked on the keyboard, however short it sounds (seconds). */
+const SHOWN_AT_LEAST = 0.32;
+
 export interface MelodyNow {
   ids: string[];
   midi: number;
@@ -30,6 +33,8 @@ export class Engine {
   private melodyNow: MelodyNow | null = null;
   private bassListeners = new Set<(now: MelodyNow | null) => void>();
   private bassNow: MelodyNow | null = null;
+  private pianoListeners = new Set<(notes: number[] | null) => void>();
+  private pianoNow: number[] | null = null;
   private sounds: { lead: SoundId; melody: SoundId } = { lead: "soft", melody: "sax" };
   private sampled: Sampled | null = null;
   private samplesLoading = false;
@@ -176,6 +181,18 @@ export class Engine {
   onBass(fn: (now: MelodyNow | null) => void): () => void {
     this.bassListeners.add(fn);
     return () => this.bassListeners.delete(fn);
+  }
+
+  /** The chord the piano is playing now (its notes), for a keyboard that shows the comping. */
+  onPiano(fn: (notes: number[] | null) => void): () => void {
+    this.pianoListeners.add(fn);
+    return () => this.pianoListeners.delete(fn);
+  }
+
+  private emitPiano(notes: number[] | null): void {
+    if (this.pianoNow === notes) return;
+    this.pianoNow = notes;
+    this.pianoListeners.forEach((fn) => fn(notes));
   }
 
   private emitBass(now: MelodyNow | null): void {
@@ -388,6 +405,7 @@ export class Engine {
     this.positionListeners.forEach((fn) => fn(-1));
     this.emitMelody(null);
     this.emitBass(null);
+    this.emitPiano(null);
   }
 
   onPosition(fn: (beat: number) => void): () => void {
@@ -492,14 +510,24 @@ export class Engine {
       }
       return;
     }
-    if (e.track === "bass" && e.ids) {
-      // A written note: shown on the sheet and the keyboard as it sounds, muted or not.
-      const now: MelodyNow = { ids: e.ids, midi: e.midi[0]! };
+    if (e.track === "bass" && this.bassListeners.size) {
+      // Shown as it sounds, muted or not: a written note on the sheet (by its ids), any note on a keyboard that shows the bass.
+      const now: MelodyNow = { ids: e.ids ?? [], midi: e.midi[0]! };
       const draw = Tone.getDraw();
       draw.schedule(() => this.emitBass(now), time);
       draw.schedule(() => {
         if (this.bassNow === now) this.emitBass(null);
       }, time + Tone.Time(ticks(e.duration)).toSeconds());
+    }
+    if (e.track === "piano" && this.pianoListeners.size) {
+      // The comping, for a keyboard that shows it. A stab is over before the eye has it: it stays
+      // up a moment longer (until the next chord, if that comes first).
+      const notes = e.midi;
+      const draw = Tone.getDraw();
+      draw.schedule(() => this.emitPiano(notes), time);
+      draw.schedule(() => {
+        if (this.pianoNow === notes) this.emitPiano(null);
+      }, time + Math.max(SHOWN_AT_LEAST, Tone.Time(ticks(e.duration)).toSeconds()));
     }
     if (this.mute[e.track]) return;
     const kit = rig.kit;
