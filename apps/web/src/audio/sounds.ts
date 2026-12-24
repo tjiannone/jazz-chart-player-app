@@ -1,8 +1,9 @@
 import * as Tone from "tone";
+import { createChipSax, type HornGesture } from "./chipSax";
 
 export type SoundId =
   | "soft" | "epiano" | "vibes" | "flute" | "sax" | "trumpet" | "organ" | "bell" | "synth"
-  | "pulse" | "square" | "lofi" | "tape";
+  | "pulse" | "square" | "bopsax" | "lofi" | "tape";
 
 export const SOUNDS: { id: SoundId; label: string }[] = [
   { id: "soft", label: "Soft lead" },
@@ -16,6 +17,7 @@ export const SOUNDS: { id: SoundId; label: string }[] = [
   { id: "synth", label: "Synth lead" },
   { id: "pulse", label: "8-bit pulse" },
   { id: "square", label: "8-bit square" },
+  { id: "bopsax", label: "8-bit bop sax" },
   { id: "lofi", label: "Lo-fi keys" },
   { id: "tape", label: "Tape flute" },
 ];
@@ -25,7 +27,7 @@ export type Vibe = "default" | "chiptune" | "lofi";
 
 export const VIBES: { id: Vibe; label: string; hint: string; sounds: { melody: SoundId; lead: SoundId } }[] = [
   { id: "default", label: "Default", hint: "Piano, double bass and drums", sounds: { melody: "sax", lead: "soft" } },
-  { id: "chiptune", label: "Chiptune", hint: "Square-wave chords, triangle bass, noise drums", sounds: { melody: "pulse", lead: "square" } },
+  { id: "chiptune", label: "Chiptune", hint: "Square-wave chords, triangle bass, noise drums", sounds: { melody: "bopsax", lead: "square" } },
   { id: "lofi", label: "Lo-fi", hint: "Tape piano, soft bass, dusty drums, vinyl crackle", sounds: { melody: "tape", lead: "lofi" } },
 ];
 
@@ -44,10 +46,23 @@ const SINGLE_DB = -5.2;
 /** The delay the vibrato sweeps over. Kept short: half of it is added to every note, played or not. */
 export const VIBRATO_DELAY = 0.003;
 
+/** What the engine asks of any instrument: notes of a set length, keys going down and up, silence. */
+export interface Playable {
+  triggerAttackRelease(freq: number, duration: Tone.Unit.Time, time?: number, velocity?: number): unknown;
+  triggerAttack(freq: number, time?: number, velocity?: number): unknown;
+  triggerRelease(freq: number, time?: number): unknown;
+  releaseAll(): unknown;
+}
+
 export interface Voice {
-  synth: Tone.PolySynth;
+  synth: Playable;
   /** None for sounds that are struck and die away (pianos, vibes, bells), which cannot bend a note. */
   vibrato?: VoiceVibrato;
+  /**
+   * For an instrument that is played, not just sounded: one note of a phrased line, with how it is
+   * to be tongued, leaned on, bent into. The melody goes through this when the sound has it.
+   */
+  phrase?: (note: HornGesture) => void;
   dispose: () => void;
 }
 
@@ -78,6 +93,10 @@ export function createVoice(id: SoundId, out: Tone.InputNode, single = false): V
   };
 
   switch (id) {
+    case "bopsax": {
+      const sax = createChipSax(out);
+      return { synth: sax, phrase: sax.phrase, dispose: sax.dispose };
+    }
     case "epiano":
       return chain(
         new Tone.PolySynth(Tone.FMSynth, {

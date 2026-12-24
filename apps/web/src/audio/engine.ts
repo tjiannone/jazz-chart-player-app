@@ -1,5 +1,5 @@
 import * as Tone from "tone";
-import { heldVibrato, vibratoDepthFor, vibratoShape, type Arrangement, type DrumVoice, type MelodyEvent, type PerformanceEvent, type Track, type VibratoShape } from "@jcp/core";
+import { heldVibrato, hornLayBack, hornPhrasing, vibratoDepthFor, vibratoShape, type Arrangement, type HornNote, type DrumVoice, type MelodyEvent, type PerformanceEvent, type Track, type VibratoShape } from "@jcp/core";
 import { createKit, type Kit } from "./kits";
 import { createVoice, VIBRATO_DELAY, type SoundId, type Vibe, type Voice } from "./sounds";
 
@@ -254,6 +254,8 @@ export class Engine {
     // How much air follows each melody note (in beats), which decides how it is sung: see `vibrato`.
     this.restAfter = new Map();
     const tune = arrangement.events.filter((e): e is MelodyEvent => e.track === "melody").sort((a, b) => a.time - b.time);
+    this.line = { notes: tune, pickupBeats: arrangement.pickupBeats, loopBeats: loop ? arrangement.totalBeats - arrangement.pickupBeats : undefined };
+    this.horn = null;
     tune.forEach((e, i) => {
       const next = tune[i + 1] ?? (loop && tune.length > 1 ? tune.find((n) => n.time >= arrangement.pickupBeats) : undefined);
       const nextAt = !next ? Infinity : tune[i + 1] ? next.time : next.time + arrangement.totalBeats - arrangement.pickupBeats;
@@ -384,6 +386,19 @@ export class Engine {
   private heldKeys = new Set<number>();
   private restAfter = new Map<MelodyEvent, number>();
 
+  /** The melody as one line, and how a horn would play it at the tempo it was last worked out for. */
+  private line: { notes: MelodyEvent[]; pickupBeats: number; loopBeats: number | undefined } = { notes: [], pickupBeats: 0, loopBeats: undefined };
+  private horn: { tempo: number; notes: Map<MelodyEvent, HornNote> } | null = null;
+
+  private hornNote(e: MelodyEvent, tempo: number): HornNote | undefined {
+    // How a line is tongued depends on how fast it goes: worked out again if the tempo has moved much.
+    if (!this.horn || Math.abs(this.horn.tempo - tempo) > this.horn.tempo * 0.06) {
+      const played = hornPhrasing(this.line.notes, { tempo, pickupBeats: this.line.pickupBeats, loopBeats: this.line.loopBeats });
+      this.horn = { tempo, notes: new Map(this.line.notes.map((n, i) => [n, played[i]!])) };
+    }
+    return this.horn.notes.get(e);
+  }
+
   private clearScheduled(): void {
     const transport = Tone.getTransport();
     for (const id of this.scheduled) transport.clear(id);
@@ -402,6 +417,23 @@ export class Engine {
       draw.schedule(() => {
         if (this.melodyNow === now) this.emitMelody(null);
       }, end);
+      if (!this.mute.melody && rig.melody.phrase) {
+        // An instrument that is played like a horn: each note as the line asks for it.
+        const tempo = Tone.getTransport().bpm.value;
+        const n = this.hornNote(e, tempo);
+        if (n) {
+          const seconds = (n.beats * 60) / tempo;
+          const rest = (n.restAfter * 60) / tempo;
+          rig.melody.phrase({
+            ...n,
+            midi: e.midi,
+            time: time + hornLayBack(tempo),
+            seconds,
+            vibrato: vibratoShape({ seconds, restAfter: n.slurNext ? 0 : rest, tempo, midi: e.midi }),
+          });
+          return;
+        }
+      }
       if (!this.mute.melody) {
         const seconds = end - time;
         rig.melody.synth.triggerAttackRelease(Tone.Frequency(e.midi, "midi").toFrequency(), ticks(e.duration), time, e.velocity);
