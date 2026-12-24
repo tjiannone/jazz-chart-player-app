@@ -157,7 +157,10 @@ export interface StageState {
   lock: boolean;
   /** A written bass line: a second keyboard from this note (a C), with the bass note sounding marked. */
   bassLow: number | null;
+  bassOctaves: number;
   bassMidi: number | null;
+  /** What the bass keyboard shows: the chord's guide, or over no chord the one the bass line spells out. */
+  bassGuide: NoteGuide | null;
 }
 
 const ROLE = { root: "#f2c14e", chord: "#6fd3c7", tension: "#b48cff", scale: "#7f93ad", avoid: "#d97a7a", outside: "#8d93a3" } as const;
@@ -258,12 +261,14 @@ export class StageRenderer {
     // --- keyboard
     const ky = (split + 8 + 34 + 6) * u;
     const kh = bottom * u - ky;
-    if (s.bassLow === null) this.drawKeys(s, lx, ky, lw, kh, s.low, s.melody?.midi ?? -1);
+    const melodyKeys = { guide: s.guide, low: s.low, octaves: s.octaves, now: s.melody?.midi ?? -1, labelNow: false, sign: s.bassLow === null };
+    if (s.bassLow === null) this.drawKeys(s, lx, ky, lw, kh, melodyKeys);
     else {
       // Two keyboards, the melody's over the bass's.
       const upper = Math.round(kh * 0.55);
-      this.drawKeys(s, lx, ky, lw, upper, s.low, s.melody?.midi ?? -1);
-      this.drawKeys(s, lx, ky + upper + 5 * u, lw, kh - upper - 5 * u, s.bassLow, s.bassMidi ?? -1);
+      this.drawKeys(s, lx, ky, lw, upper, melodyKeys);
+      // The bass's: its sounding key always says what the note is against the chord.
+      this.drawKeys(s, lx, ky + upper + 5 * u, lw, kh - upper - 5 * u, { guide: s.bassGuide ?? s.guide, low: s.bassLow, octaves: s.bassOctaves, now: s.bassMidi ?? -1, labelNow: true, sign: false });
     }
   }
 
@@ -345,16 +350,22 @@ export class StageRenderer {
     ctx.restore();
   }
 
-  private drawKeys(s: StageState, x: number, y: number, w: number, h: number, low: number, melodyKey: number): void {
+  private drawKeys(
+    s: StageState, x: number, y: number, w: number, h: number,
+    keys: { guide: NoteGuide | null; low: number; octaves: number; now: number; labelNow: boolean; sign: boolean },
+  ): void {
     const { ctx } = this;
     const u = UNIT;
-    const high = low + s.octaves * 12;
+    const { guide, low, now: melodyKey } = keys;
+    const high = low + keys.octaves * 12;
     const whites: number[] = [];
     for (let m = low; m <= high; m++) if (!BLACK_KEYS.has(m % 12)) whites.push(m);
     const ww = w / whites.length;
-    const info = (m: number): GuideNote | undefined => s.guide?.notes[m % 12];
-    const playable = (m: number) => !s.lock || !s.guide || info(m)?.enabled === true;
-    const lit = (m: number) => !!s.guide && info(m)?.enabled === true;
+    const info = (m: number): GuideNote | undefined => guide?.notes[m % 12];
+    const playable = (m: number) => !s.lock || !guide || info(m)?.enabled === true;
+    const lit = (m: number) => !!guide && info(m)?.enabled === true;
+    /** A key that carries its degree: a lit one, and (on the bass's keyboard) the one sounding. */
+    const named = (m: number) => lit(m) || (keys.labelNow && m === melodyKey && !!info(m));
 
     ctx.textAlign = "center";
     whites.forEach((m, i) => {
@@ -366,8 +377,8 @@ export class StageRenderer {
       ctx.lineWidth = 1 * u;
       ctx.strokeStyle = "#4a505c";
       ctx.stroke();
-      if (lit(m)) {
-        ctx.fillStyle = WHITE_TEXT[role];
+      if (named(m)) {
+        ctx.fillStyle = lit(m) ? WHITE_TEXT[role] : "#333";
         ctx.font = `700 ${13 * u}px ${FONT}`;
         ctx.fillText(info(m)!.degree, kx + ww / 2, y + h - 8 * u);
       }
@@ -376,7 +387,7 @@ export class StageRenderer {
         ctx.font = `400 ${8.8 * u}px ${FONT}`;
         ctx.fillText(`C${Math.floor(m / 12) - 1}`, kx + ww / 2, y + h - 24 * u);
       }
-      if (m === melodyKey) this.markMelody(kx, y, ww, h, 0.66, "#e8590c");
+      if (m === melodyKey) this.markMelody(kx, y, ww, h, 0.66, keys.sign ? "#e8590c" : null);
     });
     for (let m = low; m <= high; m++) {
       if (!BLACK_KEYS.has(m % 12)) continue;
@@ -391,22 +402,24 @@ export class StageRenderer {
       ctx.lineWidth = 2 * u;
       ctx.strokeStyle = "#05060a";
       ctx.stroke();
-      if (lit(m)) {
+      if (named(m)) {
         ctx.fillStyle = "#fff";
         ctx.font = `700 ${11.2 * u}px ${FONT}`;
         ctx.fillText(info(m)!.degree, kx + bw / 2, y + bh - 8 * u);
       }
-      if (m === melodyKey) this.markMelody(kx, y, bw, bh, 0.5, "#ffb38a");
+      if (m === melodyKey) this.markMelody(kx, y, bw, bh, 0.5, keys.sign ? "#ffb38a" : null);
     }
   }
 
   /** The melody's key: an orange frame and a note sign. */
-  private markMelody(x: number, y: number, w: number, h: number, at: number, noteColour: string): void {
+  private markMelody(x: number, y: number, w: number, h: number, at: number, noteColour: string | null): void {
     const { ctx } = this;
     const u = UNIT;
     ctx.lineWidth = 3 * u;
     ctx.strokeStyle = "#e8590c";
     ctx.strokeRect(x + 1.5 * u, y + 1.5 * u, w - 3 * u, h - 3 * u);
+    // (On the short keys of a pair of keyboards the note sign would sit on the key's own label: the frame says it alone.)
+    if (!noteColour) return;
     ctx.fillStyle = noteColour;
     ctx.font = `400 ${15 * u}px ${FONT}`;
     ctx.fillText("♪", x + w / 2, y + h * at + 5 * u);

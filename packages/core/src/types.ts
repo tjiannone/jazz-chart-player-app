@@ -33,6 +33,14 @@ export interface Bar {
    * bass plays it instead of making up a line of its own; a bar of rests here is a bar of silence.
    */
   bass?: MelodyNote[];
+  /**
+   * A direction for the bass written at this bar. "simile": from here on, bars with no written
+   * bass line carry on the figure of the last written ones, following the chords ("bass continues
+   * simile"). "walk": from here on the bass plays a line of its own again.
+   */
+  bassCue?: "simile" | "walk";
+  /** Set by `continueBass` on a bar whose `bass` is a figure carried on, not one written on the page. Never stored. */
+  bassDerived?: true;
   /** A pickup (anacrusis): a short bar before bar 1. Only ever the chart's first bar.
    *  It plays once, over the end of the count-in, and is not part of the looped form. */
   pickup?: boolean;

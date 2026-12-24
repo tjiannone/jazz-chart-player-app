@@ -1,3 +1,4 @@
+import { bassOctaveDrop } from "./bassFigure";
 import { barTimeline } from "./chart";
 import { isNoChord, parseChord } from "./chord";
 import { defaultScaleFor, getScale } from "./improv";
@@ -805,8 +806,7 @@ function writtenBass(ctx: Ctx, bars: Bar[], timing: BarTiming[], pickupBeats: nu
     });
   });
   if (!out.length) return out;
-  const top = Math.max(...out.map((e) => e.midi[0]!));
-  const down = top > BASS_HIGH ? 12 : 0;
+  const down = bassOctaveDrop(bars);
   for (const e of out) {
     e.midi = [e.midi[0]! - down];
     // A hair of space, so that a repeated note is heard to be struck again.

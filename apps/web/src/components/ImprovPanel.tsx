@@ -41,7 +41,10 @@ interface Props {
   displayOctave?: number;
   /** A tune with a written bass line shows a second keyboard for it: its lowest note (a C), and the note sounding. */
   bassLow?: number | null;
+  bassOctaves?: number;
   bassMidi?: number | null;
+  /** What the bass keyboard shows: the chord's guide, or over no chord the one the bass line spells out. */
+  bassGuide?: NoteGuide | null;
   leadSound: SoundId;
   setLeadSound: (s: SoundId) => void;
   /** Spectate mode: shorter keyboard, settings folded away. */
@@ -63,7 +66,9 @@ export function ImprovPanel({
   melody,
   displayOctave,
   bassLow,
+  bassOctaves,
   bassMidi,
+  bassGuide,
   leadSound,
   setLeadSound,
   compact,
@@ -153,7 +158,7 @@ export function ImprovPanel({
           onNoteOff={onNoteOff}
         />
         {bassLow != null && settings.view === "keys" && (
-          <ImprovKeyboard guide={guide} view="keys" low={bassLow} melodyMidi={bassMidi ?? null} octaves={settings.octaves} lock={settings.lock} onNoteOn={onNoteOn} onNoteOff={onNoteOff} />
+          <ImprovKeyboard guide={bassGuide ?? guide} view="keys" low={bassLow} melodyMidi={bassMidi ?? null} labelNow octaves={bassOctaves ?? settings.octaves} lock={settings.lock} onNoteOn={onNoteOn} onNoteOff={onNoteOff} />
         )}
       </div>
 

@@ -161,6 +161,7 @@ For every bar, in order, report:
 4. "repeat_start": true if the bar begins with a repeat-start sign (thick line followed by two dots).
 5. "ending": 1 or 2 if the bar is under a numbered ending bracket, otherwise null.
 6. "section": a rehearsal letter or name boxed above this bar (A, B, C, Bridge...), otherwise null.
+7. "bass_cue": words written at this bar that tell the bass what to do. "simile" if they say the bass carries on as it has been written (for example "bass continues simile", "bass sim.", "cont. bass figure", "bass ostinato continues"); "walk" if they say the bass walks or plays freely from here; otherwise null.
 
 For every line, also report "clef": "treble" for an ordinary line of melody, or "bass" if the line begins with a bass clef (the sign like a backwards C with two dots after it). A line in bass clef is a bass part written under the melody line directly above it, and has the same bars as that line. Read its notes in exactly the same way, from the coloured lines; do not work out their names. Chord symbols are not normally written over it: leave "chords" empty there unless they are.
 
@@ -176,6 +177,7 @@ Reply with only a JSON object:
     { "clef": "treble" | "bass",
       "bars": [ { "repeat_start": boolean, "ending": number | null, "section": string | null,
                   "chords": [ { "symbol": string, "beats": number } ],
+                  "bass_cue": "simile" | "walk" | null,
                   "acc_count": number,
                   "notes": [ { "pos": string, "acc": string, "beats": number, "tie": boolean } ],
                   "bar_end": string } ] }
@@ -194,6 +196,8 @@ interface RawBar {
   barInLine: number;
   /** A line in bass clef is a bass part for the line of melody above it. */
   bass: boolean;
+  /** A direction to the bass written at this bar. */
+  bassCue?: "simile" | "walk";
   repeatStart: boolean;
   repeatEnd: boolean;
   ending: number | null;
@@ -397,6 +401,7 @@ export function buildChartFromLines(replies: unknown[], options: BuildOptions = 
         }
         const end = String(bo.bar_end ?? "single").toLowerCase();
         const ending = Number(bo.ending);
+        const cue = String(bo.bass_cue ?? "").toLowerCase().trim();
         raw.push({
           line: lineNo - 1,
           barInLine: kept++,
@@ -407,6 +412,7 @@ export function buildChartFromLines(replies: unknown[], options: BuildOptions = 
           section: str(bo.section),
           chords,
           notes,
+          ...(cue === "simile" || cue === "walk" ? { bassCue: cue } : {}),
         });
       });
     }
@@ -649,6 +655,7 @@ export function buildChartFromLines(replies: unknown[], options: BuildOptions = 
 
     const bar: Bar & { _raw: RawBar } = { chords, _raw: rb };
     if (melody.length) bar.melody = melody;
+    if (rb.bassCue) bar.bassCue = rb.bassCue;
     if (isPickup) bar.pickup = true;
     return bar;
   });
@@ -664,6 +671,7 @@ export function buildChartFromLines(replies: unknown[], options: BuildOptions = 
       bassTie.pitch = null;
       continue;
     }
+    if (rb.bassCue) partner.bassCue ??= rb.bassCue;
     const barBeats = partner.chords.reduce((a, c) => a + c.beats, 0);
     const notes = voice(rb, barBeats, partner.pickup === true, bassTie, () =>
       uncertainties.push(`${where}: the bass line's rhythm didn't add up; lengths were adjusted, so check it.`),
@@ -691,6 +699,7 @@ export function buildChartFromLines(replies: unknown[], options: BuildOptions = 
     const bar: Bar = { chords: src.chords.map((c) => ({ ...c })) };
     if (src.melody) bar.melody = src.melody.map((n) => ({ ...n }));
     if (src.bass) bar.bass = src.bass.map((n) => ({ ...n }));
+    if (src.bassCue) bar.bassCue = src.bassCue;
     if (src.pickup && k === 0) bar.pickup = true;
     current.bars.push(bar);
   });

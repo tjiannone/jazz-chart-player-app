@@ -21,8 +21,10 @@ interface Props {
   octaves: number;
   lock: boolean;
   bassLow: number | null;
+  bassOctaves: number;
   bassMidi: number | null;
   bassIds: string[] | null;
+  bassGuide: NoteGuide | null;
   playing: boolean;
   playingBar: number;
   nowIds: string[] | null;
@@ -77,7 +79,9 @@ export function ShortsVideo(p: Props) {
     nowIds: [...(p.nowIds ?? []), ...(p.bassIds ?? [])],
     low: p.low,
     bassLow: p.bassLow,
+    bassOctaves: p.bassOctaves,
     bassMidi: p.bassMidi,
+    bassGuide: p.bassGuide,
     octaves: p.octaves,
     lock: p.lock,
   };

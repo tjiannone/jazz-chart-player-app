@@ -420,3 +420,39 @@ describe("a bass line written under the melody", () => {
     expect(prompt).toMatch(/bass clef/);
   });
 });
+
+describe("a direction that the bass carries on", () => {
+  const note = (pos: string, beats: number) => ({ pos, acc: "none", beats, tie: false });
+  const bar = (notes: unknown[], chords: unknown[] = [], more: Record<string, unknown> = {}) => ({ repeat_start: false, ending: null, section: null, chords, acc_count: 0, notes, bar_end: "single", bass_cue: null, ...more });
+  const reply = {
+    title: "Carry On",
+    composer: null,
+    key_signature: { type: "none", count: 0 },
+    time_signature: { beats: 4, unit: 4 },
+    lines: [
+      { clef: "treble", bars: [bar([note("rest", 4)], [{ symbol: "N.C.", beats: 4 }]), bar([note("rest", 4)])] },
+      { clef: "bass", bars: [bar([note("red-orange", 2), note("orange-green", 2)]), bar([note("red-orange", 2), note("orange-green", 2)])] },
+      // The head: one staff, with "bass continues simile" written under its first bar.
+      { clef: "treble", bars: [bar([note("on red", 4)], [{ symbol: "A", beats: 4 }], { bass_cue: "simile", section: "Head" }), bar([note("on orange", 4)], [{ symbol: "D", beats: 4 }])] },
+    ],
+    uncertain: [],
+  };
+
+  it("is read from the page and kept on its bar", () => {
+    const { chart, uncertainties } = buildChartFromLines([reply]);
+    expect(uncertainties).toEqual([]);
+    const bars = chart.sections.flatMap((s) => s.bars);
+    expect(bars.map((b) => b.bassCue)).toEqual([undefined, undefined, "simile", undefined]);
+    expect(bars[0]!.bass!.map((n) => n.pitch)).toEqual(["A2", "C3"]);
+    // And the text of the chart carries it: read back, the figure goes on under the head, on A and then on D.
+    const text = chartToText(chart);
+    expect(text).toContain("b| simile |");
+    const played = barTimeline(parseChartText(text).chart).bars;
+    expect(played[2]!.bass!.map((n) => n.pitch)).toEqual(["A2", "C#3"]);
+    expect(played[3]!.bass!.map((n) => n.pitch).map((p) => p!.replace(/\d/, ""))).toEqual(["D", "F#"]);
+  });
+
+  it("asks for it", () => {
+    expect(systemReadPrompt(3, { hasHeader: false, firstLine: 1 })).toContain('"bass_cue": "simile" | "walk" | null');
+  });
+});

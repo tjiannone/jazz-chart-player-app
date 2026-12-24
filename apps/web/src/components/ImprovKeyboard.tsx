@@ -13,6 +13,8 @@ interface Props {
   lock: boolean;
   /** Melody note sounding now (marked on the keys), if any. */
   melodyMidi?: number | null;
+  /** Say what the sounding note is against the chord on its key, even where the level leaves that key unlit. */
+  labelNow?: boolean;
   onNoteOn: (midi: number) => void;
   onNoteOff: (midi: number) => void;
 }
@@ -23,7 +25,7 @@ const BLACK = new Set([1, 3, 6, 8, 10]);
  * Touch keyboard that re-colours itself for the chord being played.
  * Supports multi-touch and sliding a finger across keys (glissando).
  */
-export const ImprovKeyboard = memo(function ImprovKeyboard({ guide, view, low, octaves, lock, melodyMidi, onNoteOn, onNoteOff }: Props) {
+export const ImprovKeyboard = memo(function ImprovKeyboard({ guide, view, low, octaves, lock, melodyMidi, labelNow, onNoteOn, onNoteOff }: Props) {
   const active = useRef(new Map<number, number>()); // pointerId -> midi
   const high = low + octaves * 12;
 
@@ -90,7 +92,7 @@ export const ImprovKeyboard = memo(function ImprovKeyboard({ guide, view, low, o
   return (
     <div className="keys" {...handlers}>
       {whites.map((m) => (
-        <Key key={m} midi={m} info={noteInfo(m)} playable={playable(m)} guided={!!guide} melody={m === melodyMidi} style={{ width: `${whiteWidth}%` }} />
+        <Key key={m} midi={m} info={noteInfo(m)} playable={playable(m)} guided={!!guide} melody={m === melodyMidi} labelNow={labelNow} style={{ width: `${whiteWidth}%` }} />
       ))}
       {Array.from({ length: high - low + 1 }, (_, i) => low + i)
         .filter((m) => BLACK.has(m % 12))
@@ -105,6 +107,7 @@ export const ImprovKeyboard = memo(function ImprovKeyboard({ guide, view, low, o
               playable={playable(m)}
               guided={!!guide}
               melody={m === melodyMidi}
+              labelNow={labelNow}
               style={{ left: `${whiteIndex * whiteWidth - whiteWidth * 0.32}%`, width: `${whiteWidth * 0.64}%` }}
             />
           );
@@ -120,6 +123,7 @@ function Key({
   playable,
   guided,
   melody,
+  labelNow,
   style,
 }: {
   midi: number;
@@ -128,13 +132,15 @@ function Key({
   playable: boolean;
   guided: boolean;
   melody?: boolean;
+  labelNow?: boolean;
   style: React.CSSProperties;
 }) {
   const lit = guided && info?.enabled;
+  const named = lit || (guided && melody && labelNow && !!info);
   const cls = ["key", black ? "black" : "white", lit ? `lit role-${info!.role}` : "", playable ? "" : "disabled", melody ? "melody-now" : ""].join(" ");
   return (
     <div data-midi={midi} className={cls} style={style}>
-      {lit && <span className="key-degree">{info!.degree}</span>}
+      {named && <span className="key-degree">{info!.degree}</span>}
       {!black && midi % 12 === 0 && <span className="key-c">C{Math.floor(midi / 12) - 1}</span>}
     </div>
   );

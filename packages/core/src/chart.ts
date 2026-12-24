@@ -1,4 +1,6 @@
+import { continueBass } from "./bassFigure";
 import { isNoChord, parseChord } from "./chord";
+import { parseKey } from "./key";
 import { melodyBarToText, parseMelodyBar } from "./melody";
 import type { Bar, BarTiming, Chart, ChordSlot, Section, TimeSignature } from "./types";
 
@@ -30,7 +32,9 @@ export interface ChartParseResult {
  *   - "%" repeats the previous bar, "N.C." is no chord.
  *   - A line with no "|" at all is read as one chord per bar (quick to type on a phone).
  *   - A line starting with "b|" (or "bass:") holds a written bass line in the same way; the bass
- *     plays it in those bars instead of its own line.
+ *     plays it in those bars instead of its own line. A bar of it may hold the word "simile"
+ *     ("bass continues simile"): from that bar on the written figure carries on under the tune,
+ *     following the chords, until a bar that holds "walk". "b| simile" marks the line's first bar.
  *   - A line starting with "m|" holds the melody for the chord line above it, bar for bar:
  *       | Cm7 F7      | Bbmaj7 |
  *       m| G4 A4 Bb4 C5 | D5:3 r |
@@ -81,6 +85,13 @@ export function parseChartText(text: string): ChartParseResult {
         if (!part) return;
         const bar = lastLineBars[i]!;
         const beats = bar.chords.reduce((a, c) => a + c.beats, 0) || timeSignature.beats;
+        // A direction for the bass rather than notes: "simile" (carry the figure on) or "walk" (end it).
+        const cue = voice === "bass" ? /^(simile|sim\.?|continue[sd]?|cont\.?|walk(?:s|ing)?)(?=\s|$)\s*(.*)$/i.exec(part) : null;
+        if (cue) {
+          bar.bassCue = /^w/i.test(cue[1]!) ? "walk" : "simile";
+          part = cue[2]!;
+          if (!part) return;
+        }
         bar[voice] = parseMelodyBar(part, beats, (msg) => warnings.push(`Line ${lineNo + 1}: ${msg}`));
       });
       return;
@@ -244,8 +255,12 @@ export function chartToText(chart: Chart, extraMeta: Record<string, string | num
       const rowBars = section.bars.slice(i, i < lead ? lead : i + 4);
       out.push(`| ${rowBars.map((bar) => barToText(bar, beats)).join(" | ")} |`);
       for (const [mark, voice] of [["m", "melody"], ["b", "bass"]] as const) {
-        if (!rowBars.some((b) => b[voice]?.length)) continue;
-        out.push(`${mark}| ${rowBars.map((b) => melodyBarToText(b[voice] ?? [], b.chords.reduce((a, c) => a + c.beats, 0) || beats)).join(" | ")} |`);
+        // (A figure carried on from a "simile" is not on the page: only the direction is written back.)
+        const notes = (b: Bar) => (voice === "bass" && b.bassDerived ? [] : (b[voice] ?? []));
+        const cue = (b: Bar) => (voice === "bass" ? (b.bassCue ?? "") : "");
+        if (!rowBars.some((b) => notes(b).length || cue(b))) continue;
+        const cells = rowBars.map((b) => [cue(b), melodyBarToText(notes(b), b.chords.reduce((a, c) => a + c.beats, 0) || beats)].filter(Boolean).join(" "));
+        out.push(`${mark}| ${cells.join(" | ")} |`);
       }
     }
   }
@@ -288,7 +303,8 @@ export function barTimeline(chart: Chart): { bars: Bar[]; timing: BarTiming[]; t
       beat += beats;
     });
   }
-  return { bars, timing, totalBeats: beat };
+  // Where the chart says the bass carries a written figure on, the bars it covers have it written out.
+  return { bars: continueBass(bars, parseKey(chart.key)), timing, totalBeats: beat };
 }
 
 export interface ChordSlotInfo {

@@ -10,6 +10,7 @@ import {
   FEELS,
   melodyOf,
   neighbourNote,
+  impliedBassChords,
   noteGuide,
   parseKey,
   parseChartText,
@@ -171,11 +172,6 @@ export default function App() {
   const [melodyNow, setMelodyNow] = useState<MelodyNow | null>(null);
   useEffect(() => engine.onPosition(setBeat), []);
   useEffect(() => engine.onMelody(setMelodyNow), []);
-  /** A written bass line gets a keyboard of its own: from the C at or below its lowest note as played. */
-  const bassLow = useMemo(() => {
-    const lowest = arrangement.events.reduce((m, e) => (e.track === "bass" && e.ids ? Math.min(m, e.midi[0]!) : m), Infinity);
-    return lowest === Infinity ? null : Math.floor(lowest / 12) * 12;
-  }, [arrangement]);
   /** The note of a written bass line sounding now. */
   const [bassNow, setBassNow] = useState<MelodyNow | null>(null);
   useEffect(() => engine.onBass(setBassNow), []);
@@ -441,6 +437,35 @@ export default function App() {
     [focusSlot?.symbol, focusSlot?.barIndex, focusSlot?.slotIndex, improv.level, focusChoice?.scaleId, focusChoice?.root, musicKey],
   );
 
+  /**
+   * A written bass line gets a keyboard of its own, placed to hold the whole line as it sounds:
+   * from a C where that fits, else from the white key at or under its lowest note, else with more octaves.
+   */
+  const bassKeys = useMemo(() => {
+    let lowest = Infinity;
+    let highest = -Infinity;
+    for (const e of arrangement.events) {
+      if (e.track !== "bass" || !e.ids) continue;
+      lowest = Math.min(lowest, e.midi[0]!);
+      highest = Math.max(highest, e.midi[0]!);
+    }
+    if (lowest === Infinity) return null;
+    const c = Math.floor(lowest / 12) * 12;
+    if (highest <= c + improv.octaves * 12) return { low: c, octaves: improv.octaves };
+    const white = [1, 3, 6, 8, 10].includes(lowest % 12) ? lowest - 1 : lowest;
+    if (highest <= white + improv.octaves * 12) return { low: white, octaves: improv.octaves };
+    return { low: c, octaves: Math.ceil((highest - c) / 12) };
+  }, [arrangement, improv.octaves]);
+  const bassLow = bassKeys?.low ?? null;
+  const bassOctaves = bassKeys?.octaves ?? improv.octaves;
+  /** Over a bar with no chord, a written bass line still spells one out: its keyboard says what each note is against that. */
+  const impliedChords = useMemo(() => impliedBassChords(barTimeline(chart).bars, musicKey), [chart, musicKey]);
+  const impliedSymbol = pointedSlot && !parseChord(pointedSlot.symbol) ? (impliedChords[pointedSlot.barIndex] ?? null) : null;
+  const bassGuide = useMemo(() => {
+    const implied = impliedSymbol ? parseChord(impliedSymbol) : null;
+    return implied ? noteGuide(implied, improv.level, undefined, musicKey) : guide;
+  }, [impliedSymbol, improv.level, musicKey, guide]);
+
   /** A melody pitch described against the chord (and chosen scale) at that moment. */
   const contextFor = useCallback(
     (barIndex: number, beatInBar: number, midi: number): NoteContext | null => {
@@ -562,8 +587,10 @@ export default function App() {
         melody={melodyReadout}
         low={((displayOctave ?? improv.octave) + 1) * 12}
         bassLow={bassLow}
+        bassOctaves={bassOctaves}
         bassMidi={bassNow?.midi ?? null}
         bassIds={bassNow?.ids ?? null}
+        bassGuide={bassGuide}
         octaves={improv.octaves}
         lock={improv.lock}
         onNoteOn={noteOn}
@@ -769,7 +796,9 @@ export default function App() {
           melody={melodyReadout}
           displayOctave={displayOctave}
           bassLow={bassLow}
+          bassOctaves={bassOctaves}
           bassMidi={bassNow?.midi ?? null}
+          bassGuide={bassGuide}
           leadSound={leadSound}
           setLeadSound={setLeadSound}
           compact={mode === "spectate" && !showEditor}

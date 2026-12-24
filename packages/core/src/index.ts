@@ -15,3 +15,4 @@ export * from "./edit";
 export * from "./function";
 export * from "./vibrato";
 export * from "./hornPhrasing";
+export * from "./bassFigure";
