@@ -22,14 +22,15 @@ import { prettySymbol } from "./ChartView";
 
 /**
  * Game: the tune's melody as a game, played by touch on the staff itself. The field is the
- * page of music given a quarter turn: the staff's five lines run down the screen, its top
- * line on the left, and the music reads from the bottom up, so that it comes down the screen
- * toward a line near the bottom. Every line and space of the staff is a lane. The melody is
- * drawn as it is written (note values with their stems, flags and beams, dots, ties, rests,
- * signs, bar lines), turned with the page. Touch a note's lane as its head reaches the line
- * and it sounds over the band; keep a finger on a long note until its tail has gone by. The
- * rules, and the melody as written, are in packages/core/src/game.ts; this draws them and
- * feeds them touches.
+ * page of music given a quarter turn and laid down as a road running away from the player:
+ * the staff's five lines run up the screen toward a point beyond its top, the top line of the
+ * staff on the left, and the music reads from the near end to the far, so that it comes toward
+ * a line near the bottom, small in the distance and full size as it arrives. Every line and
+ * space of the staff is a lane. The melody is drawn as it is written (note values with their
+ * stems, flags and beams, dots, ties, rests, signs, bar lines), lying on the road. Touch a
+ * note's lane as its head reaches the line and it sounds over the band; keep a finger on a
+ * long note until its band has gone by. The rules, and the melody as written, are in
+ * packages/core/src/game.ts; this draws them and feeds them touches.
  */
 
 interface Props {
@@ -52,11 +53,11 @@ interface GameSettings {
 }
 
 /**
- * Beats of music between the top of the screen and the line, for each note speed. The notes are
- * spaced by the beat, as on a page: so they are as far apart in a fast tune as in a slow one,
- * and a faster tempo brings them down faster.
+ * For each note speed: the beats of music on the road between the line and the place where the
+ * staff looks a third of its size. The notes are spaced by the beat, as on a page: so they are as
+ * far apart in a fast tune as in a slow one, and a faster tempo brings them on faster.
  */
-const BEATS = [8, 6.5, 5.25, 4.25, 3.5, 2.9, 2.4, 2, 1.6];
+const BEATS = [9, 7.5, 6.25, 5.25, 4.5, 3.75, 3.1, 2.6, 2.1];
 const DEFAULT_SPEED = 5;
 const speedOf = (settings: GameSettings) => Math.max(1, Math.min(BEATS.length, Math.round(settings.spacing ?? DEFAULT_SPEED)));
 
@@ -76,38 +77,92 @@ interface Effect {
 interface Geometry {
   w: number;
   h: number;
-  /** The width of a lane: one line or space of the staff. */
+  /** The width of a lane (one line or space of the staff) where the notes are played: on the line. */
   lane: number;
-  /** The left edge of the lanes (the highest lane: the top of the staff is on the left), and of the rail beside it that the chord symbols come down. */
+  /** On the line: the left edge of the lanes (the highest lane: the top of the staff is on the left). */
   x0: number;
-  railX: number;
   /** The row the notes are played at. Below it is the pad the fingers rest on. */
   lineY: number;
-  /** Pixels a second, and pixels a beat. */
+  /** The staff is seen as a road running away from the line: the point it runs to, and how far off the eye is taken to be. */
+  vx: number;
+  vy: number;
+  eye: number;
+  /**
+   * How much of the road is in sight: to the top of the screen, as far as the music is drawn on it
+   * (beyond that it is too small to tell), and this side of the line (all in pixels as they are on the line).
+   */
+  end: number;
+  far: number;
+  near: number;
+  /** Pixels of road a second, and a beat. */
   speed: number;
   beat: number;
   low: number;
   high: number;
 }
 
-/** `beats`: how many beats of music are in sight above the line; `spb`: seconds a beat. */
+/** How small the staff is at the top of the screen, against its size on the line: the road runs nearly to a point there. */
+const TOP_SIZE = 0.06;
+/** The music is drawn from where it is this much of its size. */
+const SEEN_SIZE = 0.09;
+/** The note speed is told in beats: how many lie between the line and the place where the staff is this much of its size. */
+const SPEED_SIZE = 0.3;
+
+/** `beats`: how many beats of music lie between the line and the place where the staff is SPEED_SIZE of its size; `spb`: seconds a beat. */
 function geometry(w: number, h: number, low: number, high: number, beats: number, spb: number): Geometry {
   const lanes = high - low + 1;
-  const rail = Math.round(Math.max(30, Math.min(w * 0.085, 72)));
   const pad = Math.round(Math.max(90, Math.min(h * 0.24, 190)));
   const lineY = h - pad;
-  // As wide as the screen allows, up to a width a finger sits in comfortably. The notation is as
-  // large as the lanes are wide (a notehead fills the space between two lines), so where the way
-  // down is short (a phone on its side) the lanes are kept narrow enough for the notes to have room
-  // along it. On a wide screen the field is in the middle.
-  const lane = Math.max(8, Math.min(64, (w - rail - 4) / lanes, Math.max(18, (lineY - 8) * 0.095)));
-  const x0 = rail + Math.max(0, (w - rail - 4 - lanes * lane) / 2);
-  const beat = Math.max(40, lineY - 8) / beats;
-  return { w, h, lane, x0, railX: x0 - rail, lineY, speed: beat / spb, beat, low, high };
+  // The road runs to a point just above the top of the screen, placed so that at the top the staff
+  // is TOP_SIZE of its size on the line. The eye is as far from the line as that point is above it:
+  // so on the line a sign has its true shape, and beyond it grows flatter as well as smaller.
+  const vy = (-TOP_SIZE * lineY) / (1 - TOP_SIZE);
+  const eye = lineY - vy;
+  // Lanes as wide as the screen allows, up to a width a finger sits in comfortably: the road fills
+  // the screen's width half way down the pad (it goes on widening toward the player, and its outer
+  // corners run off the screen's). The notation is as large as the lanes are wide (a notehead fills
+  // the space between two lines), so on a short screen (a phone on its side) they are kept narrower.
+  const widest = (lineY + pad / 2 - vy) / eye;
+  const lane = Math.max(8, Math.min(64, (w - 8) / (lanes * widest), Math.max(18, lineY * 0.11)));
+  const beat = (eye * (1 / SPEED_SIZE - 1)) / beats;
+  return {
+    w,
+    h,
+    lane,
+    x0: (w - lanes * lane) / 2,
+    lineY,
+    vx: w / 2,
+    vy,
+    eye,
+    end: eye * (1 / TOP_SIZE - 1),
+    far: eye * (1 / SEEN_SIZE - 1),
+    near: eye * (1 - eye / (h - vy)),
+    speed: beat / spb,
+    beat,
+    low,
+    high,
+  };
 }
 
-/** The middle of a lane: across the screen, the higher the note the further left. */
+/** The middle of a lane, on the line: across the screen, the higher the note the further left. */
 const xOf = (g: Geometry, step: number) => g.x0 + (g.high - step + 0.5) * g.lane;
+
+/**
+ * Where a place on the road is on the screen, and how large things are there against their size
+ * on the line. `away`: how far beyond the line it is (in pixels as they are on the line; less
+ * than nothing on the near side); `across`: where it would be on the line.
+ */
+function project(g: Geometry, away: number, across: number): { x: number; y: number; s: number } {
+  const s = g.eye / (g.eye + away);
+  return { x: g.vx + (across - g.vx) * s, y: g.vy + g.eye * s, s };
+}
+
+/** The lane under a point of the screen. */
+function laneUnder(g: Geometry, x: number, y: number): number {
+  const s = Math.max(0.05, (y - g.vy) / g.eye);
+  const across = g.vx + (x - g.vx) / s;
+  return Math.max(g.low, Math.min(g.high, g.high - Math.floor((across - g.x0) / g.lane)));
+}
 
 // The widths of the signs of the notation font, in staff spaces.
 const HEAD = 1.18;
@@ -226,7 +281,7 @@ export function GameStage({ chart, title, arrangement, tempo, setTempo, musicKey
     const playing = L.phase === "playing";
     const pad = h - g.lineY;
     const right = g.x0 + (g.high - g.low + 1) * g.lane;
-    /** The distance between two lines of the staff: what every sign of the notation is sized by. */
+    /** The distance between two lines of the staff, on the line: what every sign of the notation is sized by. */
     const S = g.lane * 2;
     const INK = "#f4efe2";
     const HELD = "#6fd3c7";
@@ -240,42 +295,55 @@ export function GameStage({ chart, title, arrangement, tempo, setTempo, musicKey
     const type = (text: string, px: number, weight: number, room: number) => {
       ctx.font = `${weight} ${px}px system-ui, sans-serif`;
       const wide = ctx.measureText(text).width;
-      if (wide > room) ctx.font = `${weight} ${Math.max(9, Math.floor((px * room) / wide))}px system-ui, sans-serif`;
+      if (wide > room) ctx.font = `${weight} ${Math.max(8, Math.floor((px * room) / wide))}px system-ui, sans-serif`;
     };
 
-    // The notation is drawn as on a page (time to the right, high notes up) in a frame given a
-    // quarter turn: its "right" is up the screen from the line, its "up" is the left of the screen.
-    // So `along` is how far above the line a moment of the tune is, and `across` where a staff
-    // position is from the left of the screen.
+    // The notation lies on the road. A place on it is given as on a page of music turned a quarter
+    // turn: how far `away` beyond the line (the page's left-to-right, the way the music reads), and
+    // where `across` it (the page's top to bottom, the top of the staff on the left).
     const along = (time: number) => (time - t) * g.speed;
     const across = (step: number) => xOf(g, step);
-    const turned = (paint: () => void) => {
+    const spot = (away: number, where: number) => project(g, away, where);
+    /** How far away the road is at a row of the screen. */
+    const awayAt = (y: number) => g.eye / ((y - g.vy) / g.eye) - g.eye;
+    /**
+     * Paint in the frame of a place on the road, as on the turned page: x away along the road, y
+     * across it to the right; sized as the road is there, and flattened as it is by the distance.
+     */
+    const onRoad = (away: number, where: number, paint: (s: number) => void) => {
+      const at = spot(away, where);
       ctx.save();
-      ctx.translate(0, g.lineY);
-      ctx.rotate(-Math.PI / 2);
-      paint();
+      ctx.transform((-at.s * at.s * (where - g.vx)) / g.eye, -at.s * at.s, at.s, 0, at.x, at.y);
+      paint(at.s);
       ctx.restore();
     };
-    // Where the notes are close together along the way, the signs are drawn narrower, so that they never run into each other.
+    /** A four-sided piece of the road: between two distances away and two places across. */
+    const piece = (from: number, to: number, a: number, b: number) => {
+      const corners = [spot(from, a), spot(from, b), spot(to, b), spot(to, a)];
+      ctx.beginPath();
+      corners.forEach((c, k) => (k ? ctx.lineTo(c.x, c.y) : ctx.moveTo(c.x, c.y)));
+      ctx.closePath();
+    };
+    // Where the notes are close together along the road, the signs are drawn narrower, so that they never run into each other.
     const narrow = Math.max(0.45, Math.min(1, (L.written.finest * g.beat) / (HEAD * S * 1.22)));
-    /** A sign of the notation font, its left edge `left` staff spaces from a place (narrowed as the rest is). */
-    const sign = (code: string, x: number, y: number, left: number, fill: string, size = S) => {
-      ctx.save();
-      ctx.translate(x, y);
-      ctx.scale(narrow, 1);
-      glyph(ctx, code, left * size, 0, size, fill);
-      ctx.restore();
-    };
+    /** A sign of the notation font, its left edge `left` staff spaces from a place on the road (narrowed as the rest is). */
+    const sign = (code: string, away: number, where: number, left: number, fill: string, size = S) =>
+      onRoad(away, where, () => {
+        ctx.scale(narrow, 1);
+        glyph(ctx, code, left * size, 0, size, fill);
+      });
     const staff = (from: number, to: number) => {
-      ctx.lineWidth = 1.5;
       for (let step = L.range.low; step <= L.range.high; step++) {
         if (step % 2 !== 0) continue;
         const on = step >= 0 && step <= 8;
-        ctx.strokeStyle = on ? "rgba(233,236,242,0.62)" : "rgba(233,236,242,0.12)";
+        const a = spot(from, across(step));
+        const b = spot(to, across(step));
+        ctx.strokeStyle = on ? "rgba(233,236,242,0.62)" : "rgba(233,236,242,0.13)";
+        ctx.lineWidth = on ? 1.6 : 1.2;
         ctx.setLineDash(on ? [] : [4, 7]);
         ctx.beginPath();
-        ctx.moveTo(from, across(step));
-        ctx.lineTo(to, across(step));
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
         ctx.stroke();
       }
       ctx.setLineDash([]);
@@ -283,14 +351,14 @@ export function GameStage({ chart, title, arrangement, tempo, setTempo, musicKey
 
     const { signs, beams } = L.written.line;
     const tips = L.written.tips;
-    /** How each sign stands this frame: where its head is, whether it is still to be seen, and in what ink. */
+    /** How each sign stands this frame: how far away its head is and where across, whether it is still to be seen, and in what ink. */
     const shown = signs.map((sg) => {
       const state = sg.note >= 0 ? (game?.state[sg.note] ?? "waiting") : "waiting";
       const holding = state === "holding";
       let x = sg.bar ? along((sg.bar[0] + sg.bar[1]) / 2) : along(sg.time);
       // Held under the finger: its head stays on the line, and the signs tied to it are taken up as they arrive.
       if (holding && sg.first) x = 0;
-      let seen = x > -pad - S * 2 && x < g.lineY + S * 2;
+      let seen = x > -g.near - S * 2 && x < g.far + S;
       // Played: gone.
       if (state === "hit" || state === "held" || (holding && !sg.first && x <= 0)) seen = false;
       const lost = state === "missed" || state === "dropped";
@@ -299,9 +367,9 @@ export function GameStage({ chart, title, arrangement, tempo, setTempo, musicKey
     });
     const headWidth = (k: number) => (signs[k]!.value === "w" ? WHOLE : HEAD) * S * narrow;
     /**
-     * Where a bar line stands, along the way: a little before the note on the beat (and the sign in
-     * front of it), as on the page, so that the note does not stand on it; and where the note before
-     * is close, between the two.
+     * How far away a bar line stands: a little before the note on the beat (and the sign in front
+     * of it), as on the page, so that the note does not stand on it; and where the note before is
+     * close, between the two.
      */
     const barAt = (index: number, time: number) => {
       const about = L.written.atBars[index];
@@ -313,281 +381,306 @@ export function GameStage({ chart, title, arrangement, tempo, setTempo, musicKey
       return usual >= last + S * 0.1 ? usual : Math.min(next - 1, (last + next) / 2);
     };
     const stemWide = Math.max(2, S * 0.065);
-    /** Where a sign's stem stands, and where it starts at the head. */
+    /** How far away a sign's stem stands, and where across it starts at the head. */
     const stemX = (k: number) => shown[k]!.x + signs[k]!.stem * (headWidth(k) / 2 - stemWide / 2);
     const stemFrom = (k: number) => shown[k]!.y - signs[k]!.stem * S * 0.17;
-    /** The tip of a stem: on its beam, or three and a half spaces from the head (kept on the field). */
+    /** The tip of a stem, across: on its beam, or three and a half spaces from the head (kept on the road). */
     const tipOf = (k: number) => {
       const sg = signs[k]!;
       const tip = sg.beam >= 0 ? across(tips[sg.beam]![beams[sg.beam]!.indexOf(k)]!) : shown[k]!.y - sg.stem * S * 3.5;
       return Math.max(g.x0 - 4, Math.min(right + 4, tip));
     };
 
-    turned(() => {
-      staff(0, g.lineY);
+    // The road itself: the lanes' ground, a shade lighter than what is beside it, and the staff's lines on it.
+    piece(0, g.end, g.x0, right);
+    ctx.fillStyle = "rgba(233,236,242,0.035)";
+    ctx.fill();
+    staff(0, g.end);
 
-      // The measures: a bar line across the staff before the first note of each (as on the page,
-      // a little ahead of the beat itself, so that the note does not stand on it), and a thin and a
-      // thick one where the tune ends.
-      ctx.strokeStyle = "rgba(233,236,242,0.9)";
-      L.bars.forEach((bar, index) => {
-        const x = barAt(index, bar.time);
-        if (x < -pad || x > g.lineY + 4 || index === 0) return;
-        ctx.lineWidth = Math.max(2, S * 0.045);
-        ctx.beginPath();
-        ctx.moveTo(x, across(8));
-        ctx.lineTo(x, across(0));
-        ctx.stroke();
-      });
-      const end = along(L.endTime) - S * 0.3;
-      if (end < g.lineY + 12 && end > -pad) {
-        ctx.lineWidth = Math.max(2, S * 0.045);
-        ctx.beginPath();
-        ctx.moveTo(end - S * 0.3, across(8));
-        ctx.lineTo(end - S * 0.3, across(0));
-        ctx.stroke();
-        ctx.fillStyle = "rgba(233,236,242,0.9)";
-        ctx.fillRect(end - S * 0.14, across(8), S * 0.2, across(0) - across(8));
+    // The measures: a bar line across the staff before the first note of each, and a thin and a thick one where the tune ends.
+    ctx.strokeStyle = "rgba(233,236,242,0.9)";
+    L.bars.forEach((bar, index) => {
+      const x = barAt(index, bar.time);
+      if (x < 0 || x > g.far || index === 0) return;
+      const a = spot(x, across(8));
+      const b = spot(x, across(0));
+      ctx.lineWidth = Math.max(1.6, S * 0.05 * a.s);
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+    });
+    const end = along(L.endTime) - S * 0.3;
+    if (end < g.far && end > 0) {
+      const a = spot(end - S * 0.3, across(8));
+      const b = spot(end - S * 0.3, across(0));
+      ctx.lineWidth = Math.max(1.6, S * 0.05 * a.s);
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+      piece(end - S * 0.14, end + S * 0.06, across(8), across(0));
+      ctx.fillStyle = "rgba(233,236,242,0.9)";
+      ctx.fill();
+    }
+
+    // Under the notation, how long each long note is to be held: a band along its lane.
+    for (const n of L.notes) {
+      if (!n.hold) continue;
+      const state = game?.state[n.index] ?? "waiting";
+      if (state === "held" || state === "missed") continue;
+      const from = Math.max(-g.near, state === "holding" ? 0 : along(n.time));
+      const to = Math.min(g.end, along(n.time + n.duration));
+      if (to <= from) continue;
+      ctx.fillStyle = state === "holding" ? "rgba(111,211,199,0.8)" : state === "dropped" ? "rgba(224,122,122,0.26)" : "rgba(111,211,199,0.3)";
+      const half = g.lane * 0.34;
+      piece(from, to, across(n.step) - half, across(n.step) + half);
+      ctx.fill();
+    }
+
+    // Ties: from each sign to the one tied to it, on the side away from the stems.
+    signs.forEach((sg, k) => {
+      if (!sg.tied || k === 0 || !shown[k]!.seen) return;
+      const a = shown[k - 1]!;
+      const b = shown[k]!;
+      const from = (a.seen || signs[k - 1]!.first ? Math.max(a.x, 0) : 0) + headWidth(k - 1) / 2 + S * 0.08;
+      const to = Math.min(g.far, b.x - headWidth(k) / 2 - S * 0.08);
+      if (to - from < S * 0.3) return;
+      const side = (signs[k - 1]!.stem || 1) > 0 ? 1 : -1; // stems up: the tie hangs under the heads
+      const y = b.y + side * S * 0.42;
+      const bow = side * Math.min(S * 0.75, (to - from) * 0.22 + S * 0.2);
+      ctx.globalAlpha = b.faint;
+      ctx.fillStyle = b.ink;
+      // (A bow along the road is not a simple curve on the screen: it is laid out point by point.)
+      ctx.beginPath();
+      for (let i = 0; i <= 32; i++) {
+        const u = i <= 16 ? i / 16 : (32 - i) / 16;
+        const depth = i <= 16 ? bow : bow * 0.62;
+        const at = spot(from + (to - from) * u, y + 2 * (1 - u) * u * depth * 2);
+        if (i) ctx.lineTo(at.x, at.y);
+        else ctx.moveTo(at.x, at.y);
       }
+      ctx.closePath();
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    });
 
-      // Under the notation, how long each long note is to be held: a band along its lane.
-      for (const n of L.notes) {
-        if (!n.hold) continue;
-        const state = game?.state[n.index] ?? "waiting";
-        if (state === "held" || state === "missed") continue;
-        const from = state === "holding" ? 0 : along(n.time);
-        const to = along(n.time + n.duration);
-        if (to <= from || from > g.lineY + 8 || to < -pad) continue;
-        ctx.fillStyle = state === "holding" ? "rgba(111,211,199,0.8)" : state === "dropped" ? "rgba(224,122,122,0.26)" : "rgba(111,211,199,0.3)";
-        const half = g.lane * 0.34;
-        box(from, across(n.step) - half, to - from, half * 2, half);
-        ctx.fill();
-      }
-
-      // Ties: from each sign to the one tied to it, on the side away from the stems.
-      signs.forEach((sg, k) => {
-        if (!sg.tied || k === 0 || !shown[k]!.seen) return;
-        const a = shown[k - 1]!;
-        const b = shown[k]!;
-        const from = (a.seen || signs[k - 1]!.first ? Math.max(a.x, 0) : 0) + headWidth(k - 1) / 2 + S * 0.08;
-        const to = b.x - headWidth(k) / 2 - S * 0.08;
-        if (to - from < S * 0.3) return;
-        const side = (signs[k - 1]!.stem || 1) > 0 ? 1 : -1; // stems up: the tie hangs under the heads
-        const y = b.y + side * S * 0.42;
-        const bow = side * Math.min(S * 0.75, (to - from) * 0.22 + S * 0.2);
-        ctx.globalAlpha = b.faint;
-        ctx.fillStyle = b.ink;
+    // Beams: a bar half a space thick along the stems' tips; a second one for sixteenths.
+    beams.forEach((beam) => {
+      const left = beam.filter((k) => shown[k]!.seen);
+      if (left.length === 0) return;
+      const dir = signs[beam[0]!]!.stem || 1;
+      const lost = left.every((k) => shown[k]!.ink === LOST);
+      ctx.fillStyle = lost ? LOST : left.every((k) => shown[k]!.ink === HELD) ? HELD : INK;
+      ctx.globalAlpha = lost ? 0.4 : 1;
+      const thick = S * 0.5;
+      const bar = (a: number, ya: number, b: number, yb: number, level: number) => {
+        // (Towards the heads from the tips: each beam under the one before.)
+        const off = dir * level * S * 0.75;
+        const corners = [spot(a, ya + off), spot(b, yb + off), spot(b, yb + off + dir * thick), spot(a, ya + off + dir * thick)];
         ctx.beginPath();
-        ctx.moveTo(from, y);
-        ctx.quadraticCurveTo((from + to) / 2, y + bow, to, y);
-        ctx.quadraticCurveTo((from + to) / 2, y + bow * 0.62, from, y);
+        corners.forEach((c, k) => (k ? ctx.lineTo(c.x, c.y) : ctx.moveTo(c.x, c.y)));
+        ctx.closePath();
         ctx.fill();
-        ctx.globalAlpha = 1;
+      };
+      const first = beam[0]!;
+      const last = beam[beam.length - 1]!;
+      const x0 = stemX(first) - stemWide / 2;
+      const x1 = stemX(last) + stemWide / 2;
+      const y0 = tipOf(first);
+      const y1 = tipOf(last);
+      const on = (x: number) => y0 + ((y1 - y0) * (x - x0)) / Math.max(1, x1 - x0);
+      bar(x0, y0, x1, y1, 0);
+      beam.forEach((k, i) => {
+        if (signs[k]!.value !== "16") return;
+        const next = beam[i + 1];
+        const before = beam[i - 1];
+        if (next !== undefined && signs[next]!.value === "16") bar(stemX(k), on(stemX(k)), stemX(next), on(stemX(next)), 1);
+        else if (before === undefined || signs[before]!.value !== "16") {
+          // A sixteenth alone among eighths: a stub of a second beam, towards the note it goes with.
+          const reach = Math.min(S * 0.9 * narrow, Math.abs(stemX(next ?? before!) - stemX(k)) * 0.5);
+          const to = stemX(k) + (before === undefined ? reach : -reach);
+          bar(Math.min(stemX(k), to), on(Math.min(stemX(k), to)), Math.max(stemX(k), to), on(Math.max(stemX(k), to)), 1);
+        }
       });
+      ctx.globalAlpha = 1;
+    });
 
-      // Beams: a bar half a space thick along the stems' tips; a second one for sixteenths.
-      beams.forEach((beam) => {
-        const left = beam.filter((k) => shown[k]!.seen);
-        if (left.length === 0) return;
-        const dir = signs[beam[0]!]!.stem || 1;
-        const lost = left.every((k) => shown[k]!.ink === LOST);
-        ctx.fillStyle = lost ? LOST : left.every((k) => shown[k]!.ink === HELD) ? HELD : INK;
-        ctx.globalAlpha = lost ? 0.4 : 1;
-        const thick = S * 0.5;
-        const bar = (a: number, ya: number, b: number, yb: number, level: number) => {
-          // (Towards the heads from the tips: each beam under the one before.)
-          const off = dir * level * S * 0.75;
-          ctx.beginPath();
-          ctx.moveTo(a, ya + off);
-          ctx.lineTo(b, yb + off);
-          ctx.lineTo(b, yb + off + dir * thick);
-          ctx.lineTo(a, ya + off + dir * thick);
-          ctx.closePath();
-          ctx.fill();
-        };
-        const first = beam[0]!;
-        const last = beam[beam.length - 1]!;
-        const x0 = stemX(first) - stemWide / 2;
-        const x1 = stemX(last) + stemWide / 2;
-        const y0 = tipOf(first);
-        const y1 = tipOf(last);
-        const on = (x: number) => y0 + ((y1 - y0) * (x - x0)) / Math.max(1, x1 - x0);
-        bar(x0, y0, x1, y1, 0);
-        beam.forEach((k, i) => {
-          if (signs[k]!.value !== "16") return;
-          const next = beam[i + 1];
-          const before = beam[i - 1];
-          if (next !== undefined && signs[next]!.value === "16") bar(stemX(k), on(stemX(k)), stemX(next), on(stemX(next)), 1);
-          else if (before === undefined || signs[before]!.value !== "16") {
-            // A sixteenth alone among eighths: a stub of a second beam, towards the note it goes with.
-            const reach = Math.min(S * 0.9 * narrow, Math.abs(stemX(next ?? before!) - stemX(k)) * 0.5);
-            const to = stemX(k) + (before === undefined ? reach : -reach);
-            bar(Math.min(stemX(k), to), on(Math.min(stemX(k), to)), Math.max(stemX(k), to), on(Math.max(stemX(k), to)), 1);
-          }
-        });
-        ctx.globalAlpha = 1;
-      });
-
-      // The signs themselves.
-      signs.forEach((sg, k) => {
-        const at = shown[k]!;
-        if (!at.seen) return;
-        ctx.globalAlpha = at.faint;
-        if (sg.rest) {
-          // A rest: on the middle line (a whole rest hangs from the line above it).
-          const y = across(sg.value === "w" ? 6 : 4);
-          sign(REST_SIGN[sg.value]!, at.x, y, -REST_WIDTH[sg.value]! / 2, at.ink);
-          if (sg.dotted) {
+    // The signs themselves.
+    signs.forEach((sg, k) => {
+      const at = shown[k]!;
+      if (!at.seen) return;
+      ctx.globalAlpha = at.faint;
+      if (sg.rest) {
+        // A rest: on the middle line (a whole rest hangs from the line above it).
+        sign(REST_SIGN[sg.value]!, at.x, across(sg.value === "w" ? 6 : 4), -REST_WIDTH[sg.value]! / 2, at.ink);
+        if (sg.dotted) {
+          onRoad(at.x, across(5), () => {
             ctx.fillStyle = at.ink;
             ctx.beginPath();
-            ctx.arc(at.x + (REST_WIDTH[sg.value]! / 2 + 0.4) * S * narrow, across(5), S * 0.19, 0, Math.PI * 2);
+            ctx.arc((REST_WIDTH[sg.value]! / 2 + 0.4) * S * narrow, 0, S * 0.19, 0, Math.PI * 2);
             ctx.fill();
-          }
-          ctx.globalAlpha = 1;
-          return;
+          });
         }
+        ctx.globalAlpha = 1;
+        return;
+      }
+      // The stem (across the road, so level on the screen), and on an eighth or a sixteenth that is under no beam, its flag.
+      if (sg.stem) {
+        const x = stemX(k);
+        const tip = tipOf(k);
+        const a = spot(x, stemFrom(k));
+        const b = spot(x, tip);
+        const thick = Math.max(1.3, stemWide * a.s * a.s);
+        ctx.fillStyle = at.ink;
+        ctx.fillRect(Math.min(a.x, b.x), a.y - thick / 2, Math.abs(b.x - a.x), thick);
+        if (sg.beam < 0 && (sg.value === "8" || sg.value === "16")) sign(`flag${sg.value}th${sg.stem > 0 ? "Up" : "Down"}`, x - stemWide / 2, tip, 0, at.ink);
+      }
+      onRoad(at.x, at.y, (s) => {
         // Ledger lines, for a note outside the staff.
         ctx.strokeStyle = "rgba(233,236,242,0.85)";
-        ctx.lineWidth = Math.max(1.5, S * 0.045);
+        ctx.lineWidth = Math.max(1.4 / s, S * 0.045);
         const reach = headWidth(k) / 2 + S * 0.3 * narrow;
-        for (let step = -2; step >= sg.step; step -= 2) {
+        const ledger = (step: number) => {
           ctx.beginPath();
-          ctx.moveTo(at.x - reach, across(step));
-          ctx.lineTo(at.x + reach, across(step));
+          ctx.moveTo(-reach, across(step) - at.y);
+          ctx.lineTo(reach, across(step) - at.y);
           ctx.stroke();
-        }
-        for (let step = 10; step <= sg.step; step += 2) {
-          ctx.beginPath();
-          ctx.moveTo(at.x - reach, across(step));
-          ctx.lineTo(at.x + reach, across(step));
-          ctx.stroke();
-        }
-        // The stem, and on an eighth or a sixteenth that is under no beam, its flag.
-        if (sg.stem) {
-          const x = stemX(k);
-          const tip = tipOf(k);
-          ctx.fillStyle = at.ink;
-          ctx.fillRect(x - stemWide / 2, Math.min(stemFrom(k), tip), stemWide, Math.abs(tip - stemFrom(k)));
-          if (sg.beam < 0 && (sg.value === "8" || sg.value === "16")) {
-            const code = `flag${sg.value}th${sg.stem > 0 ? "Up" : "Down"}`;
-            sign(code, x - stemWide / 2, tip, 0, at.ink);
-          }
-        }
-        // The head: solid, open for a half note, the wide open one of a whole note.
-        sign(sg.value === "w" ? "noteheadWhole" : sg.value === "h" ? "noteheadHalf" : "noteheadBlack", at.x, at.y, -(sg.value === "w" ? WHOLE : HEAD) / 2, at.ink);
+        };
+        for (let step = -2; step >= sg.step; step -= 2) ledger(step);
+        for (let step = 10; step <= sg.step; step += 2) ledger(step);
         if (sg.dotted) {
           // (In the space, for a note on a line: the space above.)
           ctx.fillStyle = at.ink;
           ctx.beginPath();
-          ctx.arc(at.x + headWidth(k) / 2 + S * 0.4 * narrow, at.y - (sg.step % 2 === 0 ? g.lane : 0), S * 0.19, 0, Math.PI * 2);
+          ctx.arc(headWidth(k) / 2 + S * 0.4 * narrow, -(sg.step % 2 === 0 ? g.lane : 0), S * 0.19, 0, Math.PI * 2);
           ctx.fill();
         }
-        // The sign in front of it, where the bar needs one.
-        const before = sg.first ? L.notes[sg.note]!.sign : null;
-        if (before) sign(SIGN_CODE[before], at.x - headWidth(k) / 2 - S * 0.22 * narrow, at.y, -SIGN_WIDTH[before], at.ink);
-        ctx.globalAlpha = 1;
       });
+      // The head: solid, open for a half note, the wide open one of a whole note.
+      sign(sg.value === "w" ? "noteheadWhole" : sg.value === "h" ? "noteheadHalf" : "noteheadBlack", at.x, at.y, -(sg.value === "w" ? WHOLE : HEAD) / 2, at.ink);
+      // The sign in front of it, where the bar needs one.
+      const before = sg.first ? L.notes[sg.note]!.sign : null;
+      if (before) sign(SIGN_CODE[before], at.x - headWidth(k) / 2 - S * 0.22 * narrow, at.y, -SIGN_WIDTH[before], at.ink);
+      ctx.globalAlpha = 1;
+    });
 
-      // Triplets: a 3 beyond the beam (or, with no beam, beyond the stems).
-      ctx.font = `italic 700 ${Math.round(S * 0.62)}px Georgia, "Times New Roman", serif`;
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      L.written.line.triplets.forEach((group) => {
-        const left = group.filter((k) => shown[k]!.seen);
-        if (left.length === 0) return;
-        const withStem = group.find((k) => signs[k]!.stem !== 0);
-        const dir = withStem === undefined ? 1 : signs[withStem]!.stem;
-        const far = withStem === undefined ? across(8) : dir > 0 ? Math.min(...group.filter((k) => signs[k]!.stem).map(tipOf)) : Math.max(...group.filter((k) => signs[k]!.stem).map(tipOf));
-        const x = (shown[group[0]!]!.x + shown[group[group.length - 1]!]!.x) / 2;
+    // Triplets: a 3 beyond the beam (or, with no beam, beyond the stems).
+    L.written.line.triplets.forEach((group) => {
+      const left = group.filter((k) => shown[k]!.seen);
+      if (left.length === 0) return;
+      const withStem = group.find((k) => signs[k]!.stem !== 0);
+      const dir = withStem === undefined ? 1 : signs[withStem]!.stem;
+      const far = withStem === undefined ? across(8) : dir > 0 ? Math.min(...group.filter((k) => signs[k]!.stem).map(tipOf)) : Math.max(...group.filter((k) => signs[k]!.stem).map(tipOf));
+      const x = (shown[group[0]!]!.x + shown[group[group.length - 1]!]!.x) / 2;
+      if (x < -g.near || x > g.far) return;
+      onRoad(x, far - dir * S * 0.62, () => {
+        ctx.font = `italic 700 ${Math.round(S * 0.62)}px Georgia, "Times New Roman", serif`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
         ctx.fillStyle = shown[left[0]!]!.ink;
-        ctx.fillText("3", x, far - dir * S * 0.62);
+        ctx.fillText("3", 0, 0);
       });
-      ctx.textBaseline = "alphabetic";
     });
 
     // The numbers of the measures, by the top of the staff, at each one's bar line.
+    // (In the distance they come close together: one that would stand on the one before it waits until there is room.)
     ctx.textBaseline = "alphabetic";
-    ctx.font = "700 13px system-ui, sans-serif";
     ctx.textAlign = "right";
+    let clear = Infinity;
     L.bars.forEach((bar, index) => {
-      const y = g.lineY - barAt(index, bar.time);
-      if (y > g.lineY - 2 || y < 8 || bar.number < 1) return;
+      const x = barAt(index, bar.time);
+      if (x < 4 || x > g.far || bar.number < 1) return;
+      const at = spot(x, across(8));
+      const px = Math.max(8, Math.round(13 * at.s ** 0.8));
+      if (at.y > clear) return;
+      clear = at.y - px - 3;
+      ctx.font = `700 ${px}px system-ui, sans-serif`;
       ctx.fillStyle = "rgba(233,236,242,0.85)";
-      ctx.fillText(String(bar.number), across(8) - 7, y - 5);
+      ctx.fillText(String(bar.number), at.x - 7 * at.s, at.y - 4 * at.s);
     });
 
-    // The chords come down the rail on the left (above the staff, as on the page), each on a tick
-    // where it begins. (The lane next to the rail is always a spare one: a long symbol may run into it.)
-    const railRoom = g.x0 - g.railX + g.lane - 7;
+    // The chords come down beside the road on the left (above the staff, as on the page), each on a
+    // tick where it begins. (The lane next to them is always a spare one: a long symbol may run into it.)
     let chordNow: string | null = null;
-    ctx.textAlign = "left";
+    clear = Infinity;
     for (const c of L.chords) {
-      const y = g.lineY - along(c.time);
-      if (y >= g.lineY) {
+      const x = along(c.time);
+      if (x <= 0) {
         chordNow = c.symbol;
         continue;
       }
-      if (y < -8) break;
-      type(c.symbol, 15, 600, railRoom);
+      if (x > g.far) break;
+      const edge = spot(x, g.x0 + g.lane * 0.9);
+      const tall = Math.max(9, Math.round(15 * edge.s ** 0.75));
+      if (edge.y > clear) continue;
+      clear = edge.y - tall - 9;
+      type(c.symbol, tall, 600, edge.x - 6);
       const wide = ctx.measureText(c.symbol).width;
       ctx.fillStyle = "rgba(13,15,20,0.78)";
-      box(g.railX + 1, y - 21, wide + 7, 20, 5);
+      box(edge.x - wide - 6, edge.y - 6 - tall, wide + 7, 5 + tall, 5);
       ctx.fill();
       ctx.strokeStyle = "rgba(242,193,78,0.6)";
       ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.moveTo(g.railX + 2, y);
-      ctx.lineTo(g.x0 - 2, y);
+      ctx.moveTo(edge.x - wide - 5, edge.y);
+      ctx.lineTo(edge.x, edge.y);
       ctx.stroke();
       ctx.fillStyle = "#e9ecf2";
-      ctx.fillText(c.symbol, g.railX + 4, y - 5);
+      ctx.textAlign = "right";
+      ctx.fillText(c.symbol, edge.x - 2, edge.y - 5);
     }
 
-    // Notes come into sight under the score, not all at once.
-    const fade = ctx.createLinearGradient(0, 0, 0, 52);
-    fade.addColorStop(0, "rgba(13,15,20,0.95)");
+    // The far end of the road goes off into the dark, under the score.
+    const dusk = Math.max(48, Math.min(90, g.lineY * 0.13));
+    const fade = ctx.createLinearGradient(0, 0, 0, dusk);
+    fade.addColorStop(0, "rgba(13,15,20,0.97)");
+    fade.addColorStop(0.45, "rgba(13,15,20,0.8)");
     fade.addColorStop(1, "rgba(13,15,20,0)");
     ctx.fillStyle = fade;
-    ctx.fillRect(0, 0, w, 52);
+    ctx.fillRect(0, 0, w, dusk);
 
-    // Below the line, the pad: a key for each lane (the staff's lines run on through theirs), and
-    // where the page begins, the clef and the key signature.
+    // This side of the line, the pad: a key for each lane (the staff's lines run on through theirs),
+    // and where the page begins, the clef and the key signature.
     ctx.fillStyle = "rgba(13,15,20,0.92)";
     ctx.fillRect(0, g.lineY, w, pad);
+    const keysFrom = awayAt(g.lineY + 6);
+    const keysTo = awayAt(h - 6);
     for (let step = L.range.low; step <= L.range.high; step++) {
       const on = step >= 0 && step <= 8;
       ctx.fillStyle = step % 2 === 0 ? (on ? "rgba(233,236,242,0.1)" : "rgba(233,236,242,0.045)") : on ? "rgba(233,236,242,0.05)" : "rgba(233,236,242,0.02)";
-      box(across(step) - g.lane / 2 + 1.5, g.lineY + 6, g.lane - 3, pad - 12, Math.min(8, g.lane * 0.3));
+      piece(keysFrom, keysTo, across(step) - g.lane / 2 + 1.5, across(step) + g.lane / 2 - 1.5);
       ctx.fill();
     }
-    turned(() => {
-      staff(-pad, 0);
+    staff(-g.near, 0);
+    {
       // (The clef first, as on the page, then the key's signs one after another, each on its own
       // line or space; all as large as the pad has room for, up to the size of the staff.)
       const count = L.keySigns.length;
-      const clef = Math.max(8, Math.min(S, (pad - 16) / (2.75 + count * 0.9 + (count ? 0.4 : 0)), (across(2) - g.railX - 3) / 4.45, (w - 3 - across(2)) / 2.75));
-      glyph(ctx, "gClef", -pad + 7, across(2), clef, "rgba(233,236,242,0.6)");
+      const clef = Math.max(8, Math.min(S, (g.near - 14) / (2.75 + count * 0.9 + (count ? 0.4 : 0)), (across(2) - g.x0) / 4.3, (right - across(2)) / 2.6));
+      onRoad(-g.near + 6 + clef * 1.375, across(2), () => glyph(ctx, "gClef", -clef * 1.375, 0, clef, "rgba(233,236,242,0.6)"));
       L.keySigns.forEach((k, i) => {
-        glyph(ctx, k.sign === "sharp" ? "accidentalSharp" : "accidentalFlat", -pad + 7 + clef * (3.05 + i * 0.9), across(k.step), clef, "rgba(233,236,242,0.92)");
+        onRoad(-g.near + 6 + clef * (3.05 + i * 0.9), across(k.step), () => glyph(ctx, k.sign === "sharp" ? "accidentalSharp" : "accidentalFlat", 0, 0, clef, "rgba(233,236,242,0.92)"));
       });
-    });
-    // The chord sounding now stays at the foot of the rail until the next one arrives.
+    }
+    // The chord sounding now stays by the line until the next one arrives.
     if (chordNow && playing) {
-      type(chordNow, 17, 700, railRoom + g.lane);
+      type(chordNow, 17, 700, Math.max(40, g.x0 + g.lane - 8));
       const wide = ctx.measureText(chordNow).width;
       ctx.fillStyle = "rgba(13,15,20,0.85)";
-      box(g.railX + 1, g.lineY + 8, wide + 9, 24, 6);
+      box(3, g.lineY + 8, wide + 9, 24, 6);
       ctx.fill();
       ctx.fillStyle = "#f2c14e";
       ctx.textAlign = "left";
-      ctx.fillText(chordNow, g.railX + 5, g.lineY + 26);
+      ctx.fillText(chordNow, 7, g.lineY + 26);
     }
 
     // The lanes under the fingers.
     for (const lane of fingers.current.values()) {
       const x = across(lane);
-      ctx.fillStyle = "rgba(242,193,78,0.14)";
-      ctx.fillRect(x - g.lane / 2, 0, g.lane, h);
+      ctx.fillStyle = "rgba(242,193,78,0.15)";
+      piece(-g.near, g.end, x - g.lane / 2, x + g.lane / 2);
+      ctx.fill();
       ctx.strokeStyle = "rgba(242,193,78,0.9)";
       ctx.lineWidth = 3;
       ctx.beginPath();
@@ -601,8 +694,8 @@ export function GameStage({ chart, title, arrangement, tempo, setTempo, musicKey
     ctx.strokeStyle = "#f2c14e";
     ctx.lineWidth = 3;
     ctx.beginPath();
-    ctx.moveTo(g.railX, g.lineY);
-    ctx.lineTo(right, g.lineY);
+    ctx.moveTo(Math.max(0, g.x0 - 14), g.lineY);
+    ctx.lineTo(Math.min(w, right + 14), g.lineY);
     ctx.stroke();
     ctx.shadowBlur = 0;
 
@@ -633,14 +726,16 @@ export function GameStage({ chart, title, arrangement, tempo, setTempo, musicKey
       ctx.font = "700 20px system-ui, sans-serif";
       ctx.textAlign = "right";
       ctx.fillText(game.score.toLocaleString("en-US"), w - 12, 26);
+      // (The road runs to its point at the top in the middle: the run is counted in the corner, clear of it.)
       if (game.combo >= 2) {
-        ctx.textAlign = "center";
+        ctx.textAlign = "left";
         ctx.fillStyle = "#f2c14e";
         ctx.font = "800 22px system-ui, sans-serif";
-        ctx.fillText(`${game.combo}`, w / 2, 24);
+        ctx.fillText(`${game.combo}`, 12, 26);
+        const wide = ctx.measureText(`${game.combo}`).width;
         ctx.fillStyle = "rgba(141,147,163,0.95)";
         ctx.font = "600 10px system-ui, sans-serif";
-        ctx.fillText("COMBO", w / 2, 36);
+        ctx.fillText("COMBO", 12 + wide + 6, 26);
       }
       const done = Math.max(0, Math.min(1, t / L.endTime));
       ctx.fillStyle = "rgba(233,236,242,0.14)";
@@ -806,8 +901,7 @@ export function GameStage({ chart, title, arrangement, tempo, setTempo, musicKey
   const laneAt = (e: React.PointerEvent) => {
     const box = e.currentTarget.getBoundingClientRect();
     const { w, h } = size.current;
-    const g = geometry(w, h, range.low, range.high, BEATS[speed - 1]!, spb);
-    return Math.max(range.low, Math.min(range.high, range.high - Math.floor((e.clientX - box.left - g.x0) / g.lane)));
+    return laneUnder(geometry(w, h, range.low, range.high, BEATS[speed - 1]!, spb), e.clientX - box.left, e.clientY - box.top);
   };
 
   const down = (e: React.PointerEvent) => {
@@ -880,7 +974,8 @@ export function GameStage({ chart, title, arrangement, tempo, setTempo, musicKey
       place: (step: number) => {
         const box = canvasRef.current!.getBoundingClientRect();
         const g = geometry(size.current.w, size.current.h, range.low, range.high, BEATS[speed - 1]!, spb);
-        return { x: box.left + xOf(g, step), y: box.top + g.lineY + 30, lane: g.lane };
+        const at = project(g, g.eye / ((g.lineY + 30 - g.vy) / g.eye) - g.eye, xOf(g, step));
+        return { x: box.left + at.x, y: box.top + at.y, lane: g.lane * at.s };
       },
       run: () => run.current && { state: [...run.current.state], score: run.current.score, combo: run.current.combo },
       clock: () => engine.clock(),
@@ -928,9 +1023,10 @@ export function GameStage({ chart, title, arrangement, tempo, setTempo, musicKey
           ) : (
             <>
               <p className="hint game-how">
-                This is the page of music given a quarter turn: it reads from the bottom up, the top of the staff on the left. Each
-                line and space is a lane. Touch a note's lane as its head reaches the gold line. Keep a finger on the long (green)
-                notes until their band has gone by; slide to the next note if you like. Your touches play the tune.
+                The page of music lies on its side as a road running away from you: it reads from the near end to the far, the top
+                of the staff on the left. Each line and space is a lane. Touch a note's lane as its head reaches the gold line. Keep
+                a finger on the long (green) notes until their band has gone by; slide to the next note if you like. Your touches
+                play the tune.
               </p>
               <div className="game-row">
                 <span className="game-label">Level</span>
