@@ -41,6 +41,7 @@ import {
 import { engine, type BackingState, type MelodyNow, type Part } from "./audio/engine";
 import { SOUNDS, VIBES, type SoundId, type Vibe } from "./audio/sounds";
 import { ChartInput } from "./components/ChartInput";
+import { GameStage } from "./components/GameStage";
 import { ChartView, prettySymbol } from "./components/ChartView";
 import { DEFAULT_FACE_SET, FACE_SETS, facesOf, type FaceSetId } from "./lib/functionFaces";
 import type { KeyboardPart, KeyboardRow } from "./components/ImprovKeyboard";
@@ -80,6 +81,8 @@ export default function App() {
   const [mode, setMode] = usePersistentState<Mode>("mode", "practice");
   // Shorts: a bare stage for screen-recording (sheet and keys only). The tune plays once, with no count-in.
   const [shorts, setShorts] = useState(false);
+  // Game: the melody as a game, played by touch on the staff. The tune plays once, after a count-in.
+  const [game, setGame] = useState(false);
   /** The tune has just played through on the stage: its last chord stays up until the next start. */
   const [played, setPlayed] = useState(false);
   /** Shorts video: the chorus goes round (pickup included) instead of playing once. */
@@ -165,11 +168,11 @@ export default function App() {
   const arrangement = useMemo(
     () =>
       arrange(chart, {
-        feel, swing: swing ?? undefined, countInBars: shorts ? 0 : countIn, seed: 1, drums, fills: drumFills, bass: bassStyle, comping, harmony, key: musicKey,
+        feel, swing: swing ?? undefined, countInBars: shorts ? 0 : game ? Math.max(1, countIn) : countIn, seed: 1, drums, fills: drumFills, bass: bassStyle, comping, harmony, key: musicKey,
         // Square waves want fewer notes, set higher, for a chord to come through.
         voicing: vibe === "chiptune" ? "lean" : "full",
       }),
-    [chart, feel, swing, countIn, shorts, drums, drumFills, bassStyle, comping, harmony, musicKey, vibe],
+    [chart, feel, swing, countIn, shorts, game, drums, drumFills, bassStyle, comping, harmony, musicKey, vibe],
   );
 
   const [melodyNow, setMelodyNow] = useState<MelodyNow | null>(null);
@@ -214,7 +217,8 @@ export default function App() {
   useEffect(() => {
     (Object.keys(levels) as Part[]).forEach((part) => engine.setLevel(part, levels[part]));
   }, [levels]);
-  useEffect(() => engine.setSound("lead", leadSound), [leadSound]);
+  // (In the game the touches play the tune: in the melody's voice, and the band leaves the melody out.)
+  useEffect(() => engine.setSound("lead", game ? melodySound : leadSound), [leadSound, melodySound, game]);
   useEffect(() => engine.setSound("melody", melodySound), [melodySound]);
   const loopArrangement = useMemo(() => withLoopedPickup(arrangement), [arrangement]);
   useEffect(() => {
@@ -231,8 +235,8 @@ export default function App() {
   );
   useEffect(() => engine.setTempo(tempo), [tempo]);
   useEffect(() => {
-    (["bass", "piano", "drums", "melody"] as Track[]).forEach((t) => (engine.mute[t] = !!mute[t]));
-  }, [mute]);
+    (["bass", "piano", "drums", "melody"] as Track[]).forEach((t) => (engine.mute[t] = !!mute[t] || (t === "melody" && game)));
+  }, [mute, game]);
   // Closed, or (on a phone or tablet) put out of sight: stop and go silent at once, so nothing is
   // left sounding as the page goes. On a computer a tab in the background plays on: the band may be
   // wanted while you read the chart somewhere else.
@@ -628,6 +632,28 @@ export default function App() {
     setPlayed(false);
     setShorts(true);
   };
+  const enterGame = () => {
+    stop();
+    closeNoteEditor();
+    setShowEditor(false);
+    setGame(true);
+  };
+  if (game) {
+    return (
+      <GameStage
+        chart={chart}
+        title={title}
+        arrangement={arrangement}
+        tempo={tempo}
+        setTempo={setTempo}
+        musicKey={musicKey}
+        onExit={() => {
+          stop();
+          setGame(false);
+        }}
+      />
+    );
+  }
   if (shorts) {
     return (
       <ShortsStage
@@ -697,6 +723,7 @@ export default function App() {
       <div className="segmented mode-switch">
         <button className={mode === "practice" ? "on" : ""} onClick={() => (closeNoteEditor(), setMode("practice"))}>Practice</button>
         <button className={mode === "spectate" ? "on" : ""} onClick={() => setMode("spectate")}>Spectate</button>
+        <button onClick={enterGame} title="Play the melody as a game, by touch on the staff">Game</button>
         <button onClick={enterShorts} title="A bare stage for recording a YouTube Short">Shorts</button>
       </div>
 

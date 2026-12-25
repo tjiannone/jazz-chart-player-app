@@ -6,9 +6,10 @@ A phone-first practice app for jazz lead sheets. Paste a photo of a lead sheet, 
   <img src="docs/practice.png" width="250" alt="Practice: the chord chart with the playing bar lit, and a keyboard coloured for the current chord">
   <img src="docs/spectate.png" width="250" alt="Spectate: the lead sheet in notation with the sounding note lit, degrees under the notes, and the keyboard below">
   <img src="docs/shorts.png" width="250" alt="A frame of a video made for YouTube Shorts: title, the whole sheet, and the keyboard">
+  <img src="docs/game.png" width="250" alt="Game: the melody as notes travelling along a treble staff toward a gold line, a long note being held, the combo and score above">
 </p>
 
-<sub>Practice · Spectate · a frame of a Shorts video</sub>
+<sub>Practice · Spectate · a frame of a Shorts video · Game</sub>
 
 ## What it does
 
@@ -19,6 +20,7 @@ A phone-first practice app for jazz lead sheets. Paste a photo of a lead sheet, 
 - **Plays the tune like a player.** Held notes get vibrato late in the note, and the chiptune band's lead is a saxophone built from plain waves and phrased like a bebop horn.
 - **Keeps your tunes and settings**, in the browser and, when run as a claude.ai artifact, with your account.
 - **Makes YouTube Shorts.** A stage laid out clear of YouTube's overlays, and a Save video button that records exactly one chorus so the Short loops in time.
+- **Is a game, too.** Game mode turns the melody of any tune into a rhythm game played on the staff itself: touch each note's line or space as the note arrives, and your touches play the tune over the band.
 
 ## In more detail
 
@@ -103,6 +105,19 @@ When the page is closed, or on a phone put out of sight, the music stops and the
 
 To record the screen yourself instead, tap Start: the controls disappear, the tune plays once with no count-in, and a tap on the sheet stops it. A guide can show where YouTube's cuts and overlays will fall.
 
+### Game
+
+**Game** turns the tune's melody into a rhythm game whose playing field is the treble staff. The staff fills the screen, with its clef and key signature at the left; the notes of the melody travel along it from the right, each on its own line or space and drawn as it is written (open heads for half notes, flags on eighths, dots, accidentals where the bar needs them), with the chord symbols above and bar numbers at the bar lines. Near the left is a gold line. Every line and space of the staff is a lane: touch a note's line or space as the note reaches the gold line, and it sounds, in the melody's own voice, over the band, which leaves the melody out. So playing the game well is playing the tune, and a missed note is a gap in it.
+
+- **Long notes** (green, with a tail) are held: keep the finger there to the end of the tail. Letting go just before the end is fine; letting go early counts as dropped.
+- **Sliding** works: a finger already down that moves onto the next note's line or space as it arrives plays it, so a legato line can be played without lifting.
+- **Judging** is by how close to the note's time the touch falls: Perfect within 50 ms, Great within 100, Good within 160; a note that goes by untouched is a Miss. Each hit scores more the longer the run of hits it is part of, and a long note held to its end adds to it. At the end: a rank (S to D), the accuracy, the longest run, and the best score for the tune, which is kept.
+- **Level.** *Easy* also takes a touch on the line or space next to the note's own; *Normal* takes only its own.
+- **Note speed** sets how far ahead the notes are seen; **Tempo** is the tune's.
+- **Timing.** A phone hears a touch a little late, and wireless headphones play the band later still. The **Tap test** plays ten clicks to tap along to and sets the timing from how late the taps arrive; it can also be set by hand. The notes are drawn by the same clock, so a note is on the line at the moment a touch on it is perfect.
+
+The tune is played once, after a count-in, with a pickup where it has one. The rules (what a touch hits, holds, slides, scoring) are plain code in `packages/core/src/game.ts`, with unit tests; the playing field is a canvas (`components/GameStage.tsx`) drawn every frame from the audio clock.
+
 ## Layout
 
 ```
@@ -121,6 +136,7 @@ packages/core   Pure TypeScript music engine (no DOM, fully unit-tested)
   leadSheet.ts    Fallback reader: instructions + clean-up for whole-page reading; joining pages
   systemRead.ts   Line-by-line reader: pairs Claude's reading with measured noteheads
   edit.ts         Corrections to one melody note (step, semitone, length, rest, add, delete)
+  game.ts         The melody as a game on the staff: notes and lanes, what a touch hits, judging, scoring
 apps/web        React + Vite PWA, Tone.js audio
   audio/engine.ts   Schedules arrangements, loops choruses, hosts the lead synth
   audio/kits.ts     The backing band for each vibe (default, chiptune, lo-fi)
@@ -135,7 +151,8 @@ apps/web        React + Vite PWA, Tone.js audio
   lib/stageVideo.ts Draws the Shorts stage on a canvas and records it to a video file
   components/       ChartView, Sheet (VexFlow notation + karaoke highlight), NoteEditor,
                     ChartInput (type / screenshots / tap), Transport, TunesSheet,
-                    ImprovPanel + ImprovKeyboard, ScalePicker, ShortsStage + ShortsVideo
+                    ImprovPanel + ImprovKeyboard, ScalePicker, ShortsStage + ShortsVideo,
+                    GameStage (the game's staff, touches and score)
 apps/server     Express API: POST /api/read-chart (lead-sheet image -> Chart JSON via Claude)
 ```
 
