@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { arrange, chordLanes, ImprovRun, keyLanes, noteGuide, parseChartText, parseChord, parseKey, thenAgain, type GuideLevel, type LaneTone } from "../src";
+import { arrange, chordLanes, ImprovRun, keyLanes, keyPentatonic, noteGuide, parseChartText, parseChord, parseKey, pentatonicLanes, thenAgain, type GuideLevel, type LaneTone } from "../src";
 
 const LETTERS = "CDEFGAB";
 const NATURAL = [0, 2, 4, 5, 7, 9, 11];
@@ -87,16 +87,59 @@ describe("what the lines and spaces of the staff play over a chord", () => {
   });
 });
 
+describe("improvising on the key's pentatonic scale", () => {
+  const names = (pcs: number[]) => pcs.map((pc) => ["C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"][pc]).join(" ");
+
+  it("is five notes of the key: the major pentatonic, or in a minor key the minor one", () => {
+    expect(names(keyPentatonic(parseKey("F")!))).toBe("F G A C D");
+    expect(names(keyPentatonic(parseKey("Bb")!))).toBe("Bb C D F G");
+    // A minor: A C D E G, the same five as C major's.
+    expect(names(keyPentatonic(parseKey("Am")!))).toBe("C D E G A");
+    expect(names(keyPentatonic(parseKey("Cm")!))).toBe("Eb F G Bb C");
+  });
+
+  it("lights the same lanes through every chord, each note said as what it is against the chord of the moment", () => {
+    const key = parseKey("F")!;
+    const over = (symbol: string) => {
+      const chord = parseChord(symbol)!;
+      return pentatonicLanes(key, noteGuide(chord, "chromatic", undefined, key), -2, 5);
+    };
+    const f = over("Fmaj7");
+    const c = over("C7");
+    expect(lit(f)).toBe("C=5 D=13 F=R G=9 A=3 C=5");
+    expect(lit(c)).toBe("C=R D=9 F=11 G=5 A=13 C=R");
+    expect(f.map((l) => [l.step, l.midi, l.lit])).toEqual(c.map((l) => [l.step, l.midi, l.lit]));
+    // The lanes that are not lit are the key's other two notes: its 4th and 7th.
+    expect(f.filter((l) => !l.lit).map((l) => l.name)).toEqual(["E4", "Bb4"]);
+    // What a note is changes with the chord: F is the root of one, and the 11th of the other, to be passed through.
+    expect([f.find((l) => l.step === 1)!.role, c.find((l) => l.step === 1)!.role]).toEqual(["root", "avoid"]);
+  });
+
+  it("with no chord, still lights the five", () => {
+    const plain = pentatonicLanes(parseKey("Eb")!, null, -2, 5);
+    expect(plain.filter((l) => l.lit).map((l) => l.name)).toEqual(["C4", "Eb4", "F4", "G4", "Bb4", "C5"]);
+    expect(plain.every((l) => l.sign === null && l.degree === "")).toBe(true);
+  });
+
+  it("gives the signs against the key signature on the staff, where the key was not written", () => {
+    // A tune taken to be in Bb, on a staff with no key signature: the B and E lanes are flats, and say so.
+    const lanes = pentatonicLanes(parseKey("Bb")!, null, -2, 5, null);
+    expect(lanes.filter((l) => l.sign).map((l) => `${l.name}:${l.sign}`)).toEqual(["Eb4:flat", "Bb4:flat"]);
+    expect(pentatonicLanes(parseKey("Bb")!, null, -2, 5).some((l) => l.sign)).toBe(false);
+  });
+});
+
 describe("grading a chorus of improvising", () => {
   const tone = (role: LaneTone["role"], lit: boolean) => ({ role, lit });
 
-  it("counts the notes played in lit lanes, and what each was against its chord", () => {
+  it("counts the touches in lit lanes, which are the notes played, and what each was against its chord", () => {
     const run = new ImprovRun(4);
     for (const t of [tone("root", true), tone("chord", true), tone("chord", true), tone("tension", false), tone("chord", true), tone("outside", false)]) run.play(t);
     const r = run.result();
     expect([r.notes, r.inside]).toEqual([6, 4]);
     expect(r.accuracy).toBeCloseTo(4 / 6);
-    expect(r.byRole).toEqual({ root: 1, chord: 3, tension: 1, scale: 0, avoid: 0, outside: 1 });
+    // A touch in a lane that is not lit plays nothing: it is no note of any kind.
+    expect(r.byRole).toEqual({ root: 1, chord: 3, tension: 0, scale: 0, avoid: 0, outside: 0 });
     expect(r.longest).toBe(3);
     expect(r.rank).toBe("C");
   });
@@ -123,8 +166,9 @@ describe("grading a chorus of improvising", () => {
     expect(rank(16, 4)).toBe("B");
     expect(rank(13, 7)).toBe("C");
     expect(rank(8, 12)).toBe("D");
-    // Seven notes over eight bars is too few to say; nothing at all has no accuracy either.
+    // Seven notes over eight bars is too few to say (touches that played nothing are not notes); nothing at all has no accuracy either.
     expect(rank(7, 0)).toBeNull();
+    expect(rank(7, 3)).toBeNull();
     expect(new ImprovRun(8).result()).toMatchObject({ notes: 0, accuracy: null, rank: null, enough: 8 });
     expect(new ImprovRun(2).result().enough).toBe(4);
   });

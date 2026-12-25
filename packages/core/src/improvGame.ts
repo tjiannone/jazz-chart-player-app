@@ -5,8 +5,9 @@ import type { ParsedChord } from "./types";
 
 /**
  * Improvising in the game: the staff with no melody on it, its lines and spaces lit where the
- * notes of the harmony are, chord by chord. A touch in a lane plays that lane's note; the playing
- * is graded by how much of it falls in the lanes that are lit.
+ * notes of the harmony are, chord by chord. A touch in a lit lane plays that lane's note; the
+ * other lanes are closed, and play nothing (as the keys outside a level do on the keyboard when
+ * they are locked). The playing is graded by how many of the touches fall in the lanes that are lit.
  *
  * A lane is a line or a space of the staff, so it stands for one letter of the scale. Which note
  * of that letter it plays depends on the chord: over G7 in the key of F, the B line plays B
@@ -19,6 +20,14 @@ const LETTERS = "CDEFGAB";
 const NATURAL = [0, 2, 4, 5, 7, 9, 11];
 const SHARP_ORDER = "FCGDAEB";
 const FLAT_ORDER = "BEADGCF";
+
+/** What a key signature makes of each letter: 1 sharp, -1 flat (a letter it leaves alone is not in it). */
+function signatureOf(key: ParsedKey | null | undefined): Record<string, number> {
+  const signature: Record<string, number> = {};
+  const count = key?.accidentals ?? 0;
+  for (let i = 0; i < Math.abs(count); i++) signature[(count > 0 ? SHARP_ORDER : FLAT_ORDER)[i]!] = count > 0 ? 1 : -1;
+  return signature;
+}
 
 /** What a line or space of the staff plays over a chord. */
 export interface LaneTone {
@@ -98,9 +107,7 @@ export function chordLanes(chord: ParsedChord, guide: NoteGuide, key: ParsedKey 
       .find((l) => !written.has(l));
     if (letter !== undefined) written.set(letter, note.pc);
   }
-  const signature: Record<string, number> = {};
-  const count = key?.accidentals ?? 0;
-  for (let i = 0; i < Math.abs(count); i++) signature[(count > 0 ? SHARP_ORDER : FLAT_ORDER)[i]!] = count > 0 ? 1 : -1;
+  const signature = signatureOf(key);
 
   const lanes: LaneTone[] = [];
   for (let step = low; step <= high; step++) {
@@ -133,9 +140,7 @@ export function chordLanes(chord: ParsedChord, guide: NoteGuide, key: ParsedKey 
  * notes of the key signature. Nothing is lit there, and nothing played there is graded.
  */
 export function keyLanes(key: ParsedKey | null | undefined, low: number, high: number): LaneTone[] {
-  const signature: Record<string, number> = {};
-  const count = key?.accidentals ?? 0;
-  for (let i = 0; i < Math.abs(count); i++) signature[(count > 0 ? SHARP_ORDER : FLAT_ORDER)[i]!] = count > 0 ? 1 : -1;
+  const signature = signatureOf(key);
   const lanes: LaneTone[] = [];
   for (let step = low; step <= high; step++) {
     const place = 30 + step;
@@ -154,15 +159,50 @@ export function keyLanes(key: ParsedKey | null | undefined, low: number, high: n
   return lanes;
 }
 
+/**
+ * The five notes of a key's pentatonic scale, as pitch classes: the major pentatonic of a major
+ * key (1 2 3 5 6), the minor pentatonic of a minor one (1 b3 4 5 b7), which are the same five
+ * notes as its relative major's.
+ */
+export function keyPentatonic(key: ParsedKey): number[] {
+  const major = key.minor ? mod12(key.tonic + 3) : key.tonic;
+  return [0, 2, 4, 7, 9].map((interval) => mod12(major + interval));
+}
+
+/**
+ * Improvising on the key's pentatonic scale: the same five notes lit through every chord, which
+ * is how a tune is first played over by ear. The lanes play the notes of the key; the five of
+ * the pentatonic are lit. `guide` is the guide of the chord of the moment (null where there is
+ * none): each note is still said, and coloured, as what it is against that chord, so that the
+ * five are seen to change their meaning as the chords go by. `shown` is the key signature on the
+ * staff, where that is not the key itself (a tune with no key given): the signs are against it.
+ */
+export function pentatonicLanes(key: ParsedKey, guide: NoteGuide | null, low: number, high: number, shown: ParsedKey | null | undefined = key): LaneTone[] {
+  const five = new Set(keyPentatonic(key));
+  const onStaff = signatureOf(shown);
+  return keyLanes(key, low, high).map((lane) => {
+    const note = guide?.notes[mod12(lane.midi)];
+    const bend = lane.name.includes("#") ? 1 : lane.name.slice(1).includes("b") ? -1 : 0;
+    const inKey = onStaff[lane.name[0]!] ?? 0;
+    return {
+      ...lane,
+      degree: note?.degree ?? "",
+      role: note?.role ?? "scale",
+      lit: five.has(mod12(lane.midi)),
+      sign: bend === inKey ? null : bend > 0 ? "sharp" : bend < 0 ? "flat" : "natural",
+    };
+  });
+}
+
 // --- Grading ----------------------------------------------------------------
 
 export interface ImprovResult {
-  /** Notes played, and how many of them were in a lit lane. */
+  /** Touches made, and how many of them were in a lit lane: the notes played. */
   notes: number;
   inside: number;
-  /** The notes played, by what they were against their chords. */
+  /** The notes played, by what they were against their chords. (A touch out of the lanes plays nothing, and is no note.) */
   byRole: Record<NoteRole, number>;
-  /** The share of the notes that were in a lit lane (0 to 1); null when nothing was played. */
+  /** The share of the touches that were in a lit lane (0 to 1); null when there were none. */
   accuracy: number | null;
   score: number;
   /** The longest run of notes in lit lanes. */
@@ -173,7 +213,7 @@ export interface ImprovResult {
   enough: number;
 }
 
-/** One chorus of improvising: every note played, and whether it was in a lit lane. */
+/** One chorus of improvising: every touch, and whether it was in a lit lane. */
 export class ImprovRun {
   notes = 0;
   inside = 0;
@@ -186,14 +226,18 @@ export class ImprovRun {
   /** `bars`: how many bars the chorus has, which says how many notes are enough to be ranked. */
   constructor(readonly bars: number) {}
 
-  /** A note is played. In a lit lane it counts, and scores more the longer the run of such notes it is part of; out of one, the run is over. */
+  /**
+   * A touch in a lane. In a lit one it is a note played: it counts, and scores more the longer the
+   * run of such notes it is part of. In one that is not lit nothing is played: the touch counts
+   * against the playing, and the run is over.
+   */
   play(tone: { role: NoteRole; lit: boolean }): { inside: boolean; points: number } {
     this.notes++;
-    this.byRole[tone.role]++;
     if (!tone.lit) {
       this.run = 0;
       return { inside: false, points: 0 };
     }
+    this.byRole[tone.role]++;
     this.inside++;
     this.run++;
     this.longest = Math.max(this.longest, this.run);
@@ -205,7 +249,7 @@ export class ImprovRun {
   result(): ImprovResult {
     const accuracy = this.notes ? this.inside / this.notes : null;
     const enough = Math.max(4, this.bars);
-    const rank = accuracy === null || this.notes < enough ? null : accuracy >= 0.95 ? "S" : accuracy >= 0.88 ? "A" : accuracy >= 0.75 ? "B" : accuracy >= 0.6 ? "C" : "D";
+    const rank = accuracy === null || this.inside < enough ? null : accuracy >= 0.95 ? "S" : accuracy >= 0.88 ? "A" : accuracy >= 0.75 ? "B" : accuracy >= 0.6 ? "C" : "D";
     return { notes: this.notes, inside: this.inside, byRole: { ...this.byRole }, accuracy, score: this.score, longest: this.longest, rank, enough };
   }
 }
