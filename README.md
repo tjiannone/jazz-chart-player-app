@@ -9,7 +9,7 @@ A phone-first practice app for jazz lead sheets. Paste a photo of a lead sheet, 
   <img src="docs/game.png" width="250" alt="Game: the staff as a road in perspective, running from a gold line near the bottom to a point at the top; the melody in real notation (beamed eighths, a half note, a numbered bar line) coming along it, small in the distance and full size at the line; a long note being held; the combo and score in the corners">
 </p>
 
-<sub>Practice · Spectate · a frame of a Shorts video · Game</sub>
+<sub>Practice · Spectate · a frame of a Shorts video · Game. (Read, the sight-reading mode, is pictured under [Read](#read).)</sub>
 
 ## What it does
 
@@ -19,6 +19,7 @@ A phone-first practice app for jazz lead sheets. Paste a photo of a lead sheet, 
 - **Follows the melody.** Spectate mode draws the tune as real notation and lights each note as it sounds, with its degree against the chord underneath. Tap a note to correct it.
 - **Plays the tune like a player.** Held notes get vibrato late in the note, and the chiptune band's lead is a saxophone built from plain waves and phrased like a bebop horn.
 - **Keeps your tunes and settings**, in the browser and, when run as a claude.ai artifact, with your account.
+- **Teaches sight-reading.** Read mode puts one line of the tune (four bars) and a keyboard of only the keys the tune needs on a phone held sideways. Read the notes and play them: at your own pace, where the right key moves on to the next note, or in time with the band.
 - **Makes YouTube Shorts.** A stage laid out clear of YouTube's overlays, and a Save video button that records exactly one chorus so the Short loops in time.
 - **Is a game, too.** Game mode turns the melody of any tune into a rhythm game played on the staff itself: the staff is a road in perspective, the melody comes along it toward you in real notation, and your touches play the tune over the band.
 
@@ -105,6 +106,21 @@ When the page is closed, or on a phone put out of sight, the music stops and the
 
 To record the screen yourself instead, tap Start: the controls disappear, the tune plays once with no count-in, and a tap on the sheet stops it. A guide can show where YouTube's cuts and overlays will fall.
 
+### Read
+
+**Read** is sight-reading practice, made for a phone on its side. The screen holds two things and a thin strip of controls: one line of the tune (four bars of the melody in notation, with its chords) as large as four bars across the screen can be, and under it a keyboard of only the keys the tune needs, from the white key at or under its lowest note to the white key at or over its highest (never fewer than an octave), so the keys are as wide as the screen allows. A written bass line is left off the page here, and so are the degrees under the notes.
+
+<p><img src="docs/read.png" width="560" alt="Read: a line of four bars across the top, the notes read so far in green and one in amber, the note waiting to be played in orange with its bar tinted; under it a two-octave keyboard, the key just pressed lit green"></p>
+
+Read the notes and play them on the keys. There are two ways through a tune:
+
+- **At your own pace.** The note that is waiting is lit on the page. Its key moves on to the next note; any other key leaves it waiting. A tied note is one note to play, and rests are passed over. The line turns as soon as its last note is played, and ‹ › go a line back or on, ⟲ to the top; a touch on a note on the page goes there.
+- **With the band.** **▶ Band** counts in and plays the tune round and round, leaving the melody to you (**Melody** has the band play it too). A key counts for a note of its pitch that is due about then: from three tenths of a second early, to a third of a second late or, for a long note, most of its length. Notes that go by unplayed are marked, and the page is clean again each time the band comes back to the top. The line is turned ahead of the band, as a page-turner would: the page shows the line of the next note to come, so the first note of a line can be read before it is due.
+
+On the page, a note read right the first time turns green, one that took a wrong key first amber, and one the band went past unplayed red; the strip keeps count. On the keys, the key under the finger is lit green for the right note and red for a wrong one, and the colour fades when the finger leaves. **Show key** lights the key of the note to play, for when a note cannot be found.
+
+The stage is always on its side. Where the screen is upright (a phone with rotation locked, or inside an app that does not turn), the page draws itself turned, its top along the screen's right edge, for the phone to be turned to. What a key is worth is plain code in `packages/core/src/sightRead.ts`, with unit tests; the stage is `components/ReadStage.tsx`, which draws its line with the same sheet as Spectate.
+
 ### Game
 
 **Game** turns the tune's melody into a rhythm game whose playing field is the treble staff. The field is the page of music given a quarter turn and laid down as a road in perspective, as in a lane game: the staff's five lines run from the bottom of the screen to a point at the top, its top line on the left, and the music reads from the near end to the far, so that it comes toward a gold line near the bottom, small in the distance and full size as it arrives. Every line and space of the staff is a lane. Touch a note's lane as its head reaches the gold line, and it sounds, in the melody's own voice, over the band, which leaves the melody out. So playing the game well is playing the tune, and a missed note is a gap in it.
@@ -149,6 +165,8 @@ packages/core   Pure TypeScript music engine (no DOM, fully unit-tested)
   edit.ts         Corrections to one melody note (step, semitone, length, rest, add, delete)
   game.ts         The melody as a game on the staff: notes and lanes, what a touch hits, judging, scoring;
                   and the melody as it is written, sign by sign, for the game to draw
+  sightRead.ts    Sight-reading practice: the keys a tune needs, and what a key pressed is worth
+                  (at your own pace, and in time with the band)
 apps/web        React + Vite PWA, Tone.js audio
   audio/engine.ts   Schedules arrangements, loops choruses, hosts the lead synth
   audio/kits.ts     The backing band for each vibe (default, chiptune, lo-fi)
@@ -164,7 +182,8 @@ apps/web        React + Vite PWA, Tone.js audio
   components/       ChartView, Sheet (VexFlow notation + karaoke highlight), NoteEditor,
                     ChartInput (type / screenshots / tap), Transport, TunesSheet,
                     ImprovPanel + ImprovKeyboard, ScalePicker, ShortsStage + ShortsVideo,
-                    GameStage (the game's staff, touches and score)
+                    GameStage (the game's staff, touches and score),
+                    ReadStage (sight-reading: a line of the tune and the keys it needs)
 apps/server     Express API: POST /api/read-chart (lead-sheet image -> Chart JSON via Claude)
 ```
 

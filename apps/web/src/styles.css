@@ -438,6 +438,19 @@ input[type="range"] { accent-color: var(--accent); }
 .key.black::after { background: linear-gradient(to bottom, #e8590cb3, #e8590cd9); }
 .key.melody-now::after, .pad.melody-now::after { opacity: 1; transition-duration: 0.03s; }
 .key.black.melody-now { z-index: 3; }
+/* A key under a finger, where the keyboard answers what was played (sight-reading): lit the same
+   way, in green for the right note and red for a wrong one, fading when the finger leaves. The
+   tone stays on the key after the finger has gone, for the colour to fade in; a key that is then
+   lit as a sounding one is in the sounding colour again. */
+.key[data-down]::after { opacity: 1; transition-duration: 0.03s; }
+.key[data-tone="right"]::after { background: linear-gradient(to bottom, #14a06899, #14a068c4); }
+.key.black[data-tone="right"]::after { background: linear-gradient(to bottom, #14a068b3, #14a068d9); }
+.key[data-tone="wrong"]::after { background: linear-gradient(to bottom, #e0343499, #e03434c4); }
+.key.black[data-tone="wrong"]::after { background: linear-gradient(to bottom, #e03434b3, #e03434d9); }
+.key[data-tone="plain"]::after { background: linear-gradient(to bottom, #4d8ef099, #4d8ef0c4); }
+.key.black[data-tone="plain"]::after { background: linear-gradient(to bottom, #4d8ef0b3, #4d8ef0d9); }
+.key.melody-now:not([data-down])::after { background: linear-gradient(to bottom, #e8590c99, #e8590cc4); }
+.key.black.melody-now:not([data-down])::after { background: linear-gradient(to bottom, #e8590cb3, #e8590cd9); }
 /* What is written on a key stays on top of the colour. */
 .key-degree, .pad-name, .pad-degree { position: relative; z-index: 1; }
 .key-c { z-index: 1; }
@@ -628,3 +641,45 @@ input[type="range"] { accent-color: var(--accent); }
 .game-score { font-size: 1.7rem; font-weight: 700; font-variant-numeric: tabular-nums; }
 .game-counts { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 0.9rem; }
 .game-counts b { color: var(--text); font-variant-numeric: tabular-nums; }
+
+/* --- sight-reading: one line of the tune and the keys it needs, for a phone on its side --- */
+.read {
+  position: fixed; inset: 0; z-index: 5; background: #0d0f14; display: flex; flex-direction: column; overflow: hidden;
+  user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; touch-action: none;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+/* On an upright screen the stage is drawn on its side (its top along the screen's right edge), for the phone to be turned to:
+   it works where the phone, or the app it is in, does not turn with it. The sides of the screen change places with it. */
+.read.turned {
+  inset: auto; top: 0; left: 0; transform-origin: 0 0;
+  padding: env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left) env(safe-area-inset-top);
+}
+.read-top { flex: none; display: flex; align-items: center; gap: 6px; padding: 4px 8px; min-height: 38px; font-size: 0.85rem; white-space: nowrap; }
+.read-title { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.read-where, .read-tally { flex: none; color: var(--muted); font-size: 0.78rem; font-variant-numeric: tabular-nums; }
+.read-ok { color: #4fd3a0; }
+.read-off { color: #f08080; }
+.read-done { color: var(--accent); }
+.read-gap { flex: 1 1 0; min-width: 0; }
+.read-top .chip.small { min-width: 0; padding: 5px 9px; }
+.read-tempo { display: inline-flex; align-items: center; gap: 4px; font-variant-numeric: tabular-nums; }
+.read-tempo span { min-width: 2.1em; text-align: center; }
+.read-band { flex: none; min-width: 5.2em; }
+.read-line { font-size: 1.25rem; line-height: 1; padding-bottom: 3px; }
+.read-body { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; gap: 6px; padding: 0 6px 6px; }
+.read-sheet { flex: none; overflow: hidden; border-radius: 8px; background: #fbfaf6; }
+.read-sheet .notation.stage { height: 100%; padding: 0 4px; border-radius: 0; min-height: 0; overflow: hidden; }
+/* One line at a time: the one the reading is on. */
+.read-sheet .sheet-row { display: none; }
+.read-sheet .sheet-row.current { display: block; }
+/* What has been read keeps its ink, in the colour of how it went: right, right after a wrong key, or (with the band) gone by unplayed. */
+.read-sheet .notation g.past { opacity: 1; }
+.read-sheet .notation g.read-right path, .read-sheet .notation g.read-right rect { fill: #0f8a5f; stroke: #0f8a5f; }
+.read-sheet .notation g.read-slip path, .read-sheet .notation g.read-slip rect { fill: #b7791f; stroke: #b7791f; }
+.read-sheet .notation g.read-missed path, .read-sheet .notation g.read-missed rect { fill: #c0392b; stroke: #c0392b; }
+.read-sheet .notation g.read-right, .read-sheet .notation g.read-slip, .read-sheet .notation g.read-missed { filter: none; }
+.read-keys { flex: 1 1 0; min-height: 0; display: flex; }
+.read-keys .keys { flex: 1 1 0; height: auto; min-height: 0; }
+.read-keys .key-c { bottom: 8px; font-size: 0.62rem; }
+/* Five ways to use the app: the names sit closer on a narrow screen. */
+.mode-switch button { padding-left: 4px; padding-right: 4px; }

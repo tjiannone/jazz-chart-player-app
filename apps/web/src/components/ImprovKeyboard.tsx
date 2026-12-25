@@ -25,19 +25,28 @@ export interface KeyboardRow {
   labelNow: boolean;
 }
 
+/** What a key under a finger is lit in: a right note, a wrong one, or simply a key played. */
+export type KeyTone = "right" | "wrong" | "plain";
+
 interface Props {
   guide: NoteGuide | null;
   view: KeyboardView;
-  /** Lowest MIDI note shown (should be a C). */
+  /** Lowest MIDI note shown (a white key). */
   low: number;
   octaves: number;
+  /** The highest note shown (a white key), for a keyboard cut to the notes a tune needs; otherwise `octaves` above `low`. */
+  high?: number;
   /** When true, notes outside the current level can't be played. */
   lock: boolean;
   /** Notes sounding now (marked on the keys): the melody's, or a chord of the comping, or the bass's. */
   now?: number[];
   /** Say what the sounding note is against the chord on its key, even where the level leaves that key unlit. */
   labelNow?: boolean;
-  onNoteOn: (midi: number) => void;
+  /**
+   * A key goes down. Where this answers with a tone, the key under the finger is lit in it (the
+   * whole key, as a sounding key is), and the colour fades away when the finger leaves.
+   */
+  onNoteOn: (midi: number) => KeyTone | void;
   onNoteOff: (midi: number) => void;
 }
 
@@ -47,42 +56,55 @@ const BLACK = new Set([1, 3, 6, 8, 10]);
  * Touch keyboard that re-colours itself for the chord being played.
  * Supports multi-touch and sliding a finger across keys (glissando).
  */
-export const ImprovKeyboard = memo(function ImprovKeyboard({ guide, view, low, octaves, lock, now, labelNow, onNoteOn, onNoteOff }: Props) {
+export const ImprovKeyboard = memo(function ImprovKeyboard({ guide, view, low, octaves, high: top, lock, now, labelNow, onNoteOn, onNoteOff }: Props) {
   const sounding = (midi: number) => !!now && now.includes(midi);
   const active = useRef(new Map<number, number>()); // pointerId -> midi
-  const high = low + octaves * 12;
+  const lit = useRef(new Map<number, HTMLElement>()); // pointerId -> the key it has lit
+  const high = top ?? low + octaves * 12;
 
   const noteInfo = (midi: number): GuideNote | undefined => guide?.notes[midi % 12];
   const playable = (midi: number) => !lock || !guide || noteInfo(midi)?.enabled === true;
 
-  const midiFromPoint = (x: number, y: number): number | null => {
-    const el = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-midi]");
-    return el ? Number(el.dataset.midi) : null;
-  };
+  const keyAt = (x: number, y: number): HTMLElement | null => document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-midi]") ?? null;
 
-  const start = (pointerId: number, midi: number | null) => {
-    if (midi === null || !playable(midi)) return;
+  const start = (pointerId: number, key: HTMLElement | null) => {
+    const midi = key ? Number(key.dataset.midi) : null;
+    if (key === null || midi === null || !playable(midi)) return;
     active.current.set(pointerId, midi);
-    onNoteOn(midi);
+    const tone = onNoteOn(midi);
+    if (!tone) return;
+    // (Set on the element itself, and as attributes React does not manage: at once, and kept through a redraw.)
+    key.dataset.tone = tone;
+    key.dataset.down = "1";
+    lit.current.set(pointerId, key);
   };
   const end = (pointerId: number) => {
     const midi = active.current.get(pointerId);
     if (midi !== undefined) onNoteOff(midi);
     active.current.delete(pointerId);
+    // The tone stays on the key, for the colour to fade in; only the finger is gone.
+    const key = lit.current.get(pointerId);
+    if (key) delete key.dataset.down;
+    lit.current.delete(pointerId);
   };
 
   const handlers = {
     onPointerDown: (e: React.PointerEvent) => {
       e.preventDefault();
-      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-      start(e.pointerId, midiFromPoint(e.clientX, e.clientY));
+      try {
+        (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+      } catch {
+        /* (a pointer that cannot be captured still plays) */
+      }
+      start(e.pointerId, keyAt(e.clientX, e.clientY));
     },
     onPointerMove: (e: React.PointerEvent) => {
       if (!active.current.has(e.pointerId)) return;
-      const midi = midiFromPoint(e.clientX, e.clientY);
+      const key = keyAt(e.clientX, e.clientY);
+      const midi = key ? Number(key.dataset.midi) : null;
       if (midi !== null && midi !== active.current.get(e.pointerId) && playable(midi)) {
         end(e.pointerId);
-        start(e.pointerId, midi);
+        start(e.pointerId, key);
       }
     },
     onPointerUp: (e: React.PointerEvent) => end(e.pointerId),
