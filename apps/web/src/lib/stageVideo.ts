@@ -162,6 +162,14 @@ const WHITE_LIT = { root: "#f2c14e", chord: "#6fd3c7", tension: "#b48cff", scale
 const BLACK_LIT = { root: "#a87a0c", chord: "#14786e", tension: "#6238c9", scale: "#4a5f7c", avoid: "#7a3434", outside: "#3a3f4c" } as const;
 const WHITE_TEXT = { root: "#1b1b1b", chord: "#10302c", tension: "#1f1236", scale: "#333", avoid: "#5a1d1d", outside: "#333" } as const;
 const BLACK_KEYS = new Set([1, 3, 6, 8, 10]);
+/**
+ * A sounding key is filled with the colour of the sounding note. After the note the colour fades
+ * away as a struck note rings on (see .key::after, which this matches): gone after KEY_FADE_MS,
+ * falling by e for every KEY_FADE_RATE of them.
+ */
+const KEY_FADE_MS = 1500;
+const KEY_FADE_RATE = 420;
+const KEY_FADE_FLOOR = Math.exp(-KEY_FADE_MS / KEY_FADE_RATE);
 
 /** Paints the stage. Keeps the line that scrolls in step with the music. */
 export class StageRenderer {
@@ -172,6 +180,8 @@ export class StageRenderer {
   private scrollStart = 0;
   /** How far along which line the tune has got: the "already played" wash only ever moves forward. */
   private played = { row: -1, bar: -1, until: -Infinity, lastEnd: -Infinity };
+  /** When each key last sounded (by keyboard and note), for the colour that fades from it afterwards. */
+  private lastLit = new Map<string, number>();
 
   constructor(
     private canvas: HTMLCanvasElement,
@@ -264,7 +274,7 @@ export class StageRenderer {
     rows.forEach((row, n) => {
       const h = n === rows.length - 1 ? ky + kh - y : Math.round(usable * shares[n]!);
       // The note sign goes on a sounding key only where the key has room for it and says nothing else.
-      this.drawKeys(s, lx, y, lw, h, { guide: row.guide, low: row.low, octaves: row.octaves, now: row.now, labelNow: row.labelNow, sign: rows.length === 1 && !row.labelNow });
+      this.drawKeys(s, lx, y, lw, h, { guide: row.guide, low: row.low, octaves: row.octaves, now: row.now, labelNow: row.labelNow, sign: rows.length === 1 && !row.labelNow }, n, now);
       y += h + gap;
     });
   }
@@ -350,11 +360,41 @@ export class StageRenderer {
   private drawKeys(
     s: StageState, x: number, y: number, w: number, h: number,
     keys: { guide: NoteGuide | null; low: number; octaves: number; now: number[]; labelNow: boolean; sign: boolean },
+    /** Which keyboard this is, top to bottom, and the time of the frame. */
+    row: number,
+    now: number,
   ): void {
     const { ctx } = this;
     const u = UNIT;
     const { guide, low } = keys;
     const sounding = (m: number) => keys.now.includes(m);
+    /** How much of the sounding colour a key has: all of it while its note sounds, then fading, fastest at first. */
+    const glow = (m: number): number => {
+      const id = `${row}:${m}`;
+      if (sounding(m)) {
+        this.lastLit.set(id, now);
+        return 1;
+      }
+      const last = this.lastLit.get(id);
+      if (last === undefined) return 0;
+      const since = now - last;
+      if (since >= KEY_FADE_MS || since < 0) {
+        this.lastLit.delete(id);
+        return 0;
+      }
+      return (Math.exp(-since / KEY_FADE_RATE) - KEY_FADE_FLOOR) / (1 - KEY_FADE_FLOOR);
+    };
+    /** The colour over a key: let through a little, and deeper toward the key's end. */
+    const colour = (x0: number, y0: number, wide: number, tall: number, bottom: number, from: number, to: number, strength: number) => {
+      const fill = ctx.createLinearGradient(0, y0, 0, y0 + tall);
+      fill.addColorStop(0, `rgba(232,89,12,${from})`);
+      fill.addColorStop(1, `rgba(232,89,12,${to})`);
+      roundRect(ctx, x0, y0, wide, tall, 0, bottom);
+      ctx.globalAlpha = strength;
+      ctx.fillStyle = fill;
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    };
     const high = low + keys.octaves * 12;
     const whites: number[] = [];
     for (let m = low; m <= high; m++) if (!BLACK_KEYS.has(m % 12)) whites.push(m);
@@ -372,6 +412,9 @@ export class StageRenderer {
       roundRect(ctx, kx, y, ww, h, 0, 6 * u);
       ctx.fillStyle = lit(m) ? WHITE_LIT[role] : playable(m) ? "#f4f5f8" : "#a4a9b4";
       ctx.fill();
+      const strength = glow(m);
+      if (strength > 0) colour(kx, y, ww, h, 6 * u, 0.6, 0.77, strength);
+      roundRect(ctx, kx, y, ww, h, 0, 6 * u);
       ctx.lineWidth = 1 * u;
       ctx.strokeStyle = "#4a505c";
       ctx.stroke();
@@ -385,7 +428,7 @@ export class StageRenderer {
         ctx.font = `400 ${8.8 * u}px ${FONT}`;
         ctx.fillText(`C${Math.floor(m / 12) - 1}`, kx + ww / 2, y + h - 24 * u);
       }
-      if (sounding(m)) this.markMelody(kx, y, ww, h, 0.66, keys.sign ? "#e8590c" : null);
+      if (sounding(m) && keys.sign) this.markMelody(kx, y, ww, h, 0.66);
     });
     for (let m = low; m <= high; m++) {
       if (!BLACK_KEYS.has(m % 12)) continue;
@@ -397,6 +440,9 @@ export class StageRenderer {
       roundRect(ctx, kx, y, bw, bh, 0, 5 * u);
       ctx.fillStyle = lit(m) ? BLACK_LIT[role] : playable(m) ? "#2b2f3a" : "#0c0d11";
       ctx.fill();
+      const strength = glow(m);
+      if (strength > 0) colour(kx, y, bw, bh, 5 * u, 0.7, 0.85, strength);
+      roundRect(ctx, kx, y, bw, bh, 0, 5 * u);
       ctx.lineWidth = 2 * u;
       ctx.strokeStyle = "#05060a";
       ctx.stroke();
@@ -405,20 +451,18 @@ export class StageRenderer {
         ctx.font = `700 ${11.2 * u}px ${FONT}`;
         ctx.fillText(info(m)!.degree, kx + bw / 2, y + bh - 8 * u);
       }
-      if (sounding(m)) this.markMelody(kx, y, bw, bh, 0.5, keys.sign ? "#ffb38a" : null);
+      if (sounding(m) && keys.sign) this.markMelody(kx, y, bw, bh, 0.5);
     }
   }
 
-  /** The melody's key: an orange frame and a note sign. */
-  private markMelody(x: number, y: number, w: number, h: number, at: number, noteColour: string | null): void {
+  /**
+   * The note sign on the key sounding now, over its colour. (Not on the short keys of a pair of
+   * keyboards, where it would sit on the key's own label: there the colour says it alone.)
+   */
+  private markMelody(x: number, y: number, w: number, h: number, at: number): void {
     const { ctx } = this;
     const u = UNIT;
-    ctx.lineWidth = 3 * u;
-    ctx.strokeStyle = "#e8590c";
-    ctx.strokeRect(x + 1.5 * u, y + 1.5 * u, w - 3 * u, h - 3 * u);
-    // (On the short keys of a pair of keyboards the note sign would sit on the key's own label: the frame says it alone.)
-    if (!noteColour) return;
-    ctx.fillStyle = noteColour;
+    ctx.fillStyle = "#fff";
     ctx.font = `400 ${15 * u}px ${FONT}`;
     ctx.fillText("♪", x + w / 2, y + h * at + 5 * u);
   }

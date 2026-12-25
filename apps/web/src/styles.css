@@ -323,6 +323,7 @@ input[type="range"] { accent-color: var(--accent); }
   align-content: start;
 }
 .pad {
+  position: relative;
   height: 54px; border-radius: 12px;
   display: flex; flex-direction: column; align-items: center; justify-content: center;
   font-weight: 700; background: var(--panel-2);
@@ -418,21 +419,39 @@ input[type="range"] { accent-color: var(--accent); }
 .notation g.now text.sheet-degree { paint-order: stroke fill; stroke: #ffcf70; stroke-width: 5px; stroke-linejoin: round; }
 
 /* melody marker on the keyboard */
-/* The highlight stays inside the key: a white key must never cover the black keys beside it. */
-.key.melody-now { box-shadow: inset 0 0 0 3px #e8590c, inset 0 -18px 22px -10px #e8590c88; }
-.key.black.melody-now { z-index: 3; box-shadow: inset 0 0 0 3px #e8590c, 0 0 10px #e8590c; }
+/* A key whose note is sounding is filled whole with the colour the sounding note has on the sheet,
+   let through enough that the key's own colour still tells under it. When the note ends the colour
+   fades away instead of going out, as a struck note rings on (about half of it left after a quarter
+   of a second, a tenth after one second): a quick note leaves a trace on its key that the eye can
+   catch, and a run of them leaves a trail. (The fill is inside the key: a white key never covers
+   the black keys beside it, and every key keeps its edge.) */
+.key::after, .pad::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: linear-gradient(to bottom, #e8590c99, #e8590cc4);
+  opacity: 0;
+  transition: opacity 1.5s cubic-bezier(0.2, 0.7, 0.4, 0.94);
+}
+.key.black::after { background: linear-gradient(to bottom, #e8590cb3, #e8590cd9); }
+.key.melody-now::after, .pad.melody-now::after { opacity: 1; transition-duration: 0.03s; }
+.key.black.melody-now { z-index: 3; }
+/* What is written on a key stays on top of the colour. */
+.key-degree, .pad-name, .pad-degree { position: relative; z-index: 1; }
+.key-c { z-index: 1; }
 /* On white keys the note marker sits low, below where the black keys end. */
 .key.white.melody-now::before { top: 66%; }
 .key.melody-now::before {
   content: "♪";
   position: absolute;
+  z-index: 1;
   top: 8%;
   font-size: 0.9rem;
   font-weight: 700;
-  color: #e8590c;
+  color: #fff;
 }
-.key.black.melody-now::before { color: #ffb38a; }
-.pad.melody-now { box-shadow: 0 0 0 3px #e8590c, 0 0 14px #e8590c99; }
 
 .melody-chip {
   display: inline-flex; align-items: baseline; gap: 4px;

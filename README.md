@@ -55,7 +55,7 @@ Tap the scale name to pick your own scale for a chord, for every chord with that
 
 ### The sheet
 
-In **Spectate** mode the lead sheet is the main view, drawn as real notation with chord symbols above the staff. While the tune plays, the melody note lights up karaoke-style, earlier notes fade, and the page scrolls along. The chord-aware keyboard underneath marks the melody key (♪) and shows what the note is against the current chord, for example "E♭5 · b7 · chord tone". You can mute the melody to follow silently.
+In **Spectate** mode the lead sheet is the main view, drawn as real notation with chord symbols above the staff. While the tune plays, the melody note lights up karaoke-style, earlier notes fade, and the page scrolls along. The chord-aware keyboard underneath marks the melody key (♪) and shows what the note is against the current chord, for example "E♭5 · b7 · chord tone". A key whose note is sounding is filled whole with the sounding colour (let through a little, so the key's own colour still tells), and when the note ends the colour fades away over about a second instead of going out: a quick note leaves a trace on its key, and a fast line leaves a trail. It is the same on every keyboard, and in the recorded video. You can mute the melody to follow silently.
 
 - **Two views.** **Follow** (large notation that scrolls with the music) and **Full page** (the whole sheet scaled to fit the screen, like looking at the page itself). Each line carries the number of its first bar, small, over the clef.
 - **Degrees under the notes.** Colour-coded, and set like words under a tune: on one level line beneath each staff, below the lowest stem or beam, dropping to a second line where two would touch, so they never sit on the notes or on each other.
