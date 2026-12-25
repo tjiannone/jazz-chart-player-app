@@ -170,6 +170,15 @@ const BLACK_KEYS = new Set([1, 3, 6, 8, 10]);
 const KEY_FADE_MS = 1500;
 const KEY_FADE_RATE = 420;
 const KEY_FADE_FLOOR = Math.exp(-KEY_FADE_MS / KEY_FADE_RATE);
+/**
+ * A key that is played goes down, as on the keyboards of the page (see .key.melody-now there):
+ * this far, in this long, and back up in that long when its note ends; and as it goes down a
+ * ring spreads from it for a moment.
+ */
+const KEY_DROP = 2;
+const KEY_DOWN_MS = 50;
+const KEY_UP_MS = 180;
+const KEY_RING_MS = 500;
 
 /** Paints the stage. Keeps the line that scrolls in step with the music. */
 export class StageRenderer {
@@ -182,6 +191,8 @@ export class StageRenderer {
   private played = { row: -1, bar: -1, until: -Infinity, lastEnd: -Infinity };
   /** When each key last sounded (by keyboard and note), for the colour that fades from it afterwards. */
   private lastLit = new Map<string, number>();
+  /** When the note a key is sounding (or last sounded) began: when the key went down. */
+  private wentDown = new Map<string, number>();
 
   constructor(
     private canvas: HTMLCanvasElement,
@@ -368,21 +379,32 @@ export class StageRenderer {
     const u = UNIT;
     const { guide, low } = keys;
     const sounding = (m: number) => keys.now.includes(m);
-    /** How much of the sounding colour a key has: all of it while its note sounds, then fading, fastest at first. */
-    const glow = (m: number): number => {
+    /**
+     * How a key stands in this frame: how much of the sounding colour it has (all of it while its
+     * note sounds, then fading, fastest at first); how far down it is (0 up, 1 down); and how far
+     * the ring that spread from it as it went down has got (0 to 1; null when it is gone).
+     */
+    const stand = (m: number): { glow: number; down: number; ring: number | null } => {
       const id = `${row}:${m}`;
-      if (sounding(m)) {
-        this.lastLit.set(id, now);
-        return 1;
-      }
       const last = this.lastLit.get(id);
-      if (last === undefined) return 0;
+      if (sounding(m)) {
+        // (A note that follows the last of its pitch with no gap between them is the key struck again.)
+        if (last === undefined || now - last > 60 || !this.wentDown.has(id)) this.wentDown.set(id, now);
+        this.lastLit.set(id, now);
+      }
+      const began = this.wentDown.get(id);
+      const age = began === undefined ? Infinity : now - began;
+      const ring = age >= 0 && age < KEY_RING_MS ? age / KEY_RING_MS : null;
+      if (sounding(m)) return { glow: 1, down: Math.min(1, Math.max(0, age) / KEY_DOWN_MS), ring };
+      if (last === undefined) return { glow: 0, down: 0, ring: null };
       const since = now - last;
       if (since >= KEY_FADE_MS || since < 0) {
         this.lastLit.delete(id);
-        return 0;
+        this.wentDown.delete(id);
+        return { glow: 0, down: 0, ring: null };
       }
-      return (Math.exp(-since / KEY_FADE_RATE) - KEY_FADE_FLOOR) / (1 - KEY_FADE_FLOOR);
+      const up = Math.max(0, 1 - since / KEY_UP_MS);
+      return { glow: (Math.exp(-since / KEY_FADE_RATE) - KEY_FADE_FLOOR) / (1 - KEY_FADE_FLOOR), down: up * up, ring };
     };
     /** The colour over a key: let through a little, and deeper toward the key's end. */
     const colour = (x0: number, y0: number, wide: number, tall: number, bottom: number, from: number, to: number, strength: number) => {
@@ -393,6 +415,49 @@ export class StageRenderer {
       ctx.globalAlpha = strength;
       ctx.fillStyle = fill;
       ctx.fill();
+      ctx.globalAlpha = 1;
+    };
+    /** A key's front edge: a band along its near end (dark on a white key, catching the light on a black one), which all but goes under as the key goes down. */
+    const edge = (x0: number, y0: number, wide: number, tall: number, bottom: number, ink: string, deep: number, down: number) => {
+      ctx.save();
+      roundRect(ctx, x0, y0, wide, tall, 0, bottom);
+      ctx.clip();
+      ctx.fillStyle = ink;
+      const band = (deep - (deep - 1.5) * down) * u;
+      ctx.fillRect(x0, y0 + tall - band, wide, band);
+      ctx.restore();
+    };
+    /** The shadow on a key that is down: from above, and from the keys either side of it, which stand higher now. */
+    const shade = (x0: number, y0: number, wide: number, tall: number, bottom: number, down: number, dark: number) => {
+      if (down <= 0) return;
+      ctx.save();
+      roundRect(ctx, x0, y0, wide, tall, 0, bottom);
+      ctx.clip();
+      const top = ctx.createLinearGradient(0, y0, 0, y0 + 9 * u);
+      top.addColorStop(0, `rgba(0,0,0,${dark * down})`);
+      top.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = top;
+      ctx.fillRect(x0, y0, wide, 9 * u);
+      for (const side of [0, 1]) {
+        const from = side ? x0 + wide : x0;
+        const to = side ? x0 + wide - 4 * u : x0 + 4 * u;
+        const across = ctx.createLinearGradient(from, 0, to, 0);
+        across.addColorStop(0, `rgba(0,0,0,${0.4 * down})`);
+        across.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = across;
+        ctx.fillRect(Math.min(from, to), y0, 4 * u, tall);
+      }
+      ctx.restore();
+    };
+    /** The ring that spreads from a key as it goes down. */
+    const ring = (x0: number, y0: number, wide: number, tall: number, bottom: number, at: number | null) => {
+      if (at === null) return;
+      const out = (-1 + 7 * at) * u;
+      roundRect(ctx, x0 - out, y0 - out, wide + 2 * out, tall + 2 * out, Math.max(0, out), bottom + Math.max(0, out));
+      ctx.globalAlpha = 1 - at;
+      ctx.lineWidth = 2 * u;
+      ctx.strokeStyle = "#e8590c";
+      ctx.stroke();
       ctx.globalAlpha = 1;
     };
     const high = low + keys.octaves * 12;
@@ -406,30 +471,39 @@ export class StageRenderer {
     const named = (m: number) => lit(m) || (keys.labelNow && sounding(m) && !!info(m));
 
     ctx.textAlign = "center";
+    const rings: (() => void)[] = [];
     whites.forEach((m, i) => {
       const kx = x + i * ww;
       const role = info(m)?.role ?? "outside";
-      roundRect(ctx, kx, y, ww, h, 0, 6 * u);
+      const key = stand(m);
+      // (A key that is played is drawn where it has gone down to.)
+      const ky = y + KEY_DROP * u * key.down;
+      roundRect(ctx, kx, ky, ww, h, 0, 6 * u);
       ctx.fillStyle = lit(m) ? WHITE_LIT[role] : playable(m) ? "#f4f5f8" : "#a4a9b4";
       ctx.fill();
-      const strength = glow(m);
-      if (strength > 0) colour(kx, y, ww, h, 6 * u, 0.6, 0.77, strength);
-      roundRect(ctx, kx, y, ww, h, 0, 6 * u);
+      if (key.glow > 0) colour(kx, ky, ww, h, 6 * u, 0.6, 0.77, key.glow);
+      edge(kx, ky, ww, h, 6 * u, "rgba(60,66,80,0.2)", 5, key.down);
+      shade(kx, ky, ww, h, 6 * u, key.down, 0.5);
+      roundRect(ctx, kx, ky, ww, h, 0, 6 * u);
       ctx.lineWidth = 1 * u;
       ctx.strokeStyle = "#4a505c";
       ctx.stroke();
       if (named(m)) {
         ctx.fillStyle = lit(m) ? WHITE_TEXT[role] : "#333";
         ctx.font = `700 ${13 * u}px ${FONT}`;
-        ctx.fillText(info(m)!.degree, kx + ww / 2, y + h - 8 * u);
+        ctx.fillText(info(m)!.degree, kx + ww / 2, ky + h - 8 * u);
       }
       if (m % 12 === 0 && !sounding(m)) {
         ctx.fillStyle = "#4a505c";
         ctx.font = `400 ${8.8 * u}px ${FONT}`;
-        ctx.fillText(`C${Math.floor(m / 12) - 1}`, kx + ww / 2, y + h - 24 * u);
+        ctx.fillText(`C${Math.floor(m / 12) - 1}`, kx + ww / 2, ky + h - 24 * u);
       }
-      if (sounding(m) && keys.sign) this.markMelody(kx, y, ww, h, 0.66);
+      if (sounding(m) && keys.sign) this.markMelody(kx, ky, ww, h, 0.66);
+      if (key.ring !== null) rings.push(() => ring(kx, ky, ww, h, 6 * u, key.ring));
     });
+    // (The rings of the white keys go under the black keys, as the keys themselves do.)
+    for (const draw of rings) draw();
+    rings.length = 0;
     for (let m = low; m <= high; m++) {
       if (!BLACK_KEYS.has(m % 12)) continue;
       const index = whites.findIndex((wm) => wm > m);
@@ -437,22 +511,27 @@ export class StageRenderer {
       const kx = x + index * ww - bw / 2;
       const bh = h * 0.6;
       const role = info(m)?.role ?? "outside";
-      roundRect(ctx, kx, y, bw, bh, 0, 5 * u);
+      const key = stand(m);
+      const ky = y + (KEY_DROP + 0.5) * u * key.down;
+      roundRect(ctx, kx, ky, bw, bh, 0, 5 * u);
       ctx.fillStyle = lit(m) ? BLACK_LIT[role] : playable(m) ? "#2b2f3a" : "#0c0d11";
       ctx.fill();
-      const strength = glow(m);
-      if (strength > 0) colour(kx, y, bw, bh, 5 * u, 0.7, 0.85, strength);
-      roundRect(ctx, kx, y, bw, bh, 0, 5 * u);
+      if (key.glow > 0) colour(kx, ky, bw, bh, 5 * u, 0.7, 0.85, key.glow);
+      edge(kx, ky, bw, bh, 5 * u, "rgba(255,255,255,0.14)", 6, key.down);
+      shade(kx, ky, bw, bh, 5 * u, key.down, 0.7);
+      roundRect(ctx, kx, ky, bw, bh, 0, 5 * u);
       ctx.lineWidth = 2 * u;
       ctx.strokeStyle = "#05060a";
       ctx.stroke();
       if (named(m)) {
         ctx.fillStyle = "#fff";
         ctx.font = `700 ${11.2 * u}px ${FONT}`;
-        ctx.fillText(info(m)!.degree, kx + bw / 2, y + bh - 8 * u);
+        ctx.fillText(info(m)!.degree, kx + bw / 2, ky + bh - 8 * u);
       }
-      if (sounding(m) && keys.sign) this.markMelody(kx, y, bw, bh, 0.5);
+      if (sounding(m) && keys.sign) this.markMelody(kx, ky, bw, bh, 0.5);
+      if (key.ring !== null) rings.push(() => ring(kx, ky, bw, bh, 5 * u, key.ring));
     }
+    for (const draw of rings) draw();
   }
 
   /**

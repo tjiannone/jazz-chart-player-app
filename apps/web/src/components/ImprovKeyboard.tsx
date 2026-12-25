@@ -43,6 +43,11 @@ interface Props {
   /** Say what the sounding note is against the chord on its key, even where the level leaves that key unlit. */
   labelNow?: boolean;
   /**
+   * `now` are keys shown, not keys sounding (the key to play next, when that is asked for): they
+   * are lit, but stay up. A sounding key is seen to go down.
+   */
+  nowShown?: boolean;
+  /**
    * A key goes down. Where this answers with a tone, the key under the finger is lit in it (the
    * whole key, as a sounding key is), and the colour fades away when the finger leaves.
    */
@@ -56,7 +61,7 @@ const BLACK = new Set([1, 3, 6, 8, 10]);
  * Touch keyboard that re-colours itself for the chord being played.
  * Supports multi-touch and sliding a finger across keys (glissando).
  */
-export const ImprovKeyboard = memo(function ImprovKeyboard({ guide, view, low, octaves, high: top, lock, now, labelNow, onNoteOn, onNoteOff }: Props) {
+export const ImprovKeyboard = memo(function ImprovKeyboard({ guide, view, low, octaves, high: top, lock, now, labelNow, nowShown, onNoteOn, onNoteOff }: Props) {
   const sounding = (midi: number) => !!now && now.includes(midi);
   const active = useRef(new Map<number, number>()); // pointerId -> midi
   const lit = useRef(new Map<number, HTMLElement>()); // pointerId -> the key it has lit
@@ -72,11 +77,12 @@ export const ImprovKeyboard = memo(function ImprovKeyboard({ guide, view, low, o
     if (key === null || midi === null || !playable(midi)) return;
     active.current.set(pointerId, midi);
     const tone = onNoteOn(midi);
-    if (!tone) return;
-    // (Set on the element itself, and as attributes React does not manage: at once, and kept through a redraw.)
-    key.dataset.tone = tone;
+    // The key goes down under the finger. (Set on the element itself, and as attributes React does not manage: at once, and kept through a redraw.)
     key.dataset.down = "1";
     lit.current.set(pointerId, key);
+    // Where the keyboard answers what was played, the key is lit in that tone; otherwise any tone it had is gone.
+    if (tone) key.dataset.tone = tone;
+    else delete key.dataset.tone;
   };
   const end = (pointerId: number) => {
     const midi = active.current.get(pointerId);
@@ -135,7 +141,7 @@ export const ImprovKeyboard = memo(function ImprovKeyboard({ guide, view, low, o
   const whiteWidth = 100 / whites.length;
 
   return (
-    <div className={labelNow ? "keys labelled" : "keys"} {...handlers}>
+    <div className={`keys${labelNow ? " labelled" : ""}${nowShown ? " now-shown" : ""}`} {...handlers}>
       {whites.map((m) => (
         <Key key={m} midi={m} info={noteInfo(m)} playable={playable(m)} guided={!!guide} melody={sounding(m)} labelNow={labelNow} style={{ width: `${whiteWidth}%` }} />
       ))}

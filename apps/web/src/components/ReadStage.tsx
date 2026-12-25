@@ -376,7 +376,7 @@ export function ReadStage(p: Props) {
           )}
         </div>
         <div className="read-keys">
-          <ImprovKeyboard guide={null} view="keys" low={range.low} high={range.high} octaves={0} lock={false} now={shown} onNoteOn={press} onNoteOff={onNoteOff} />
+          <ImprovKeyboard guide={null} view="keys" low={range.low} high={range.high} octaves={0} lock={false} now={shown} nowShown={!playing} onNoteOn={press} onNoteOff={onNoteOff} />
         </div>
       </div>
     </div>

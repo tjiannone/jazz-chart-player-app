@@ -295,6 +295,50 @@ input[type="range"] { accent-color: var(--accent); }
 /* Locked keys (outside the current level): plain and flat, but still clearly keys. */
 .key.disabled.white { background: #a4a9b4; }
 .key.disabled.black { background: #0c0d11; box-shadow: none; }
+
+/* A key is a thing that goes down. Each has a front edge, as a real key has (a band along its
+   near end, darker on a white key and catching the light on a black one, whatever colour the key
+   is lit), and a key that is played is seen to go down: it drops a little, its front edge all but
+   goes under, and its neighbours, standing higher now, throw their shadow on it. It goes down
+   quickly, as under a finger, and comes back up with a little spring. As it goes down a ring
+   spreads from it and is gone, so that the eye is drawn to it even among keys that are lit.
+   "Played" is a key whose note is sounding (the melody's, the comping's, the bass's) and a key
+   under a finger. */
+.key {
+  --edge: inset 0 -6px 0 -1px #3c425033;
+  --ring: #e8590c;
+  box-shadow: var(--edge);
+  transition: transform 0.2s cubic-bezier(0.3, 1.6, 0.5, 1), box-shadow 0.2s ease-out;
+}
+.key.black { --edge: inset 0 -7px 0 -1px #ffffff24; box-shadow: var(--edge), 0 2px 3px #0009; }
+.key.disabled.black { box-shadow: var(--edge); }
+.key.melody-now, .key[data-down] {
+  transform: translateY(2px);
+  box-shadow: inset 0 -2px 0 -1px #3c425033, inset 0 8px 8px -6px #00000080, inset 4px 0 4px -3px #00000066, inset -4px 0 4px -3px #00000066;
+  transition-duration: 0.05s;
+  transition-timing-function: ease-out;
+  animation: key-ring 0.5s ease-out;
+}
+.key.white.melody-now, .key.white[data-down] { z-index: 1; }
+.key.black.melody-now, .key.black[data-down] {
+  transform: translateY(2.5px);
+  box-shadow: inset 0 -3px 0 -1px #ffffff1f, inset 0 7px 7px -5px #000000b3, 0 1px 1px #000c;
+}
+@keyframes key-ring {
+  from { outline: 2px solid var(--ring); outline-offset: -1px; }
+  to { outline: 2px solid transparent; outline-offset: 6px; }
+}
+.key[data-down] { --ring: #4d8ef0; }
+.key[data-down][data-tone="right"] { --ring: #14a068; }
+.key[data-down][data-tone="wrong"] { --ring: #e03434; }
+/* A key lit only to show which one to play (sight-reading, at your own pace) is not being played: it stays up. */
+.keys.now-shown .key.melody-now:not([data-down]) { transform: none; box-shadow: var(--edge); animation: none; }
+.keys.now-shown .key.black.melody-now:not([data-down]) { box-shadow: var(--edge), 0 2px 3px #0009; }
+.pad { transition: transform 0.2s cubic-bezier(0.3, 1.6, 0.5, 1); }
+.pad.melody-now, .pad[data-down] { transform: scale(0.95); transition-duration: 0.05s; animation: key-ring 0.5s ease-out; --ring: #e8590c; }
+@media (prefers-reduced-motion: reduce) {
+  .key.melody-now, .key[data-down], .pad.melody-now, .pad[data-down] { animation: none; }
+}
 .key-degree { font-size: 0.7rem; font-weight: 700; }
 .key-c { position: absolute; bottom: 22px; font-size: 0.55rem; color: #4a505c; }
 .key.lit.role-root { background: var(--root); color: #1b1b1b; }
@@ -442,7 +486,7 @@ input[type="range"] { accent-color: var(--accent); }
    way, in green for the right note and red for a wrong one, fading when the finger leaves. The
    tone stays on the key after the finger has gone, for the colour to fade in; a key that is then
    lit as a sounding one is in the sounding colour again. */
-.key[data-down]::after { opacity: 1; transition-duration: 0.03s; }
+.key[data-down][data-tone]::after { opacity: 1; transition-duration: 0.03s; }
 .key[data-tone="right"]::after { background: linear-gradient(to bottom, #14a06899, #14a068c4); }
 .key.black[data-tone="right"]::after { background: linear-gradient(to bottom, #14a068b3, #14a068d9); }
 .key[data-tone="wrong"]::after { background: linear-gradient(to bottom, #e0343499, #e03434c4); }
