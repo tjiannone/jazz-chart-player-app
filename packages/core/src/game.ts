@@ -88,6 +88,202 @@ export function gameNotes(chart: Chart, arrangement: Arrangement, tempo: number,
   return out;
 }
 
+// --- The melody as it is written ---------------------------------------------
+
+export type NoteValue = "w" | "h" | "q" | "8" | "16";
+
+/** One sign of the melody as it is written: a note (or one piece of a note too long for a single sign), or a rest. */
+export interface WrittenSign {
+  /** When it stands, in seconds from the top of the chorus, as it is played. */
+  time: number;
+  value: NoteValue;
+  dotted: boolean;
+  rest: boolean;
+  /** A note's place on the staff (steps above the bottom line); a rest has none. */
+  step: number;
+  /** The note of the game it belongs to (-1 for a rest), and whether it is that note's first sign: the one that is played. The signs after it are tied to it, and held. */
+  note: number;
+  first: boolean;
+  /** The sign before it is tied into it. */
+  tied: boolean;
+  /** 1: stem up; -1: stem down; 0: none (a whole note, a rest). */
+  stem: 1 | -1 | 0;
+  /** The beam it is under (an index into `beams`), or -1: an eighth or a sixteenth with none has a flag. */
+  beam: number;
+  /** The triplet it is one of (an index into `triplets`), or -1. */
+  triplet: number;
+  /** A rest that fills its bar is written in the middle of it: when the bar begins and ends. */
+  bar?: [from: number, to: number];
+}
+
+export interface WrittenLine {
+  signs: WrittenSign[];
+  /** Each beam: the signs under it, in order. */
+  beams: number[][];
+  /** Each triplet: its signs, in order. */
+  triplets: number[][];
+}
+
+const VALUES: [beats: number, value: NoteValue, dotted: boolean][] = [
+  [4, "w", false],
+  [3, "h", true],
+  [2, "h", false],
+  [1.5, "q", true],
+  [1, "q", false],
+  [0.75, "8", true],
+  [0.5, "8", false],
+  [0.25, "16", false],
+];
+
+/** A length as the signs it takes to write it, tied together: 2.5 beats is a half note and an eighth. */
+export function writtenValues(beats: number): { value: NoteValue; dotted: boolean; beats: number }[] {
+  const out: { value: NoteValue; dotted: boolean; beats: number }[] = [];
+  let left = beats;
+  for (const [b, value, dotted] of VALUES) {
+    while (left >= b - 1e-6) {
+      out.push({ value, dotted, beats: b });
+      left -= b;
+    }
+  }
+  if (left > 0.1 || out.length === 0) out.push({ value: "16", dotted: false, beats: Math.max(left, 0.25) });
+  return out;
+}
+
+const onTripletGrid = (beats: number) => Math.abs(beats * 12 - Math.round(beats * 12)) < 1e-6;
+const isTripletValue = (beats: number) => Math.abs(beats * 4 - Math.round(beats * 4)) > 1e-6 && onTripletGrid(beats);
+
+/** The triplets of a bar: runs of notes on the triplet grid that together fill half a beat, one, two or four. For each note, its group, or -1. */
+function tripletGroups(line: { beats: number }[]): number[] {
+  const group = line.map(() => -1);
+  let g = 0;
+  for (let i = 0; i < line.length; i++) {
+    if (!isTripletValue(line[i]!.beats)) continue;
+    let sum = 0;
+    let end = -1;
+    for (let j = i; j < line.length && onTripletGrid(line[j]!.beats) && sum < 4 + 1e-6; j++) {
+      sum += line[j]!.beats;
+      if ([0.5, 1, 2, 4].some((span) => Math.abs(sum - span) < 1e-6)) {
+        end = j + 1;
+        break;
+      }
+    }
+    if (end < 0) continue; // an incomplete triplet: written as near as can be
+    for (let k = i; k < end; k++) group[k] = g;
+    g++;
+    i = end - 1;
+  }
+  return group;
+}
+
+/**
+ * The melody as it is written, sign by sign, for the game to draw as notation: note values with
+ * their dots, a note too long for one sign as several tied together, rests, stems, beams (within
+ * the beat, never across a rest, as on the app's own sheet) and triplets. Each sign stands where
+ * it is played: an off-beat eighth where the band's swing puts it.
+ */
+export function writtenLine(chart: Chart, arrangement: Arrangement, notes: GameNote[], tempo: number): WrittenLine {
+  const { bars, timing } = barTimeline(chart);
+  const seconds = 60 / tempo;
+  const pickup = arrangement.pickupBeats;
+  const played = (beat: number) => {
+    const inForm = beat - pickup;
+    const whole = Math.floor(inForm + 1e-9);
+    return (Math.abs(inForm - whole - 0.5) < 1e-6 ? whole + arrangement.swing + pickup : beat) * seconds;
+  };
+  /** Which note of the game a note of the chart belongs to, and whether it is the first of it. */
+  const owner = new Map<string, { note: number; first: boolean }>();
+  notes.forEach((n) => n.ids.forEach((id, k) => owner.set(id, { note: n.index, first: k === 0 })));
+
+  const signs: WrittenSign[] = [];
+  const beams: number[][] = [];
+  const triplets: number[][] = [];
+  bars.forEach((bar, barIndex) => {
+    const at = timing[barIndex]!;
+    const line = bar.melody ?? [];
+    if (!line.some((n) => n.pitch)) {
+      // Nothing to play in this bar: a whole rest, in the middle of it. (A silent pickup is not written.)
+      if (!at.pickup) {
+        signs.push({ time: at.startBeat * seconds, value: "w", dotted: false, rest: true, step: 4, note: -1, first: false, tied: false, stem: 0, beam: -1, triplet: -1, bar: [at.startBeat * seconds, (at.startBeat + at.beats) * seconds] });
+      }
+      return;
+    }
+    const groups = tripletGroups(line);
+    const firstTriplet = triplets.length;
+    /** The signs of this bar, each with the beat of the bar it starts on. */
+    const here: { index: number; beat: number }[] = [];
+    let pos = 0;
+    line.forEach((n, i) => {
+      const spelled = n.pitch ? parsePitch(n.pitch) : null;
+      const own = spelled ? owner.get(`${barIndex}-${i}`) : undefined;
+      const inTriplet = groups[i]! >= 0;
+      // (A triplet's note is written as the note it is three-for-two of.)
+      const drawn = inTriplet ? [{ ...writtenValues(n.beats * 1.5)[0]!, beats: n.beats }] : writtenValues(n.beats);
+      let piecePos = pos;
+      drawn.forEach((piece, k) => {
+        const first = !!own?.first && k === 0;
+        const index = signs.length;
+        signs.push({
+          // The sign that is played stands exactly where the game's note does.
+          time: first ? notes[own!.note]!.time : played(at.startBeat + piecePos),
+          value: piece.value,
+          dotted: piece.dotted,
+          rest: !spelled,
+          step: spelled ? (spelled.octave - 4) * 7 + LETTERS.indexOf(spelled.letter) - 2 : 4,
+          note: own ? own.note : -1,
+          first,
+          tied: !!own && !first,
+          stem: 0,
+          beam: -1,
+          triplet: inTriplet ? firstTriplet + groups[i]! : -1,
+        });
+        if (inTriplet) (triplets[firstTriplet + groups[i]!] ??= []).push(index);
+        here.push({ index, beat: piecePos });
+        piecePos += piece.beats;
+      });
+      pos += n.beats;
+    });
+
+    // Beams: within the beat, and never across a rest; a triplet's notes under one of their own.
+    const short = (sign: WrittenSign) => !sign.rest && (sign.value === "8" || sign.value === "16");
+    let run: number[] = [];
+    let runBeat = -1;
+    const close = () => {
+      if (run.length > 1) {
+        for (const index of run) signs[index]!.beam = beams.length;
+        beams.push(run);
+      }
+      run = [];
+    };
+    for (const { index, beat } of here) {
+      const sign = signs[index]!;
+      const beamable = short(sign) && sign.triplet < 0;
+      const inBeat = Math.floor(beat + 1e-6);
+      if (!beamable || inBeat !== runBeat) close();
+      if (beamable) run.push(index);
+      runBeat = beamable ? inBeat : -1;
+    }
+    close();
+    for (let t = firstTriplet; t < triplets.length; t++) {
+      // (Only what is next to each other: a rest in the middle of a triplet breaks its beam.)
+      for (const index of triplets[t] ?? []) {
+        if (short(signs[index]!)) run.push(index);
+        else close();
+      }
+      close();
+    }
+  });
+
+  // Stems: up for a note below the middle line, down for one on it or above; under a beam, all
+  // the way the note furthest from the middle line would have it.
+  for (const sign of signs) if (!sign.rest && sign.value !== "w") sign.stem = sign.step < 4 ? 1 : -1;
+  for (const beam of beams) {
+    let furthest = beam[0]!;
+    for (const index of beam) if (Math.abs(signs[index]!.step - 4) > Math.abs(signs[furthest]!.step - 4)) furthest = index;
+    for (const index of beam) signs[index]!.stem = signs[furthest]!.step < 4 ? 1 : -1;
+  }
+  return { signs, beams, triplets };
+}
+
 /** The lanes to show: the staff itself, and as far beyond it as the tune goes, with a lane to spare. */
 export function laneRange(notes: GameNote[]): { low: number; high: number } {
   let low = -1;

@@ -177,6 +177,8 @@ export interface Arrangement {
   beatsPerBar: number;
   /** Beats of pickup at the start of `events` (0 if none). The loop restarts after it. */
   pickupBeats: number;
+  /** Where the off-beat eighth falls within its beat, as the band plays it: 0.5 straight, 0.667 triplet swing. */
+  swing: number;
 }
 
 /**
@@ -279,7 +281,7 @@ export function arrange(chart: Chart, options: ArrangeOptions): Arrangement {
     }
   }
 
-  return { events, countIn, countInBeats: countInBars * beatsPerBar, timing, totalBeats, beatsPerBar, pickupBeats };
+  return { events, countIn, countInBeats: countInBars * beatsPerBar, timing, totalBeats, beatsPerBar, pickupBeats, swing };
 }
 
 // ---------------------------------------------------------------------------

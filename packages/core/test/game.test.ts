@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { arrange, gameNotes, GameRun, HOLD_FROM, judge, keySignatureSteps, laneRange, parseChartText, parseKey, WINDOWS, type GameNote } from "../src";
+import { arrange, gameNotes, GameRun, HOLD_FROM, judge, keySignatureSteps, laneRange, parseChartText, parseKey, WINDOWS, writtenLine, writtenValues, type GameNote } from "../src";
 
 const TUNE = `title: Game test
 key: F
@@ -188,5 +188,84 @@ describe("a play-through", () => {
     expect(r.accuracy).toBeCloseTo((0.75 + 0 + 0.5 + 0.5) / 4, 5);
     expect(r.fullCombo).toBe(false);
     expect(r.rank).toBe("D");
+  });
+});
+
+describe("the melody as it is written", () => {
+  const written = (text: string, tempo = 120, feel: "even8" | "swing" = "even8") => {
+    const { chart } = parseChartText(text);
+    const key = parseKey(chart.key);
+    const arrangement = arrange(chart, { feel, countInBars: 1, seed: 1, key });
+    const notes = gameNotes(chart, arrangement, tempo, key);
+    return { ...writtenLine(chart, arrangement, notes, tempo), notes, arrangement };
+  };
+
+  it("writes a length as the signs it takes, longest first", () => {
+    expect(writtenValues(2.5).map((v) => `${v.value}${v.dotted ? "." : ""}`)).toEqual(["h", "8"]);
+    expect(writtenValues(3).map((v) => `${v.value}${v.dotted ? "." : ""}`)).toEqual(["h."]);
+    expect(writtenValues(1.75).map((v) => `${v.value}${v.dotted ? "." : ""}`)).toEqual(["q.", "16"]);
+    expect(writtenValues(4).map((v) => v.value)).toEqual(["w"]);
+  });
+
+  it("gives every note its value and its stem: up below the middle line, down on it and above, none on a whole note", () => {
+    const { signs } = written(TUNE);
+    expect(signs.map((s) => (s.rest ? "r" : "") + s.value)).toEqual(["q", "q", "q", "q", "h", "q", "q", "w", "h", "rh"]);
+    // F4 and A4 are below the middle line; C5 above it, Bb4 on it; the whole note has no stem, nor has a rest.
+    expect(signs.map((s) => s.stem)).toEqual([1, 1, -1, -1, -1, -1, -1, 0, 1, 0]);
+    expect(signs.slice(0, 4).map((s) => s.step)).toEqual([1, 3, 5, 4]);
+  });
+
+  it("ties the signs of one sounding note together: only the first of them is played", () => {
+    const { signs, notes } = written(TUNE);
+    const whole = signs[7]!;
+    const half = signs[8]!;
+    expect(whole).toMatchObject({ first: true, tied: false, note: notes.length - 1 });
+    expect(half).toMatchObject({ first: false, tied: true, note: notes.length - 1 });
+    expect(whole.time).toBe(notes[notes.length - 1]!.time);
+    // The half note stands at the start of its bar: bar 4, twelve beats in, six seconds at 120.
+    expect(half.time).toBeCloseTo(6, 5);
+    // A note too long for one sign: a half note and an eighth, tied.
+    const long = written("| C |\nm| C5:2.5 D5:0.5 E5 |").signs;
+    expect(long.map((s) => s.value)).toEqual(["h", "8", "8", "q"]);
+    expect(long.map((s) => s.tied)).toEqual([false, true, false, false]);
+    expect(long[1]!.time).toBeCloseTo(1, 5);
+  });
+
+  it("beams eighths and sixteenths within the beat, and never across a rest", () => {
+    const { signs, beams } = written("| C |\nm| C5:0.5 D5:0.5 E5:0.5 r:0.5 G4:0.5 A4:0.5 B4:0.25 C5:0.25 D5:0.5 |");
+    expect(beams).toEqual([[0, 1], [4, 5], [6, 7, 8]]);
+    // The eighth before the rest stands alone: it keeps its flag.
+    expect(signs[2]!.beam).toBe(-1);
+    expect(signs[3]).toMatchObject({ rest: true, value: "8", stem: 0 });
+    // Under a beam the stems go one way: up for G4 and A4, down for B4 C5 D5 (D5 is furthest from the middle line).
+    expect([4, 5].map((i) => signs[i]!.stem)).toEqual([1, 1]);
+    expect([6, 7, 8].map((i) => signs[i]!.stem)).toEqual([-1, -1, -1]);
+    expect([6, 7, 8].map((i) => signs[i]!.value)).toEqual(["16", "16", "8"]);
+  });
+
+  it("writes a triplet as three eighths under one beam, marked as a triplet", () => {
+    const { signs, beams, triplets } = written("| C |\nm| C5:1/3 D5:1/3 E5:1/3 G4:2 r |");
+    expect(triplets).toEqual([[0, 1, 2]]);
+    expect(beams).toEqual([[0, 1, 2]]);
+    expect(signs.slice(0, 3).map((s) => s.value)).toEqual(["8", "8", "8"]);
+    expect(signs.slice(0, 3).map((s) => s.triplet)).toEqual([0, 0, 0]);
+    expect(signs[1]!.time).toBeCloseTo((1 / 3) * 0.5, 5);
+    expect(signs[3]!.triplet).toBe(-1);
+  });
+
+  it("puts a whole rest in the middle of a bar with nothing to play", () => {
+    const { signs } = written("| C | F | G |\nm| C5:4 | | D5:4 |");
+    expect(signs.map((s) => (s.rest ? "r" : "") + s.value)).toEqual(["w", "rw", "w"]);
+    expect(signs[1]!.bar).toEqual([2, 4]);
+    expect(signs[1]!.note).toBe(-1);
+  });
+
+  it("stands a rest and a tied sign on the off-beat where the band's swing puts it", () => {
+    const even = written("| C |\nm| C5:1.5 r:0.5 D5:2 |", 120, "even8");
+    const swung = written("| C |\nm| C5:1.5 r:0.5 D5:2 |", 120, "swing");
+    expect(even.signs[1]).toMatchObject({ rest: true, value: "8" });
+    expect(even.signs[1]!.time).toBeCloseTo(0.75, 5);
+    expect(swung.signs[1]!.time).toBeCloseTo((1 + swung.arrangement.swing) * 0.5, 5);
+    expect(swung.arrangement.swing).toBeGreaterThan(0.55);
   });
 });

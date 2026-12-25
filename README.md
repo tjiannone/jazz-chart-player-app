@@ -6,7 +6,7 @@ A phone-first practice app for jazz lead sheets. Paste a photo of a lead sheet, 
   <img src="docs/practice.png" width="250" alt="Practice: the chord chart with the playing bar lit, and a keyboard coloured for the current chord">
   <img src="docs/spectate.png" width="250" alt="Spectate: the lead sheet in notation with the sounding note lit, degrees under the notes, and the keyboard below">
   <img src="docs/shorts.png" width="250" alt="A frame of a video made for YouTube Shorts: title, the whole sheet, and the keyboard">
-  <img src="docs/game.png" width="250" alt="Game: the treble staff on its side, the melody's notes coming down its lines and spaces toward a gold line, a long note being held, the combo and score above">
+  <img src="docs/game.png" width="250" alt="Game: the page of music given a quarter turn, the melody in real notation (beamed eighths, a half note, a numbered bar line) coming down the staff toward a gold line, a long note being held, the combo and score above">
 </p>
 
 <sub>Practice · Spectate · a frame of a Shorts video · Game</sub>
@@ -20,7 +20,7 @@ A phone-first practice app for jazz lead sheets. Paste a photo of a lead sheet, 
 - **Plays the tune like a player.** Held notes get vibrato late in the note, and the chiptune band's lead is a saxophone built from plain waves and phrased like a bebop horn.
 - **Keeps your tunes and settings**, in the browser and, when run as a claude.ai artifact, with your account.
 - **Makes YouTube Shorts.** A stage laid out clear of YouTube's overlays, and a Save video button that records exactly one chorus so the Short loops in time.
-- **Is a game, too.** Game mode turns the melody of any tune into a rhythm game played on the staff itself: the staff lies on its side, the notes come down its lines and spaces, and your touches play the tune over the band.
+- **Is a game, too.** Game mode turns the melody of any tune into a rhythm game played on the staff itself: the page of music is given a quarter turn, the melody comes down the staff in real notation, and your touches play the tune over the band.
 
 ## In more detail
 
@@ -107,16 +107,27 @@ To record the screen yourself instead, tap Start: the controls disappear, the tu
 
 ### Game
 
-**Game** turns the tune's melody into a rhythm game whose playing field is the treble staff, laid on its side as in a falling-note game: its five lines run down the screen, the bottom line on the left, so that every line and space is a lane, low notes on the left and high on the right as on a keyboard. The notes of the melody come down their lanes from the top, each a notehead on its own line or space (open for a half note or longer, with ledger lines outside the staff and a sign where the bar needs one), with bar lines across the staff and the chord symbols coming down a rail at the left. Near the bottom is a gold line; below it a pad to rest the fingers on, with the clef on its side (its curl on the G line) and the key signature, each sign in its lane. Touch a note's lane as the note reaches the gold line, and it sounds, in the melody's own voice, over the band, which leaves the melody out. So playing the game well is playing the tune, and a missed note is a gap in it.
+**Game** turns the tune's melody into a rhythm game whose playing field is the treble staff. The field is the page of music given a quarter turn, as in a falling-note game: the staff's five lines run down the screen, its top line on the left, and the music reads from the bottom up, so that it comes down the screen toward a gold line near the bottom. Every line and space of the staff is a lane. Touch a note's lane as its head reaches the gold line, and it sounds, in the melody's own voice, over the band, which leaves the melody out. So playing the game well is playing the tune, and a missed note is a gap in it.
 
-- **Long notes** (green, with a tail above them) are held: keep the finger there until the tail has gone by. Letting go just before the end is fine; letting go early counts as dropped.
+The melody is drawn as it is written, turned with the page, at the size of the staff (a notehead fills the space between two lines):
+
+- **Note values:** solid and open heads, the whole note, stems (up below the middle line, down on it and above), a flag on a lone eighth or sixteenth, and beams where the app's own sheet has them: within the beat and never across a rest, a second beam for sixteenths, a "3" over a triplet.
+- **Dots, ties and rests:** a note too long for one sign is written as several tied together (only the first is played; the rest are held), and the rests are there, a whole rest in the middle of a bar with nothing to play.
+- **Signs and ledger lines:** a sharp, flat or natural in front of a note where the key and the bar so far do not already say it; ledger lines outside the staff.
+- **Measures:** a bar line across the staff before the first note of each, with its number by the top of the staff, and a double bar where the tune ends.
+- **Where the page begins,** below the gold line: the clef, its curl on the G line, and the key signature, each sign on its own line or space. That is also the pad the fingers rest on, with a key for each lane.
+- **Chord symbols** come down a rail at the left (above the staff, as on the page), upright, each on a tick where it begins; the one sounding stays at the foot of the rail.
+
+Each sign stands where it is played, so the off-beat eighths of a swing tune are nearer the beat that follows them than the one before. Where notes are close together along the way (a low note speed, a phone on its side), the signs are drawn narrower, so that they never run into each other.
+
+- **Long notes** (green, with a band along their lane) are held: keep the finger there until the band has gone by. Letting go just before the end is fine; letting go early counts as dropped.
 - **Sliding** works: a finger already down that moves into the next note's lane as it arrives plays it, so a legato line can be played without lifting.
 - **Judging** is by how close to the note's time the touch falls: Perfect within 50 ms, Great within 100, Good within 160; a note that goes by untouched is a Miss. Each hit scores more the longer the run of hits it is part of, and a long note held to its end adds to it. At the end: a rank (S to D), the accuracy, the longest run, and the best score for the tune, which is kept.
 - **Level.** *Easy* also takes a touch in the lane next to the note's own; *Normal* takes only its own.
 - **Note speed** (1 to 9) sets how far apart the notes are. They are spaced by the beat, as on a page: from eight beats between the top of the screen and the line down to fewer than two, three and a half as it comes. So notes are as far apart in a fast tune as in a slow one, a faster tempo brings them down faster, and two eighth notes in a row never touch. **Tempo** is the tune's.
 - **Timing.** A phone hears a touch a little late, and wireless headphones play the band later still. The **Tap test** plays ten clicks to tap along to and sets the timing from how late the taps arrive; it can also be set by hand. The notes are drawn by the same clock, so a note is on the line at the moment a touch on it is perfect.
 
-The tune is played once, after a count-in, with a pickup where it has one. The rules (what a touch hits, holds, slides, scoring) are plain code in `packages/core/src/game.ts`, with unit tests; the playing field is a canvas (`components/GameStage.tsx`) drawn every frame from the audio clock.
+The tune is played once, after a count-in, with a pickup where it has one. The rules (what a touch hits, holds, slides, scoring) and the melody as written (values, ties, rests, stems, beams, triplets) are plain code in `packages/core/src/game.ts`, with unit tests; the playing field is a canvas (`components/GameStage.tsx`) drawn every frame from the audio clock, with the signs of the notation font the sheet uses.
 
 ## Layout
 
@@ -136,7 +147,8 @@ packages/core   Pure TypeScript music engine (no DOM, fully unit-tested)
   leadSheet.ts    Fallback reader: instructions + clean-up for whole-page reading; joining pages
   systemRead.ts   Line-by-line reader: pairs Claude's reading with measured noteheads
   edit.ts         Corrections to one melody note (step, semitone, length, rest, add, delete)
-  game.ts         The melody as a game on the staff: notes and lanes, what a touch hits, judging, scoring
+  game.ts         The melody as a game on the staff: notes and lanes, what a touch hits, judging, scoring;
+                  and the melody as it is written, sign by sign, for the game to draw
 apps/web        React + Vite PWA, Tone.js audio
   audio/engine.ts   Schedules arrangements, loops choruses, hosts the lead synth
   audio/kits.ts     The backing band for each vibe (default, chiptune, lo-fi)
