@@ -6,13 +6,14 @@ import { noteNameToPc } from "./notes";
 import type { Bar, MelodyNote, Section } from "./types";
 
 /**
- * Reading a lead sheet line by line from colour-coded close-ups.
+ * From a reading of a lead sheet to a chart.
  *
- * The app finds each staff on the page, enlarges it and tints the five staff
- * lines (red, orange, green, blue, purple from the bottom). The model then only
- * reports what it sees ("on blue", "green-blue", a flat sign, 1.5 beats) and this
- * module does the music theory: positions to pitches, key signature, accidentals
- * that last for the bar, ties, chords carried over empty bars, pickups, repeats.
+ * The web app's reader (apps/web/src/lib/reader) reports each line of music as it stands on the
+ * page: per bar, the chord symbols, and every note as a position on the staff ("on blue",
+ * "green-blue": the five lines are named by colour from the bottom, red, orange, green, blue,
+ * purple), an accidental sign, a length in beats. This module does the music theory: positions
+ * to pitches, key signature, accidentals that last for the bar, ties, chords carried over empty
+ * bars, pickups, repeats.
  */
 
 /** A notehead the app measured on the page (see the web app's lib/noteheads.ts). */
@@ -59,6 +60,13 @@ const POSITIONS = [
   ["ledger above 2", 12], // C6
   ["above ledger 2", 13], // D6
 ] as const;
+
+/** How a staff position is written in a reply ("on blue", "ledger below 1"): the nearest one there is a name for. */
+export function positionName(step: number): string {
+  const first = POSITIONS[0]![1];
+  const last = POSITIONS[POSITIONS.length - 1]![1];
+  return POSITIONS[Math.max(first, Math.min(last, Math.round(step))) - first]![0];
+}
 
 const LETTERS = ["C", "D", "E", "F", "G", "A", "B"];
 /** The bottom line of a bass staff is G2: this many steps below the bottom line of a treble staff, E4. */
@@ -120,72 +128,6 @@ export function keyNameFor(sig: KeySignature, finalChord: string | undefined): s
   return major;
 }
 
-/** The prompt for one request. `lineCount` close-ups follow, optionally after a header image. */
-export function systemReadPrompt(
-  lineCount: number,
-  opts: { hasHeader: boolean; firstLine: number; /** Which page of how many, for a tune on several pages. */ page?: { number: number; of: number } },
-): string {
-  const several = opts.page && opts.page.of > 1 ? opts.page : null;
-  const lines = `lines ${opts.firstLine} to ${opts.firstLine + lineCount - 1}`;
-  const where = several ? ` (${lineCount === 1 ? `line ${opts.firstLine}` : lines} of page ${several.number} of ${several.of})` : opts.firstLine > 1 ? ` (${lines} of the page)` : "";
-  const continues =
-    several && several.number > 1
-      ? " This page carries on a tune that began on an earlier page: its first bar is an ordinary full bar, not a pickup, and the time signature is not written again."
-      : "";
-  return `You are transcribing a jazz lead sheet, one line of music at a time.
-
-${opts.hasHeader ? "The first image is the top of the page (title, composer): take the title and composer from it; it has no music to transcribe. " : ""}The ${opts.hasHeader ? "other " : ""}${lineCount} image${lineCount === 1 ? " is" : "s are"} close-up${lineCount === 1 ? "" : "s"} of ${lineCount === 1 ? "one line" : "consecutive lines"} of the sheet, in reading order${where}.${continues} A long line has been cut in two at a bar line and the halves stacked: read the TOP half first, then the BOTTOM half, which continues it. Chord symbols belong to the staff BELOW them. Writing cut off at the very top or bottom edge of a picture belongs to a neighbouring line: ignore it.
-
-The five staff lines have been coloured, from the bottom: RED, ORANGE, GREEN, BLUE, PURPLE (top).
-
-For every bar, in order, report:
-
-1. "chords": the chord symbols written above that bar, in order, each with the beats it lasts (one chord: the whole bar; two chords in 4/4: usually 2 and 2). Leave it empty if nothing is written above the bar. Copy each symbol carefully, character by character (root, accidental, quality, every alteration); a minus sign means minor (C-7), a triangle means maj7, a circle with a slash means m7b5. Do not guess from what progression would be usual.
-
-2. "notes": every note and rest in the bar, left to right. For each one:
-   - "pos": where the notehead is, judged from the coloured lines. Use exactly one of these:
-       a line runs through the middle of the notehead: "on red", "on orange", "on green", "on blue", "on purple"
-       the notehead sits in a space between two lines: "red-orange", "orange-green", "green-blue", "blue-purple"
-       just above the staff, touching the purple line from above: "above purple"
-       on the first short ledger line above the staff: "ledger above 1"; sitting above that ledger line: "above ledger 1"; on a second ledger line: "ledger above 2"
-       just below the staff, hanging under the red line: "below red"
-       on the first short ledger line below the staff: "ledger below 1"; hanging under it: "below ledger 1"; second ledger line: "ledger below 2"
-       a rest: "rest"
-     Look at the notehead only (the oval), not the stem. Give your best reading; the exact height of every notehead is also measured separately, so do not list doubts about positions under "uncertain".
-   - "acc": an accidental sign drawn immediately to the left of this notehead: "flat", "sharp", "natural", or "none". These signs are small and easy to miss: before listing a bar's notes, scan the bar for every flat, sharp and natural sign and put how many you found in "acc_count"; each one belongs to the note just to its right. Report only signs written next to notes; do NOT apply the key signature yourself.
-   - "beats": its length in beats: whole 4, dotted half 3, half 2, dotted quarter 1.5, quarter 1, eighth 0.5, sixteenth 0.25. Notes under a bracket or beam marked "3" are triplets: 0.333 each for eighth-note triplets, 0.667 each for quarter-note triplets.
-   - "tie": true if a tie (a curved line) starts at this note and joins it to the next note at the same position, including across a bar line or onto the next line.
-   The lengths in a bar add up to the time signature (4 beats in 4/4), except a pickup bar at the very start of the tune, which is shorter.
-
-3. "bar_end": the bar line that ends the bar: "single", "double", "repeat_end" (two dots before a thick line), or "final".
-4. "repeat_start": true if the bar begins with a repeat-start sign (thick line followed by two dots).
-5. "ending": 1 or 2 if the bar is under a numbered ending bracket, otherwise null.
-6. "section": a rehearsal letter or name boxed above this bar (A, B, C, Bridge...), otherwise null.
-7. "bass_cue": words written at this bar that tell the bass what to do. "simile" if they say the bass carries on as it has been written (for example "bass continues simile", "bass sim.", "cont. bass figure", "bass ostinato continues"); "walk" if they say the bass walks or plays freely from here; otherwise null.
-
-For every line, also report "clef": "treble" for an ordinary line of melody, or "bass" if the line begins with a bass clef (the sign like a backwards C with two dots after it). A line in bass clef is a bass part written under the melody line directly above it, and has the same bars as that line. Read its notes in exactly the same way, from the coloured lines; do not work out their names. Chord symbols are not normally written over it: leave "chords" empty there unless they are.
-
-Also report, when visible (usually only at the start of the first line): "key_signature" (the flats or sharps drawn right after the clef) and "time_signature".
-
-Reply with only a JSON object:
-{
-  "title": string | null,
-  "composer": string | null,
-  "key_signature": { "type": "flats" | "sharps" | "none", "count": number } | null,
-  "time_signature": { "beats": number, "unit": number } | null,
-  "lines": [   // one entry per close-up, in order
-    { "clef": "treble" | "bass",
-      "bars": [ { "repeat_start": boolean, "ending": number | null, "section": string | null,
-                  "chords": [ { "symbol": string, "beats": number } ],
-                  "bass_cue": "simile" | "walk" | null,
-                  "acc_count": number,
-                  "notes": [ { "pos": string, "acc": string, "beats": number, "tie": boolean } ],
-                  "bar_end": string } ] }
-  ],
-  "uncertain": string[]   // short notes about a chord symbol, rhythm or accidental you could not read confidently, naming the ${several ? "page, " : ""}line and bar
-}`;
-}
-
 const str = (v: unknown): string | undefined => (typeof v === "string" && v.trim() ? v.trim() : undefined);
 
 /**
@@ -239,6 +181,8 @@ export interface BuildOptions {
   linesPerReply?: number[];
   /** For a tune on several pages: how many lines each page has, so that messages can say "Page 2, line 3". */
   linesPerPage?: number[];
+  /** The measured lines hold only the notes of the music: what stands before it (clef, signatures) has been taken out already. */
+  prefixDone?: boolean;
 }
 
 /** How a line is named in messages: by its number, and by its page where there are several. */
@@ -462,7 +406,7 @@ export function buildChartFromLines(replies: unknown[], options: BuildOptions = 
     // A bass clef does not reach outside the staff as a treble clef does, so it is not seen by measuring;
     // but a line read as a bass part always starts with one, and with the time signature if its melody line does.
     const first = line === 0 || (low && melodyLineOf(line) === 0);
-    const prefix = m.hasClef || low ? 4 + Math.min(7, sigRead?.count ?? 0) + (first && timeRead ? 2.6 : 0) + 0.8 : 0;
+    const prefix = options.prefixDone ? 0 : m.hasClef || low ? 4 + Math.min(7, sigRead?.count ?? 0) + (first && timeRead ? 2.6 : 0) + 0.8 : 0;
     const heads = m.notes.filter((n) => n.x >= prefix);
     const barLines = m.barLines.filter((x) => x >= prefix);
     const pitched = (b: RawBar) => b.notes.filter((n) => n.pos === "note");

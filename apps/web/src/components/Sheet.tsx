@@ -3,6 +3,7 @@ import {
   Accidental,
   Beam,
   Dot,
+  Flow,
   Formatter,
   Renderer,
   Stave,
@@ -399,6 +400,9 @@ export const Sheet = memo(function Sheet({ chart, contextFor, showDegrees, layou
     if (stage && stageHeight < 60) return; // not measured yet
     /** Drawn at a width of its own choosing, then scaled to the space. */
     const page = layout === "page" || stage;
+    // For the reader's test bench only: sheets drawn in other hands (a hand-written music font, other chord lettering).
+    const testStyle = (window as unknown as { __sheetStyle?: { musicFont?: string; chordFont?: string; chordSize?: number; chordText?: (symbol: string) => string } }).__sheetStyle;
+    Flow.setMusicFont(...(testStyle?.musicFont ? [testStyle.musicFont, "Bravura"] : ["Bravura", "Gonville", "Custom"]));
     const { bars, timing } = barTimeline(chart);
     const perRow = stage ? barsPerRow : layout === "page" ? 4 : box.width - 8 < 560 ? 2 : 4;
     const beatsPerBar = chart.timeSignature.beats;
@@ -713,7 +717,9 @@ export const Sheet = memo(function Sheet({ chart, contextFor, showDegrees, layou
             t.style.fontStyle = face.italic ? "italic" : "normal";
             t.style.fontSize = `${Math.round(CHORD_SIZE * face.size * 10) / 10}px`;
           }
-          t.textContent = prettySymbol(c.symbol);
+          t.textContent = testStyle?.chordText ? testStyle.chordText(c.symbol) : prettySymbol(c.symbol);
+          if (testStyle?.chordFont) t.style.fontFamily = testStyle.chordFont;
+          if (testStyle?.chordSize) t.style.fontSize = `${CHORD_SIZE * testStyle.chordSize}px`;
           svg.appendChild(t);
           const measured = t.getComputedTextLength?.() ?? 0;
           labels.push({ el: t, x: cx, width: measured > 0 ? measured : t.textContent.length * 8.5 });

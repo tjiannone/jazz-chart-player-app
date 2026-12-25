@@ -28,11 +28,10 @@ function serviceWorker(): Plugin {
 
 export default defineConfig({
   plugins: [react(), serviceWorker()],
-  // Relative asset paths so the build also works when hosted under a sub-path (a claude.ai artifact, GitHub Pages).
+  // Relative asset paths so the build also works when hosted under a sub-path (GitHub Pages, say).
   base: "./",
   server: {
     // Lets you open the dev server from your phone on the same Wi-Fi.
     host: true,
-    proxy: { "/api": "http://localhost:8787" },
   },
 });

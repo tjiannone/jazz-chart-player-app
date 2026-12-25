@@ -477,29 +477,8 @@ export function videoFormat(): VideoFormat | null {
   return can("video/mp4") ? { mime: "video/mp4", extension: "mp4" } : null;
 }
 
-interface DownloadsCapability {
-  save(request: { filename: string; data: Blob }): Promise<{ status: string }>;
-}
-type Runtime = { use(name: "downloads"): Promise<DownloadsCapability | null> };
-
-/** Hand a finished file to the person: the host app's save sheet in an artifact, a plain download elsewhere. */
+/** Hand a finished file to the person: the share sheet on a phone, a plain download elsewhere. */
 export async function saveFile(blob: Blob, filename: string): Promise<{ ok: true } | { ok: false; message: string }> {
-  const runtime = (window as unknown as { claude?: Runtime }).claude;
-  if (runtime?.use) {
-    const downloads = await runtime.use("downloads");
-    if (!downloads) return { ok: false, message: "Saving files isn't available in this view. Open the app in claude.ai and try again." };
-    try {
-      await downloads.save({ filename, data: blob });
-      return { ok: true };
-    } catch (e) {
-      const code = (e as { code?: string } | null)?.code;
-      if (code === "declined") return { ok: false, message: "Not saved. Tap Save again when you're ready." };
-      if (code === "rate_limited") return { ok: false, message: "A save is already waiting for you to confirm it. Try again in a moment." };
-      if (code === "too_large") return { ok: false, message: "The video is too large to save from here." };
-      if (code === "host_unavailable") return { ok: false, message: "This app can't save files. Open the page in a browser or on a computer to save the video." };
-      return { ok: false, message: "The video couldn't be saved from this view." };
-    }
-  }
   // On a phone the share sheet is the way into the photo library ("Save Video"); a download link is not.
   const file = new File([blob], filename, { type: blob.type || "video/mp4" });
   if (window.matchMedia?.("(pointer: coarse)").matches && navigator.canShare?.({ files: [file] })) {

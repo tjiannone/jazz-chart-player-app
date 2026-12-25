@@ -9,9 +9,9 @@
     "apps/*"
   ],
   "scripts": {
-    "dev": "npm run dev --workspace @jcp/server & npm run dev --workspace @jcp/web",
-    "build": "npm run build --workspace @jcp/core && npm run build --workspace @jcp/web && npm run build --workspace @jcp/server",
-    "start": "npm run start --workspace @jcp/server",
+    "dev": "npm run dev --workspace @jcp/web",
+    "build": "npm run build --workspace @jcp/core && npm run build --workspace @jcp/web",
+    "preview": "npm run preview --workspace @jcp/web",
     "test": "npm run test --workspace @jcp/core",
     "typecheck": "npm run typecheck --workspaces --if-present"
   }

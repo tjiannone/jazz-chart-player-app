@@ -135,13 +135,6 @@ input[type="range"] { accent-color: var(--accent); }
 .tap-preview { display: flex; flex-wrap: wrap; gap: 4px; font-family: ui-monospace, monospace; }
 .tap-bar { border-left: 2px solid var(--line); padding: 2px 8px; }
 .tap-tab, .photo-tab { display: flex; flex-direction: column; gap: 10px; }
-/* The app on its own: where the person's own API key for reading sheets goes. */
-.own-key { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius); }
-.own-key.has { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 10px; }
-.own-key .hint { margin: 0; }
-.own-key-row { display: flex; gap: 8px; }
-.own-key-row input { flex: 1 1 0; min-width: 0; }
-.own-key select { max-width: 100%; }
 
 /* --- chart view --- */
 .chart { display: flex; flex-direction: column; gap: 10px; }

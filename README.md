@@ -1,6 +1,8 @@
 # Jazz Chart Player
 
-A phone-first practice app for jazz lead sheets. Paste a photo of a lead sheet, or type the changes, and a rhythm section plays the tune in the feel and tempo you choose. The sheet follows along note by note, and a keyboard shows what every note is against the chord of the moment.
+A phone-first practice app for jazz lead sheets. Load a screenshot of a lead sheet, or type the changes, and a rhythm section plays the tune in the feel and tempo you choose. The sheet follows along note by note, and a keyboard shows what every note is against the chord of the moment.
+
+It is a web app that runs entirely on your device: no account, no server, no AI service. Put on a phone's Home Screen it is an app of its own and works with no connection.
 
 <p>
   <img src="docs/practice.png" width="250" alt="Practice: the chord chart with the playing bar lit, and a keyboard coloured for the current chord">
@@ -12,19 +14,19 @@ A phone-first practice app for jazz lead sheets. Paste a photo of a lead sheet, 
 
 ## What it does
 
-- **Reads lead sheets.** Paste one or more screenshots and get an editable chart with chords and melody. Or type the chords, or tap them in.
+- **Reads lead sheets.** Paste one or more screenshots and get an editable chart with chords and melody, read on the device itself. Or type the chords, or tap them in.
 - **Plays the changes.** Piano, bass and drums in ten feels (swing, bebop, hard bop, Charleston, four to the bar, modal, two feel, ballad, bossa, even 8ths), at any tempo. Each player's style can be set on its own, the piano has five voicing styles with voice leading, and the whole band can turn chiptune or lo-fi.
 - **Shows the harmony as you play.** A touch keyboard recolours with every chord: chord tones, extensions, the fitting scale, or a scale you choose. On the sheet, tonic and dominant chords are set in typefaces of their own.
 - **Follows the melody.** Spectate mode draws the tune as real notation and lights each note as it sounds, with its degree against the chord underneath. Tap a note to correct it.
 - **Plays the tune like a player.** Held notes get vibrato late in the note, and the chiptune band's lead is a saxophone built from plain waves and phrased like a bebop horn.
-- **Keeps your tunes and settings**, in the browser and, when run as a claude.ai artifact, with your account.
+- **Keeps your tunes and settings** on the device.
 - **Makes YouTube Shorts.** A stage laid out clear of YouTube's overlays, and a Save video button that records exactly one chorus so the Short loops in time.
 
 ## In more detail
 
 ### Getting a chart in
 
-Type the chords, tap them in, or paste a screenshot of a lead sheet (Claude reads it; see [How screenshot reading works](#how-screenshot-reading-works)). A tune that runs over several pages is read as one chart: add the pages in order (they can be reordered and removed), or add a page after the first has been read, in which case only the new page is read.
+Type the chords, tap them in, or paste a screenshot of a lead sheet (see [How screenshot reading works](#how-screenshot-reading-works) for what it can and cannot read). A tune that runs over several pages is read as one chart: add the pages in order; they can be reordered and removed, and a page added later is taken in by loading again. What comes out is a first draft, saved in Tunes: any note can be corrected by tapping it in Spectate, and any chord in the text.
 
 ### The band
 
@@ -89,9 +91,9 @@ It can be chosen as the melody sound in any vibe, and as the keyboard's sound, w
 
 ### Tunes and settings
 
-The **Tunes** button lists saved charts. A tune read from a screenshot is saved by itself; any other chart can be saved with one tap, and changes to an open tune (notes, text, tempo, feel) are saved as you make them. Tunes are kept in the browser's storage; when the app runs as a claude.ai artifact they are also kept in the artifact's private per-person storage, so they follow you between devices.
+The **Tunes** button lists saved charts. A tune read from a screenshot is saved by itself; any other chart can be saved with one tap, and changes to an open tune (notes, text, tempo, feel) are saved as you make them.
 
-Your settings are kept the same way (the mix, mutes, vibe, piano style, sounds, keyboard set-up, and which tune is open): in the browser, and with your account where the app runs as an artifact, since a viewer there may keep no storage of its own and the page reloads whenever a new version is put up.
+Tunes and settings (the mix, mutes, vibe, piano style, sounds, keyboard set-up) are kept in the browser's storage on the device, and nowhere else. To move a tune to another device, copy its text from *Edit* and paste it there. Removing the app from a phone's Home Screen can remove what it kept.
 
 When the page is closed, or on a phone put out of sight, the music stops and the output is shut within a few thousandths of a second, so nothing is left sounding as the page goes.
 
@@ -118,8 +120,8 @@ packages/core   Pure TypeScript music engine (no DOM, fully unit-tested)
   vibrato.ts      When a held note gets vibrato, and how much
   hornPhrasing.ts How a bebop horn plays a line: tongue, slur, accent, ghost, bend
   key.ts          Keys: parsing, key signatures, in-key scale choice
-  leadSheet.ts    Fallback reader: instructions + clean-up for whole-page reading; joining pages
-  systemRead.ts   Line-by-line reader: pairs Claude's reading with measured noteheads
+  leadSheet.ts    What a reading of a sheet comes to; tidying the ways chords are spelled
+  systemRead.ts   From a page as read (positions, signs, lengths, chord symbols) to a chart
   edit.ts         Corrections to one melody note (step, semitone, length, rest, add, delete)
 apps/web        React + Vite PWA, Tone.js audio
   audio/engine.ts   Schedules arrangements, loops choruses, hosts the lead synth
@@ -127,55 +129,79 @@ apps/web        React + Vite PWA, Tone.js audio
   audio/sounds.ts   Selectable instrument sounds for the melody and your keyboard
   audio/chipSax.ts  The 8-bit bop sax: a horn built from four plain waves, played note by note
   audio/winds.ts    The recorded clarinet and oboe: looped held notes, slurred within a line
-  lib/staves.ts, lib/noteheads.ts   Finding the staves and measuring the noteheads in a photo
-  lib/settings.ts   Settings kept in the browser and with the account
-  lib/library.ts    Saved tunes
-  lib/ownKey.ts     Reading sheets outside claude.ai: the Claude API, from the page, with the person's own key
+  lib/image.ts      A picture of a page, made ready and read
+  lib/staves.ts, lib/noteheads.ts   Finding the staves and measuring the noteheads in a picture
+  lib/reader/       The rest of the reading: rhythm.ts (stems, flags, beams, dots, rests, bar fitting),
+                    signs.ts (clef, key signature, accidentals), text.ts + glyphs.ts + chords.ts (chord symbols)
+  lib/settings.ts   Settings, kept in the browser
+  lib/library.ts    Saved tunes, kept in the browser
   service-worker.js Keeps the app on the phone for use with no connection (built into sw.js)
   lib/stageVideo.ts Draws the Shorts stage on a canvas and records it to a video file
   components/       ChartView, Sheet (VexFlow notation + karaoke highlight), NoteEditor,
                     ChartInput (type / screenshots / tap), Transport, TunesSheet,
                     ImprovPanel + ImprovKeyboard, ScalePicker, ShortsStage + ShortsVideo
-apps/server     Express API: POST /api/read-chart (lead-sheet image -> Chart JSON via Claude)
+tools/reader    The reader's test bench (bench.cjs) and the tool that teaches it its letters (glyphs.cjs)
+tools/winds     How the recorded clarinet and oboe were prepared
 ```
 
 The `Chart` type in `packages/core/src/types.ts` is the contract between everything: every input method produces one, and the arranger and improv guide consume it.
 
 ## On your phone, as an app of its own
 
-The web app is complete without a server and without Claude's own app: opened at an ordinary web address it can be added to a phone's Home Screen, where it has its own icon, opens full screen, and goes on working with no connection.
+Opened at an ordinary web address, the app can be added to a phone's Home Screen, where it has its own icon, opens full screen, and goes on working with no connection.
 
-**Putting it up (once).** This repository carries a workflow (`.github/workflows/pages.yml`) that builds the app and serves it with GitHub Pages on every push to `main` of a public copy. Turn Pages on in the repository's settings: *Settings → Pages → Source: GitHub Actions*; then push, or run the workflow by hand from the *Actions* tab. The app is then at `https://<your-name>.github.io/<repository>/`. Any static host does as well: build with `npm run build --workspace @jcp/web` and serve `apps/web/dist` (all paths in it are relative, so a sub-folder is fine; it must be HTTPS).
+**Putting it up (once).** This repository carries a workflow (`.github/workflows/pages.yml`) that builds the app and serves it with GitHub Pages on every push to `main` of a public copy. Turn Pages on in the repository's settings: *Settings → Pages → Source: GitHub Actions*; then push, or run the workflow by hand from the *Actions* tab. The app is then at `https://<your-name>.github.io/<repository>/`. Any static host does as well: build with `npm run build` and serve `apps/web/dist` (all paths in it are relative, so a sub-folder is fine; it must be HTTPS).
 
 **On the phone.** Open the address in Safari, tap *Share*, then *Add to Home Screen* (in Chrome on Android: the menu, then *Install app*). After the first visit the app is kept on the phone: the page and its code at once, the recorded piano and bass as soon as they have been fetched, the clarinet and oboe the first time each is chosen. From then on it opens and plays with no connection; when there is one, it picks up a newer version by itself.
 
-**Reading screenshots.** Reading a sheet is done by Claude. Inside claude.ai the viewer's own account is used; on its own, the app asks once for an Anthropic API key (made in the [Claude Console](https://platform.claude.com/), under *API keys*) on the *Screenshot* tab. The key is kept in the browser's storage on that device, is not part of the settings that follow an account, and is sent only to Anthropic, straight from the page (`apps/web/src/lib/ownKey.ts`, with the official SDK), with each read. Each read is charged to that API account: a page is two requests, with a close-up of each line of music. The model is Claude Opus 5.6 unless Claude Sonnet 5.6 is chosen beside the key (about half the price); requests carry Anthropic's server-side fallback, so that a read the first model declines is tried on another within the same call. Anthropic keeps API requests for a time under its own terms (Claude Opus 5.6 is offered only to accounts with the standard 30-day retention). Typing a chart, tapping one in, playback, the sheet and Shorts videos need no key and no connection.
-
-**What is kept where.** Tunes and settings are kept in the browser's storage on the phone. They do not follow an account as they do inside claude.ai, and tunes saved there do not come across by themselves: copy a tune's text from *Edit* in one and paste it in the other. Removing the app from the Home Screen can remove what it kept.
+**Nothing leaves the device.** The app makes no requests except for its own files. Screenshots are read in the page; tunes and settings are kept in the browser's storage.
 
 **Saving a Shorts video** goes through the phone's share sheet (*Save Video* puts it in Photos).
 
-### Inside claude.ai
+## How screenshot reading works
 
-The web app also runs as a private claude.ai artifact. There, screenshot reading uses the viewer's own Claude access (the artifact `sample` capability), so no server or API key is needed, and tunes and settings are kept with the account. Build with `npm run build --workspace @jcp/web` and upload `apps/web/dist`. `apps/web/src/lib/api.ts` uses Claude in the page when it's there, then a key of the person's own, then the `/api` server of a self-hosted copy.
+A picture of a lead sheet is read by plain image processing in the page (`apps/web/src/lib`), with no model behind it and no connection needed. A page takes about half a second. It is a careful reader of clean print and a poor one of anything else: see [What to expect](#what-to-expect).
 
-### How screenshot reading works
+1. **Find the staves** (`staves.ts`). Every five-line staff is located slice by slice across the page, so a tilted or curled page still works. A staff with no clef and not one bar line is left out: hand-written fake books draw an empty staff behind the title.
+2. **Measure the noteheads** (`noteheads.ts`). Solid heads are the only ink thick enough to survive eroding away everything thinner than a beam; hollow heads are small pockets of paper enclosed by ink. Each head's height is read against the staff lines at that spot, and ledger lines place the notes outside the staff.
+3. **Read the start of each line** (`reader/signs.ts`): the clef (a bass-clef line is a bass part for the line above it), the key signature, and where the time signature ends and the music begins.
+4. **Read the rhythm** (`reader/rhythm.ts`). With the staff lines taken out, each note's stem is followed to its tip, where flags and beams are counted; dots, rests and the signs in front of notes are told by their build. Each bar is then fitted to the length bars have on that page: where the first reading does not add up, the likeliest other reading of each note is tried (an eighth for a quarter, three beamed eighths as a triplet), and what still does not fit is flagged.
+5. **Read the chord symbols** (`reader/text.ts`, `glyphs.ts`, `chords.ts`). The marks above each staff are gathered into words. Each glyph is reduced to a small grid and compared with the same grid of every character a chord symbol is written with, as drawn in two dozen typefaces and jazz hands (`glyphData.ts`). Letters that have run together are cut at their waists every way that could make letters. A word is a chord if its glyphs' likeliest characters spell one (`parseChord`); anything else (a tempo, a title, a triplet's 3) is left out. Each chord is placed on the beat of the note it stands over.
+6. **Put it together** (`packages/core/src/systemRead.ts`): positions to pitches, the key signature, accidentals that last the bar, chords carried across bars with none written, a pickup. Anything doubtful is listed at the top of the chart.
 
-The work is split by who is good at what. Where a notehead sits on the staff is geometry, and code measures it to a fraction of a pixel; a vision model asked the same thing is regularly a step out. Reading a chord symbol, a rhythm or an accidental is the reverse.
+### What to expect
 
-1. **Find the staves** (`apps/web/src/lib/staves.ts`). Every five-line staff is located with plain image processing, slice by slice across the page, so a tilted or curled page still works (a tilt of half a staff space across a line is a one-step error if ignored). A staff with no clef and not one bar line is left out: hand-written fake books draw an empty staff behind the title, and counting it as music would shift every line after it.
-2. **Measure the noteheads** (`lib/noteheads.ts`). Solid heads are the only ink thick enough to survive eroding away everything thinner than a beam; hollow heads are small pockets of paper enclosed by ink. Each head's height is read against the staff lines at that spot, and ledger lines place the notes outside the staff. It runs at two ink thresholds and combines them. Rests, beam ends, flags, accidentals, time signatures and stems-that-look-like-bar-lines are filtered out by shape.
-3. **Ask Claude for the rest.** Each line of music is sent as an enlarged close-up (cut at a bar line and stacked, staff lines colour-coded). Claude reads chords, rhythms, rests, accidentals, ties, repeats and a rough height for each note. The lines are shared between two requests that run at the same time.
-4. **Put them together** (`packages/core/src/systemRead.ts`). Claude's notes are paired with the measured noteheads, bar by bar; the measured height wins. Code then applies the key signature, accidentals that last the bar, ties, chords carried across empty bars, the pickup, and repeats with 1st/2nd endings. Anything doubtful is listed at the top of the chart: a note sitting between two positions, a note that couldn't be measured, more noteheads on the page than were read, a sign in front of a note that wasn't read as an accidental.
+Measured with `tools/reader/bench.cjs`: tunes made up at random (16 bars, one or two chords a bar, accidentals, rests), drawn by the app's own sheet view, pictured, read back, and compared bar by bar.
 
-**Fallback.** If no staves are found (a steep-angle photo, a chord chart with no staff), the page is sent as an overview plus full-resolution strips and read in two passes (`leadSheet.ts`), with Claude judging pitches by eye.
+| The page | Bars whose melody came out wholly right | Key right | Chords right |
+|---|---|---|---|
+| Engraved, quarters and halves | 99.0% | 12 of 12 | 98.4% |
+| Engraved, with eighths and dotted notes | 99.0% | 11 of 12 | 99.2% |
+| Engraved, with triplets and sixteenths too | 94.3% | 12 of 12 | 92.4% |
+| Handwritten-style music font, eighths and dotted notes | 89.1% | 9 of 12 | 98.3% |
+| Handwritten-style music font, triplets and sixteenths too | 84.9% | 10 of 12 | 97.6% |
+| Engraved, a small picture (800 pixels wide) | 76.0% | 11 of 12 | 95.0% |
 
-**How it's tested.**
-- `packages/core/test/fixtures` holds a real seven-line handwritten sheet: Claude's actual replies and the app's measurements. The tests rebuild the chart and compare every pitch with the page, then scramble Claude's height guesses by up to three steps and expect the same result.
-- `apps/web/scripts/` has end-to-end checks for the image processing: they render generated tunes with known notes, screenshot them, measure, pair with a simulated reading whose pitch guesses are deliberately off, and compare. Latest figures over 2,000 notes: at iPhone screenshot resolution, 0.15% wrong, every one of them flagged for checking; at about two-thirds of that resolution, 1.25% wrong. Accidental signs in front of notes are spotted 93% of the time, with 1 false alarm in 770 notes.
-- On the real handwritten sheet, Claude judging heights by eye got 5 of 70 notes wrong; with the app's measurements, none.
+(192 bars a row, the page 1280 pixels wide unless said; the music fonts are Bravura and Petaluma.) And the chord symbols in other lettering, over engraved music, 128 bars a row:
 
-**Known limits.** The melody in treble clef; a bass-clef staff is read as a bass part for the line above it, and only when the page is read line by line (not in the fallback). Staff lines must be visible and roughly level (photos in poor light may fall back). Very small images (staff lines under about 9 pixels apart) measure poorly and the app says so. Chords with several noteheads on one stem are treated as single notes.
+| Chord symbols written | Chords right |
+|---|---|
+| In a serif typeface, plain (`Bbmaj7`, `Em7b5`) | 100% |
+| In Petaluma Script, as `B♭MA7`, `F♯MI7` | 100% |
+| In Petaluma Script, as `B♭Δ7`, `C-7`, `Eø7` | 95.0% |
+| In MuseJazz Text, plain | 97.5% |
+| In MuseJazz Text, as `B♭MA7`, `F♯MI7` | 88.1% |
+
+Those are clean, straight, sharp pictures of the app's own engraving, which is the best case there is. On real pages expect less, and on some much less:
+
+- **Print from a notation program** (a PDF, a MuseScore or iReal-style screenshot): what it is built for. The usual slips are an accidental missed, an eighth read as a quarter, a chord's extension misread.
+- **Handwritten-style music fonts and jazz chord fonts**: noticeably less sure, as the table shows; heavy lettering whose characters touch is the hard part. A typeface it has never seen may read poorly: two unfamiliar handwriting faces tried during development came out at 81% and at 24–28% of chords right.
+- **Real handwriting, photos of paper, scans of old fake books**: do not expect a usable chart. On a photographed page of a published fake book in a hand-lettered font, with a piano part on two staves, it found the key, the bass line and some of the chords, and little of the rhythm.
+- **Not read at all**: ties, repeat signs and endings, section letters, the title, the figures of the time signature (a bar's length is taken from what the bars add up to, four beats unless most say otherwise), chords with several notes on one stem (one note is taken), lyrics, anything but treble and bass clef.
+
+So: treat what it loads as a first draft. The chart is ordinary text, any chord can be fixed by typing, and in Spectate a tap on a note opens it for correction.
+
+**Teaching it more letters.** `tools/reader/glyphs.cjs` draws the characters in whatever fonts it is given and rewrites `glyphData.ts`; a typeface that reads badly usually reads well once it is among them.
 
 ## Running it
 
@@ -183,20 +209,19 @@ Requires Node 22+.
 
 ```bash
 npm install
-cp .env.example .env      # add ANTHROPIC_API_KEY to enable screenshot reading
-npm run dev               # web on :5173, API on :8787
+npm run dev               # the app on :5173
 ```
 
-Open the address Vite prints under "Network" on your phone (same Wi-Fi) to use it there. Everything except screenshot reading works without an API key.
-
-For screenshot reading, the server needs Anthropic credentials: either `ant auth login` on your machine, or `ANTHROPIC_API_KEY` in `.env`. The key is used only on the server; the phone never sees it.
+Open the address Vite prints under "Network" on your phone (same Wi-Fi) to use it there.
 
 Other scripts:
 
 ```bash
 npm test                  # core engine unit tests (vitest)
 npm run typecheck         # all workspaces
-npm run build && npm start   # production: the server also serves the built web app
+npm run build             # the app, built into apps/web/dist
+npm run preview           # serve the built app
+node tools/reader/bench.cjs bravura 12   # the screenshot reader against tunes it has the answers to (needs Playwright; see the file)
 ```
 
 > **iPhone:** a web page's sound is normally muted by the ring/silent switch. The app asks the system to treat its sound as media playback instead (`audio/session.ts`), so it should play in silent mode too. If you hear nothing, check the switch and the volume first.
@@ -229,17 +254,17 @@ m| G4 A4 Bb4 C5 | D5:3 r | Eb5:1.5 D5:0.5 C5:2~ | C5 r:1 A4 F#4 |
 ## Roadmap ideas
 
 - Sampled drums (ride, hi-hat, brushes) and more recorded melody instruments
-- Repeat signs and 1st/2nd endings in the text format (the image reader already expands them)
+- Repeat signs and 1st/2nd endings, in the text format and in the screenshot reader
+- The screenshot reader: ties, the time signature's figures, more typefaces and hands
 - Fresh comping/walking choices on each chorus (re-seed `arrange()` per loop)
 - Transpose, and practice loops over a range of bars
 - Tempo ramp ("speed trainer")
 - Look-ahead on the keyboard: show the next chord's tones in the last beat before a change
 - Record and play back your improvisation; MIDI keyboard input (Web MIDI)
-- Offline PWA (service worker)
 
 ## Credits
 
-Recorded piano, double bass, clarinet and oboe samples are from [VSCO-2 Community Edition](https://github.com/sgossner/VSCO-2-CE) by Versilian Studios (CC0); the upright piano was sampled by Simon Dalzell of Ivy Audio. See `apps/web/public/samples/README.md`. Notation is drawn with [VexFlow](https://www.vexflow.com/), audio runs on [Tone.js](https://tonejs.github.io/).
+Recorded piano, double bass, clarinet and oboe samples are from [VSCO-2 Community Edition](https://github.com/sgossner/VSCO-2-CE) by Versilian Studios (CC0); the upright piano was sampled by Simon Dalzell of Ivy Audio. See `apps/web/public/samples/README.md`. Notation is drawn with [VexFlow](https://www.vexflow.com/), audio runs on [Tone.js](https://tonejs.github.io/). The screenshot reader learnt the shapes of its letters from open typefaces, among them Liberation, DejaVu, Inter, Carlito, Caladea, FreeFont, Edwin and MuseJazz Text (MuseScore), Petaluma Script (Steinberg), Patrick Hand, Kalam, Comic Neue, Neucha, Shantell Sans, Architects Daughter, Gochi Hand and Indie Flower; only small grids of those shapes are in the app, no font.
 
 ## License
 

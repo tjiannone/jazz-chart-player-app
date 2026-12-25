@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { barTimeline, buildChartFromLines, chartToText, expandRepeats, keyNameFor, mulberry32, pairNotes, parseChartText, parseChord, parsePosition, pickupBeatsOf, systemReadPrompt, type Chart, type MeasuredLine } from "../src";
+import { barTimeline, buildChartFromLines, chartToText, expandRepeats, keyNameFor, mulberry32, pairNotes, parseChartText, parseChord, parsePosition, pickupBeatsOf, positionName, type Chart, type MeasuredLine } from "../src";
 
 import linesA from "./fixtures/lines-1-4.json";
 import linesB from "./fixtures/lines-5-7.json";
@@ -331,19 +331,6 @@ describe("a tune on several pages", () => {
     expect(flat).toMatch(/Line 6, bar \d/);
   });
 
-  it("tells the reader which page it is looking at, and that a later page is not the start", () => {
-    const first = systemReadPrompt(2, { hasHeader: true, firstLine: 1, page: { number: 1, of: 3 } });
-    const later = systemReadPrompt(3, { hasHeader: false, firstLine: 4, page: { number: 2, of: 3 } });
-    const single = systemReadPrompt(3, { hasHeader: false, firstLine: 4, page: { number: 1, of: 1 } });
-    expect(first).toContain("(lines 1 to 2 of page 1 of 3)");
-    expect(first).not.toContain("began on an earlier page");
-    expect(later).toContain("(lines 4 to 6 of page 2 of 3)");
-    expect(later).toContain("began on an earlier page");
-    expect(later).toContain("naming the page, line and bar");
-    expect(single).toContain("(lines 4 to 6 of the page)");
-    expect(single).toBe(systemReadPrompt(3, { hasHeader: false, firstLine: 4 }));
-    expect(systemReadPrompt(1, { hasHeader: false, firstLine: 3, page: { number: 2, of: 2 } })).toContain("(line 3 of page 2 of 2)");
-  });
 });
 
 describe("a bass line written under the melody", () => {
@@ -414,11 +401,6 @@ describe("a bass line written under the melody", () => {
     expect(bars[0]!.melody!.map((n) => n.pitch)).toEqual(["D5", "F5"]);
   });
 
-  it("asks for the clef of every line", () => {
-    const prompt = systemReadPrompt(4, { hasHeader: false, firstLine: 1 });
-    expect(prompt).toContain('"clef": "treble" | "bass"');
-    expect(prompt).toMatch(/bass clef/);
-  });
 });
 
 describe("a direction that the bass carries on", () => {
@@ -452,9 +434,6 @@ describe("a direction that the bass carries on", () => {
     expect(played[3]!.bass!.map((n) => n.pitch).map((p) => p!.replace(/\d/, ""))).toEqual(["D", "F#"]);
   });
 
-  it("asks for it", () => {
-    expect(systemReadPrompt(3, { hasHeader: false, firstLine: 1 })).toContain('"bass_cue": "simile" | "walk" | null');
-  });
 
   it("is understood however it is reported: the word asked for, the words on the page, or once for the line", () => {
     const withCue = (cue: unknown, where: "bar" | "line") => {
@@ -470,5 +449,34 @@ describe("a direction that the bass carries on", () => {
     expect(withCue("bass walks", "bar")).toEqual([undefined, undefined, "walk", undefined]);
     expect(withCue("straight 8ths", "bar")).toEqual([undefined, undefined, undefined, undefined]);
     expect(withCue(null, "bar")).toEqual([undefined, undefined, undefined, undefined]);
+  });
+});
+
+describe("a page read on the device", () => {
+  it("names every place on and around the staff in words that are understood again", () => {
+    for (let step = -4; step <= 12; step++) expect(parsePosition(positionName(step))).toBe(step);
+  });
+
+  it("takes each note at the height it was measured, with nothing before the music to skip", () => {
+    // One line as the on-device reader reports it: its measured lines hold only the notes of the music.
+    const note = (step: number, beats: number, acc = "none") => ({ pos: positionName(step), acc, beats, tie: false });
+    const bar = (chords: { symbol: string; beats: number }[], notes: ReturnType<typeof note>[]) => ({ repeat_start: false, ending: null, section: null, chords, bass_cue: null, acc_count: 0, notes, bar_end: "single" });
+    const reply = {
+      title: null,
+      composer: null,
+      key_signature: { type: "flats", count: 1 },
+      time_signature: { beats: 4, unit: 4 },
+      lines: [{ clef: "treble", bars: [bar([{ symbol: "F6", beats: 4 }], [note(1, 2), note(4, 1), note(5, 1, "natural")]), bar([{ symbol: "Gm7", beats: 2 }, { symbol: "C7", beats: 2 }], [note(4, 4)])] }],
+      uncertain: [],
+    };
+    const measured: MeasuredLine[] = [{ hasClef: false, barLines: [20], notes: [1, 4, 5, 4].map((step, k) => ({ x: 6 + k * 6, step, residual: 0, hollow: false })) }];
+    const { chart, unknownSymbols } = buildChartFromLines([reply], { measured, linesPerReply: [1], prefixDone: true });
+    const bars = chart.sections.flatMap((s) => s.bars);
+    expect(chart.key).toBe("F");
+    expect(unknownSymbols).toEqual([]);
+    expect(bars.map((b) => b.chords.map((c) => c.symbol))).toEqual([["F6"], ["Gm7", "C7"]]);
+    // The flat in the key signature lowers the B; the natural in front of the C changes nothing.
+    expect(bars[0]!.melody!.map((n) => n.pitch)).toEqual(["F4", "Bb4", "C5"]);
+    expect(bars[1]!.melody!.map((n) => n.pitch)).toEqual(["Bb4"]);
   });
 });

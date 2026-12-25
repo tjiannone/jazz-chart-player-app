@@ -1,101 +1,54 @@
 /**
- * Preparing a lead-sheet image for Claude.
+ * Getting a picture of a lead sheet ready and reading it, all on the device.
  *
- * Images sent to Claude get downsized (to roughly 1.2 megapixels in claude.ai
- * artifacts). A whole page at that size leaves chord symbols a few pixels tall,
- * and the model starts guessing. So we send a small overview of the page plus
- * the page cut into full-resolution horizontal strips, each under the limit.
- * Cuts are placed in blank gaps between staff systems where we can find them.
+ * The page is drawn at a size where a notehead is some 20 pixels tall, its staves are found, the
+ * noteheads and bar lines on each are measured, and the reader (lib/reader) works out the rest:
+ * rhythms, signs, key, chord symbols. Nothing leaves the device.
  */
 
-import { buildChartFromLines, type MeasuredLine } from "@jcp/core";
-import { measureLine, type Notehead } from "./noteheads";
-import { colourStaffLines, findStaves, planSystems, toGray, type Staff } from "./staves";
+import { buildChartFromLines, chartToText, parseChartText, parseChord } from "@jcp/core";
+import { describeHeads, describeMarks, describeSigns, describeWords, readLocally, type LineInput, type LocalReading } from "./reader";
+import { wholeGlyph } from "./reader/text";
+import { measureLine } from "./noteheads";
+import { findStaves, toGray, type Staff } from "./staves";
 
 export interface PreparedImage {
   /** Small preview of the whole page for the UI. */
   dataUrl: string;
-  /**
-   * Close-ups, one per line of music (staff lines colour-coded), when the staves
-   * could be found. This is the accurate path; `images` is the fallback.
-   */
-  systems?: Blob[];
-  /** The top of the page (title, composer), when there is one above the first staff. */
-  header?: Blob;
-  /** The noteheads the app measured on each line (same order as `systems`). */
-  measured?: MeasuredLine[];
+  /** How many lines of music were found on the page. */
+  lines: number;
   /** Distance between staff lines in the image as supplied, in pixels: below about 9, notes are too small to measure well. */
   staffSpacing?: number;
-  /** What to send: [overview, strip 1, strip 2, ...], or a single image when it's small enough. */
-  images: Blob[];
-  /** Number of full-resolution strips (1 when the image went as a single picture). */
-  stripCount: number;
+  /** The page as read (see lib/reader), when its staves could be found. */
+  local?: LocalReading;
 }
 
-/** Stay safely under the ~1.2 MP downsizing threshold. */
-const MAX_TILE_PIXELS = 1_100_000;
-/** Enough detail for handwriting across a page; wider images are scaled to this. */
+/** Enough detail for a full page; wider pictures are scaled to this before the staves are looked for. */
 const TARGET_WIDTH = 1500;
 
-export async function prepareImage(file: Blob, maxImages = 6): Promise<PreparedImage> {
+export async function prepareImage(file: Blob): Promise<PreparedImage> {
   const bitmap = await createImageBitmap(file);
   const bitmapWidth = bitmap.width;
-  const maxStrips = Math.max(1, maxImages - 1);
-
-  // Scale: full width detail if the strip budget allows, otherwise just small enough to fit it.
-  let scale = Math.min(1, TARGET_WIDTH / bitmap.width);
-  let w = 0;
-  let h = 0;
-  let strips = 1;
-  for (;;) {
-    w = Math.max(1, Math.round(bitmap.width * scale));
-    h = Math.max(1, Math.round(bitmap.height * scale));
-    // 1.25: room for the overlap added around each strip.
-    strips = Math.ceil((w * h * 1.25) / MAX_TILE_PIXELS);
-    if (w * h <= MAX_TILE_PIXELS) strips = 1;
-    if (strips <= maxStrips) break;
-    scale *= 0.92;
-  }
-
+  const scale = Math.min(1, TARGET_WIDTH / bitmap.width);
   const page = document.createElement("canvas");
-  page.width = w;
-  page.height = h;
+  page.width = Math.max(1, Math.round(bitmap.width * scale));
+  page.height = Math.max(1, Math.round(bitmap.height * scale));
   const ctx = page.getContext("2d", { willReadFrequently: true })!;
   ctx.fillStyle = "#fff"; // transparent PNGs -> white paper
-  ctx.fillRect(0, 0, w, h);
-  ctx.drawImage(bitmap, 0, 0, w, h);
+  ctx.fillRect(0, 0, page.width, page.height);
+  ctx.drawImage(bitmap, 0, 0, page.width, page.height);
   bitmap.close();
 
-  const overview = scaled(page, Math.min(1, Math.sqrt(MAX_TILE_PIXELS / (w * h))));
-  const dataUrl = scaled(page, Math.min(1, 900 / Math.max(w, h))).toDataURL("image/jpeg", 0.85);
-
-  const found = await systemCloseUps(page).catch(() => null);
-  const closeUps = found
-    ? { systems: found.systems, header: found.header, measured: found.measured, staffSpacing: (found.spacing / found.debug.scale) * (bitmapWidth / page.width) }
-    : null;
-  lastDebug = found ? { ...found.debug, pageWidth: page.width, measured: found.measured } : null;
-
-  if (strips === 1) {
-    return { dataUrl, images: [await toBlob(page)], stripCount: 1, ...closeUps };
+  const dataUrl = scaled(page, Math.min(1, 900 / Math.max(page.width, page.height))).toDataURL("image/jpeg", 0.85);
+  let found: ReturnType<typeof readPage> = null;
+  try {
+    found = readPage(page);
+  } catch {
+    found = null; // a page the reader trips over is a page it can't read
   }
-
-  const cuts = chooseCuts(ctx, w, h, strips);
-  const images: Blob[] = [await toBlob(overview)];
-  for (let i = 0; i < strips; i++) {
-    const top = Math.max(0, cuts[i]!.y - cuts[i]!.overlap);
-    const bottom = Math.min(h, cuts[i + 1]!.y + cuts[i + 1]!.overlap);
-    const tile = document.createElement("canvas");
-    tile.width = w;
-    tile.height = bottom - top;
-    tile.getContext("2d")!.drawImage(page, 0, top, w, bottom - top, 0, 0, w, bottom - top);
-    images.push(await toBlob(tile));
-  }
-  return { dataUrl, images, stripCount: strips, ...closeUps };
+  if (!found) return { dataUrl, lines: 0 };
+  return { dataUrl, lines: found.local.measured.length, local: found.local, staffSpacing: (found.spacing / found.scale) * (bitmapWidth / page.width) };
 }
-
-/** Largest close-up we send: comfortably under the ~1.2 MP downsizing threshold. */
-const CLOSE_UP_PIXELS = 1_050_000;
-const CLOSE_UP_MAX_WIDTH = 1560;
 
 /** Staff spacing the analysis works best at: big enough that a notehead is some 20 pixels tall. */
 const ANALYSIS_SPACING = 20;
@@ -103,7 +56,6 @@ const ANALYSIS_SPACING = 20;
 interface Analysis {
   canvas: HTMLCanvasElement;
   staves: Staff[];
-  gray: ReturnType<typeof toGray>;
   rgba: ImageData;
 }
 
@@ -114,9 +66,8 @@ function analysePage(page: HTMLCanvasElement): Analysis | null {
     // Crisp print first; if a more sensitive reading of faint lines finds more staves, use that.
     let best: Analysis | null = null;
     for (const sensitivity of [0.22, 0.12]) {
-      const gray = toGray(rgba.data, canvas.width, canvas.height, sensitivity);
-      const staves = findStaves(gray);
-      if (!best || staves.length > best.staves.length) best = { canvas, staves, gray, rgba };
+      const staves = findStaves(toGray(rgba.data, canvas.width, canvas.height, sensitivity));
+      if (!best || staves.length > best.staves.length) best = { canvas, staves, rgba };
     }
     return best!;
   };
@@ -138,20 +89,13 @@ function analysePage(page: HTMLCanvasElement): Analysis | null {
   return a;
 }
 
-/**
- * One enlarged, colour-coded image per line of music, plus the noteheads measured
- * on each line. A line is cut in two at a bar line near its middle and the halves
- * are stacked, so the picture isn't a thin ribbon and the notes end up large.
- */
-async function systemCloseUps(
-  page: HTMLCanvasElement,
-): Promise<{ systems: Blob[]; header?: Blob; measured: MeasuredLine[]; spacing: number; debug: { scale: number; heads: Notehead[][] } } | null> {
+/** Measure every line of music on the page and read it. */
+function readPage(page: HTMLCanvasElement): { local: LocalReading; spacing: number; scale: number } | null {
   const analysis = analysePage(page);
   if (!analysis) return null;
-  const { canvas, gray, rgba } = analysis;
-  const { width: w } = canvas;
+  const { canvas, rgba } = analysis;
 
-  // Measure the noteheads (before the lines are tinted), at two ink thresholds.
+  // The page as ink at two thresholds: firm ink only, and every faint line too.
   const strict = toGray(rgba.data, canvas.width, canvas.height, 0.36);
   const lenient = toGray(rgba.data, canvas.width, canvas.height, 0.2);
   const everyLine = analysis.staves.map((staff) => ({ staff, ...measureLine(strict, lenient, staff) }));
@@ -159,128 +103,10 @@ async function systemCloseUps(
   // draw an empty staff behind the title. Counting it would shift every line that follows.
   const withMusic = everyLine.filter((l) => l.line.hasClef || l.line.barLines.length > 0);
   const kept = withMusic.length ? withMusic : everyLine;
-  const staves = kept.map((l) => l.staff);
-  const lines = kept.map(({ line, heads }) => ({ line, heads }));
-
-  // Colour the lines on a copy of the page, then cut close-ups from it.
-  const tinted = document.createElement("canvas");
-  tinted.width = w;
-  tinted.height = canvas.height;
-  const tctx = tinted.getContext("2d")!;
-  for (const staff of staves) colourStaffLines(rgba.data, gray, staff);
-  tctx.putImageData(rgba, 0, 0);
-
-  const systems: Blob[] = [];
-  for (const sys of planSystems(gray, staves)) {
-    const pad = Math.round(sys.staff.spacing * 1.5);
-    const x0 = Math.max(0, sys.staff.left - pad * 2);
-    const x1 = Math.min(w, sys.staff.right + pad);
-    const ch = sys.y1 - sys.y0;
-    const parts: [number, number][] = sys.splitX ? [[x0, Math.min(w, sys.splitX + pad)], [Math.max(0, sys.splitX - pad), x1]] : [[x0, x1]];
-    const partW = Math.max(...parts.map(([a, b]) => b - a));
-    const gap = Math.round(sys.staff.spacing * 1.2);
-    const rawH = ch * parts.length + gap * (parts.length - 1);
-    const scale = Math.min(CLOSE_UP_MAX_WIDTH / partW, Math.sqrt(CLOSE_UP_PIXELS / (partW * rawH)), 4);
-    const out = document.createElement("canvas");
-    out.width = Math.round(partW * scale);
-    out.height = Math.round(rawH * scale);
-    const octx = out.getContext("2d")!;
-    octx.fillStyle = "#fff";
-    octx.fillRect(0, 0, out.width, out.height);
-    octx.imageSmoothingQuality = "high";
-    parts.forEach(([a, b], k) => {
-      octx.drawImage(tinted, a, sys.y0, b - a, ch, 0, Math.round(k * (ch + gap) * scale), Math.round((b - a) * scale), Math.round(ch * scale));
-    });
-    if (parts.length > 1) {
-      // A grey rule between the halves so they read as two rows of one line.
-      octx.fillStyle = "#bbb";
-      octx.fillRect(0, Math.round((ch + gap / 2) * scale) - 1, out.width, 2);
-    }
-    systems.push(await toBlob(out, 0.93));
-  }
-
-  // Title block: whatever is above the first line's chord symbols.
-  const first = staves[0]!;
-  const headerBottom = Math.round(first.top - first.spacing * 2);
-  let header: Blob | undefined;
-  if (headerBottom > first.spacing * 6) {
-    const c = document.createElement("canvas");
-    c.width = w;
-    c.height = headerBottom;
-    c.getContext("2d")!.drawImage(canvas, 0, 0, w, headerBottom, 0, 0, w, headerBottom);
-    header = await toBlob(scaled(c, Math.min(1, Math.sqrt(600_000 / (w * headerBottom)))));
-  }
-  return {
-    systems,
-    header,
-    measured: lines.map((l) => l.line),
-    spacing: staves.map((s) => s.spacing).sort((a, b) => a - b)[staves.length >> 1]!,
-    debug: { scale: canvas.width / page.width, heads: lines.map((l) => l.heads) },
-  };
-}
-
-interface Cut {
-  y: number;
-  /** Extra rows to include on each side of this cut. */
-  overlap: number;
-}
-
-/**
- * Pick `strips - 1` cut rows near the even split, preferring the widest blank
- * band nearby (the gap between two staff systems). Clean cuts get a small
- * overlap; cuts through ink get a larger one so nothing is lost.
- */
-function chooseCuts(ctx: CanvasRenderingContext2D, w: number, h: number, strips: number): Cut[] {
-  const ink = inkPerRow(ctx, w, h);
-  const blankLimit = Math.max(1, Math.round(w * 0.002));
-  const nominal = h / strips;
-  const window = Math.round(nominal * 0.14);
-  const cuts: Cut[] = [{ y: 0, overlap: 0 }];
-
-  for (let k = 1; k < strips; k++) {
-    const target = Math.round(k * nominal);
-    let best: { y: number; len: number } | null = null;
-    let runStart = -1;
-    for (let y = Math.max(1, target - window); y <= Math.min(h - 1, target + window) + 1; y++) {
-      const blank = y <= Math.min(h - 1, target + window) && ink[y]! <= blankLimit;
-      if (blank && runStart < 0) runStart = y;
-      if (!blank && runStart >= 0) {
-        const len = y - runStart;
-        if (!best || len > best.len) best = { y: Math.round(runStart + len / 2), len };
-        runStart = -1;
-      }
-    }
-    // A real gap between systems is at least a few rows tall.
-    if (best && best.len >= Math.max(6, h * 0.004)) cuts.push({ y: best.y, overlap: Math.round(nominal * 0.05) });
-    else cuts.push({ y: target, overlap: Math.round(nominal * 0.1) });
-  }
-  cuts.push({ y: h, overlap: 0 });
-  return cuts;
-}
-
-/** Count of "ink" pixels in each row (works for dark-on-light and light-on-dark pages). */
-function inkPerRow(ctx: CanvasRenderingContext2D, w: number, h: number): Uint32Array {
-  const data = ctx.getImageData(0, 0, w, h).data;
-  // Background brightness from a sparse sample.
-  let sum = 0;
-  let n = 0;
-  for (let i = 0; i < data.length; i += 4 * 97) {
-    sum += (data[i]! * 299 + data[i + 1]! * 587 + data[i + 2]! * 114) / 1000;
-    n++;
-  }
-  const mean = sum / Math.max(1, n);
-  const darkPage = mean < 110;
-  const out = new Uint32Array(h);
-  for (let y = 0; y < h; y++) {
-    let count = 0;
-    let i = y * w * 4;
-    for (let x = 0; x < w; x++, i += 4) {
-      const lum = (data[i]! * 299 + data[i + 1]! * 587 + data[i + 2]! * 114) / 1000;
-      if (darkPage ? lum > mean + 50 : lum < mean - 50) count++;
-    }
-    out[y] = count;
-  }
-  return out;
+  const local = readLocally(lenient, kept, strict);
+  last = { canvas, gray: lenient, crisp: strict, lines: kept, local };
+  const spacings = kept.map((l) => l.staff.spacing).sort((a, b) => a - b);
+  return { local, spacing: spacings[spacings.length >> 1]!, scale: canvas.width / page.width };
 }
 
 function scaled(src: HTMLCanvasElement, factor: number): HTMLCanvasElement {
@@ -293,16 +119,6 @@ function scaled(src: HTMLCanvasElement, factor: number): HTMLCanvasElement {
   ctx.drawImage(src, 0, 0, c.width, c.height);
   return c;
 }
-
-function toBlob(canvas: HTMLCanvasElement, quality = 0.92): Promise<Blob> {
-  return new Promise((resolve, reject) =>
-    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("Couldn't prepare the image."))), "image/jpeg", quality),
-  );
-}
-
-// Handy for trying the image pipeline from the browser console and from tests.
-let lastDebug: unknown = null;
-(window as unknown as { jcpDebug?: unknown }).jcpDebug = { prepareImage, last: () => lastDebug, buildChartFromLines };
 
 /** First image in a clipboard event, if any. */
 export function imageFromPasteEvent(e: ClipboardEvent): File | null {
@@ -320,4 +136,76 @@ export async function imageFromClipboard(): Promise<Blob | null> {
     if (type) return item.getType(type);
   }
   return null;
+}
+
+// ---------------------------------------------------------------------------
+// For the reader's test bench (tools/reader), which drives the app in a browser:
+// with ?bench in the address, the page hands out what the reader saw.
+// ---------------------------------------------------------------------------
+
+let last: { canvas: HTMLCanvasElement; gray: ReturnType<typeof toGray>; crisp: ReturnType<typeof toGray>; lines: LineInput[]; local: LocalReading } | null = null;
+
+if (typeof window !== "undefined" && new URLSearchParams(window.location.search).has("bench")) {
+  /** A picture read on the device: the chart as text, what was unsure, and what was seen where. */
+  const readLocal = async (file: Blob): Promise<{ text: string; notes: string[]; reading: LocalReading } | null> => {
+    const img = await prepareImage(file);
+    if (!img.local) return null;
+    const built = buildChartFromLines([img.local.reply], { measured: img.local.measured, linesPerReply: [img.local.measured.length], prefixDone: true });
+    return { text: chartToText(built.chart), notes: built.uncertainties, reading: img.local };
+  };
+  /** The page as last analysed, with what the reader saw written on it: for checking by eye. */
+  const annotated = (): string | null => {
+    if (!last) return null;
+    const c = document.createElement("canvas");
+    c.width = last.canvas.width;
+    c.height = last.canvas.height;
+    const ctx = c.getContext("2d")!;
+    ctx.drawImage(last.canvas, 0, 0);
+    ctx.font = "bold 15px sans-serif";
+    ctx.textAlign = "center";
+    for (const d of last.local.debug) {
+      ctx.fillStyle = d.what.startsWith("r") ? "#0a58ca" : d.what.startsWith("time") ? "#198754" : "#d6336c";
+      ctx.fillText(d.what, d.x, d.y - 26);
+    }
+    return c.toDataURL("image/png");
+  };
+  /** One character drawn in a typeface, as the reader sees a glyph (for tools/reader/glyphs.cjs). */
+  const glyphOf = (font: string, text: string) => {
+    // Drawn large, then brought down to the size writing has on a page being read and turned
+    // to ink the way a page is: so the shape learnt is the shape met.
+    const big = document.createElement("canvas");
+    big.width = 800;
+    big.height = 480;
+    const bctx = big.getContext("2d")!;
+    bctx.fillStyle = "#fff";
+    bctx.fillRect(0, 0, big.width, big.height);
+    bctx.fillStyle = "#000";
+    bctx.font = font;
+    bctx.fillText(text, 120, 320);
+    const c = document.createElement("canvas");
+    c.width = 400;
+    c.height = 240;
+    const ctx = c.getContext("2d")!;
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(big, 0, 0, c.width, c.height);
+    // (Firm ink, as writing is read from: over a third of the way from white to black.)
+    const d = ctx.getImageData(0, 0, c.width, c.height).data;
+    const dark = new Uint8Array(c.width * c.height);
+    for (let i = 0; i < dark.length; i++) dark[i] = (d[i * 4]! * 299 + d[i * 4 + 1]! * 587 + d[i * 4 + 2]! * 114) / 1000 < 163 ? 1 : 0;
+    const glyph = wholeGlyph({ w: c.width, h: c.height, dark, lum: new Uint8Array(0) });
+    return glyph && { aspect: glyph.aspect, grid: glyph.grid, w: glyph.x1 - glyph.x0 + 1, h: glyph.y1 - glyph.y0 + 1 };
+  };
+  const ceiling = (line: number) => (last && line > 0 ? last.lines[line - 1]!.staff.bottom + 2.2 * last.lines[line]!.staff.spacing : 0);
+  (window as unknown as { jcpDebug?: unknown }).jcpDebug = {
+    readLocal,
+    annotated,
+    glyphOf,
+    parseChartText,
+    parseChord,
+    spacing: () => last?.lines.map((l) => l.staff.spacing),
+    marks: (line: number) => (last ? describeMarks(last.gray, last.lines[line]!) : null),
+    signs: (line: number) => (last ? describeSigns(last.gray, last.lines[line]!) : null),
+    heads: (line: number) => (last ? describeHeads(last.gray, last.lines[line]!) : null),
+    words: (line: number) => (last ? describeWords(last.crisp, last.lines[line]!, ceiling(line)) : null),
+  };
 }

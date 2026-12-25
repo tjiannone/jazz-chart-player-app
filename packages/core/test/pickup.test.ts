@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  applyMelodyReply, arrange, barListForPrompt, barTimeline, chartToText, defaultScaleFor, EXAMPLE_CHARTS, fmtBeats,
-  normalizeLeadSheet, parseChartText, parseChord, parseKey, pickupBeatsOf, suggestedScales,
+  arrange, barTimeline, chartToText, defaultScaleFor, EXAMPLE_CHARTS, fmtBeats,
+  parseChartText, parseChord, parseKey, pickupBeatsOf, suggestedScales,
 } from "../src";
 
 const TEXT = "time: 4/4\npickup: 1\n| N.C. |\nm| A4:0.5 Bb4:0.5 |\n| F7 | Bb7 | % | Cm7 F7 |\nm| C5:4 | | | |";
@@ -49,24 +49,6 @@ describe("pickup bars", () => {
     expect(mel[2]!.time).toBe(1);
   });
 
-  it("reads a pickup from a model reply and merges its melody as bar 0", () => {
-    const r = normalizeLeadSheet({
-      key: "F", time_signature: { beats: 4, unit: 4 }, pickup_beats: 1.5,
-      sections: [{ label: "A", bars: [{ chords: [{ symbol: "F7", beats: 4 }] }, { chords: [{ symbol: "Bb7", beats: 4 }] }] }],
-      uncertainties: [],
-    });
-    expect(pickupBeatsOf(r.chart)).toBe(1.5);
-    expect(barListForPrompt(r.chart)).toBe("[A]\n0 (pickup, 1.5 beats long): N.C.\n1: F7\n2: Bb7");
-    const m = applyMelodyReply(r.chart, { bars: [
-      { bar: 0, melody: [{ pitch: "C5", beats: 0.5 }, { pitch: "D5", beats: 0.5 }, { pitch: "E5", beats: 0.5 }] },
-      { bar: 1, melody: [{ pitch: "F5", beats: 4 }] },
-    ] });
-    const bars = m.chart.sections[0]!.bars;
-    expect(bars[0]!.pickup).toBe(true);
-    expect(bars[0]!.melody).toHaveLength(3);
-    expect(bars[1]!.melody).toEqual([{ pitch: "F5", beats: 4 }]);
-    expect(parseChartText(chartToText(m.chart)).chart).toEqual(m.chart);
-  });
 });
 
 describe("triplets", () => {
@@ -85,12 +67,6 @@ describe("triplets", () => {
     expect(times[6]).toBeCloseTo(2);
   });
 
-  it("snaps model output like 0.333 / 0.667", () => {
-    const { chart } = parseChartText("| C |");
-    const m = applyMelodyReply(chart, { bars: [{ bar: 1, melody: [0.667, 0.667, 0.667, 2].map((beats) => ({ pitch: "C5", beats })) }] });
-    expect(m.uncertainties).toEqual([]);
-    expect(m.chart.sections[0]!.bars[0]!.melody![0]!.beats).toBe(2 / 3);
-  });
 });
 
 describe("keys", () => {

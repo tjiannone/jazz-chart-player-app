@@ -15,13 +15,6 @@ interface Props {
   onClose: () => void;
 }
 
-const STATUS: Record<LibraryState["status"], string> = {
-  device: "Saved on this device.",
-  connecting: "Saved on this device. Checking your account for tunes saved elsewhere…",
-  account: "Saved to your Claude account, so they are here on your other devices too.",
-  unreachable: "Saved on this device. Your account can't be reached right now; changes will be sent when it can.",
-};
-
 function when(ms: number): string {
   const days = Math.floor((Date.now() - ms) / 86400000);
   if (days <= 0) return "today";
@@ -91,7 +84,7 @@ export function TunesSheet({ library, currentId, currentTitle, onOpen, onSaveCur
               ))}
             </ul>
           )}
-          <p className="hint tunes-status">{library.problem ?? STATUS[library.status]} Changes to an open tune are saved as you make them.</p>
+          <p className="hint tunes-status">Saved on this device. Changes to an open tune are saved as you make them.</p>
         </div>
       </div>
     </div>,

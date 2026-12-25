@@ -1,6 +1,5 @@
-// The app's service worker, for the app on its own (a phone's Home Screen, any ordinary web
-// address): it keeps the app so that it opens with no connection. The build fills in the two
-// placeholders (see vite.config.ts). Not used inside claude.ai, where it is never registered.
+// The app's service worker: it keeps the app on the device so that it opens with no connection
+// (from a phone's Home Screen, say). The build fills in the two placeholders (see vite.config.ts).
 const VERSION = "__VERSION__";
 /** The page and everything built for it. */
 const SHELL = __SHELL__;
@@ -30,8 +29,8 @@ self.addEventListener("fetch", (event) => {
   const request = event.request;
   if (request.method !== "GET") return;
   const url = new URL(request.url);
-  // Anything that is not this app's own files goes straight out: Anthropic's API, a self-hosted copy's server.
-  if (url.origin !== self.location.origin || url.pathname.includes("/api/")) return;
+  // Only this app's own files are its business.
+  if (url.origin !== self.location.origin) return;
 
   if (request.mode === "navigate") {
     // The page itself: the newest when there is a connection, the kept copy when there is none.
@@ -57,7 +56,8 @@ self.addEventListener("fetch", (event) => {
   // Everything else is named for its contents or never changes: the kept copy first, the network otherwise.
   const samples = url.pathname.includes("/samples/");
   event.respondWith(
-    caches.match(request, { ignoreSearch: true }).then(
+    // (Whatever the host says a file varies by: these files are the same for everyone.)
+    caches.match(request, { ignoreSearch: true, ignoreVary: true }).then(
       (hit) =>
         hit ??
         fetch(request).then((response) => {
