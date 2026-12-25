@@ -186,6 +186,22 @@ export interface Arrangement {
 }
 
 /**
+ * A tune played twice through: `first` as it is, and then `again` from the top of its form. The
+ * pickup is played once, so `again` comes in after its own; and its melody is left out: the
+ * second chorus is there to be played over. The bars of the second chorus are numbered as they
+ * were the first time.
+ */
+export function thenAgain(first: Arrangement, again: Arrangement): Arrangement {
+  const from = again.pickupBeats - 1e-6;
+  const shift = first.totalBeats - again.pickupBeats;
+  const events = [...first.events];
+  for (const e of again.events) if (e.track !== "melody" && e.time >= from) events.push({ ...e, time: e.time + shift });
+  events.sort((a, b) => a.time - b.time);
+  const timing = [...first.timing, ...again.timing.filter((bar) => bar.startBeat >= from).map((bar) => ({ ...bar, startBeat: bar.startBeat + shift }))];
+  return { ...first, events, timing, totalBeats: first.totalBeats + again.totalBeats - again.pickupBeats };
+}
+
+/**
  * The same chorus, made to go round: on every pass after the first a pickup is played over
  * the last beats of the form, which is what a pickup is. The pickup's melody is copied to
  * the end of the chorus (keeping its note ids, so the sheet still lights the pickup bar),

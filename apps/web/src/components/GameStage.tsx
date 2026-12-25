@@ -2,24 +2,33 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CanvasContext, Glyph } from "vexflow";
 import {
   barTimeline,
+  chordLanes,
   chordSlots,
   gameNotes,
   GameRun,
+  GUIDE_LEVELS,
+  ImprovRun,
+  keyLanes,
   keySignatureSteps,
   laneRange,
   midiToName,
   noteGuide,
   parseChord,
   slotAtBeat,
+  thenAgain,
   writtenLine,
   type Arrangement,
   type Chart,
   type GameEvent,
   type GameNote,
   type GameResult,
+  type GuideLevel,
+  type ImprovResult,
   type Judgement,
+  type LaneTone,
   type NoteRole,
   type ParsedKey,
+  type ScaleChoice,
   type WrittenLine,
 } from "@jcp/core";
 import { engine } from "../audio/engine";
@@ -45,6 +54,13 @@ import type { NoteContext } from "./Sheet";
  * the note the bass plays, lit on a little keyboard and named by what each note is against the
  * chord (3, b7, 9...). On the right, each note the player plays is called out as it sounds: its
  * name, and what it is against the chord of that moment.
+ *
+ * When the tune has been played, the band goes round once more with no melody on the staff, to
+ * be improvised over. For as long as each chord lasts, the lines and spaces that are its notes
+ * are lit along the road, in the colours of what they are (at the level chosen: the chord tones,
+ * the extensions with them, or the whole scale), and a touch in a lane plays that lane's note
+ * for as long as the finger stays. It is graded by how much of the playing is in the lit lanes.
+ * (packages/core/src/improvGame.ts says what each lane plays, and keeps the count.)
  */
 
 interface Props {
@@ -61,7 +77,19 @@ interface Props {
    * bass line itself spells out.
    */
   contextFor: (barIndex: number, beatInBar: number, midi: number, bass?: boolean) => NoteContext | null;
+  /** The tune arranged once more, for the chorus that is improvised over: the band's second time through (no count-in). */
+  encore: Arrangement;
+  /** The scale chosen for a chord, where the player has chosen one (as on the keyboard). */
+  choiceFor: (bar: number, slot: number, symbol: string) => ScaleChoice | undefined;
   onExit: () => void;
+}
+
+/** A stretch of the improvised chorus over one chord: when (in seconds of what is played), the chord, and what each lane plays (null where there is no chord). */
+interface Region {
+  from: number;
+  to: number;
+  symbol: string;
+  lanes: LaneTone[] | null;
 }
 
 /** A note as a pop-up names it: what it is called, and what it is against the chord. */
@@ -93,7 +121,12 @@ const flatSharp = (name: string) => name.replace(/b(?=\d|$)/, "♭").replace(/#/
 /** How long the colour of a key takes to go once its note has ended, falling by e each time (in seconds): as on the big keyboards. */
 const KEY_FADE = 0.42;
 
+/** How strongly a lit lane is coloured along the road, by the kind of note it is. */
+const LANE_ALPHA: Record<NoteRole, number> = { root: 0.5, chord: 0.4, tension: 0.36, scale: 0.26, avoid: 0.2, outside: 0.14 };
+
 interface GameSettings {
+  /** The chorus after the tune, to improvise over: which notes of each chord are lit, or "off" for the tune alone. */
+  improv?: GuideLevel | "off";
   level: "easy" | "normal";
   /** Note speed, 1 (the notes close together, coming slowly) to 9 (far apart, coming fast). */
   spacing?: number;
@@ -116,8 +149,10 @@ const WORDS: Record<Judgement, string> = { perfect: "Perfect", great: "Great", g
 interface Effect {
   step: number;
   judgement: Judgement;
-  /** What to write: the judgement, or "Let go" for a long note dropped. */
+  /** What to write: the judgement, or "Let go" for a long note dropped; for a note improvised, what it is against the chord. */
   word: string;
+  /** The colour, where it is not the judgement's own. */
+  colour?: string;
   at: number;
   /** Which of three rows the word is written in, so that words close together don't cover each other. */
   row: number;
@@ -251,7 +286,7 @@ function glyph(ctx: CanvasRenderingContext2D, code: string, x: number, y: number
   }
 }
 
-export function GameStage({ chart, title, arrangement, tempo, setTempo, musicKey, contextFor, onExit }: Props) {
+export function GameStage({ chart, title, arrangement, tempo, setTempo, musicKey, contextFor, encore, choiceFor, onExit }: Props) {
   const [settings, setSettings] = usePersistentState<GameSettings>("game", { level: "easy", spacing: DEFAULT_SPEED, offset: 0 });
   const speed = speedOf(settings);
   const [best, setBest] = usePersistentState<Record<string, { score: number; accuracy: number; rank: string }>>("gameBest", {});
@@ -259,9 +294,20 @@ export function GameStage({ chart, title, arrangement, tempo, setTempo, musicKey
   const [result, setResult] = useState<GameResult | null>(null);
   const [newBest, setNewBest] = useState(false);
   const [tapNote, setTapNote] = useState<string | null>(null);
+  const [improvResult, setImprovResult] = useState<ImprovResult | null>(null);
 
   const spb = 60 / tempo;
   const notes = useMemo(() => gameNotes(chart, arrangement, tempo, musicKey), [chart, arrangement, tempo, musicKey]);
+  // The improvising: which notes are lit (or none of it), and where it comes. After the tune it is the
+  // band's second chorus; a tune with no melody written is improvised over from the top.
+  const improvLevel: GuideLevel | "off" = settings.improv === "off" || GUIDE_LEVELS.some((l) => l.id === settings.improv) ? settings.improv! : "chord-tones";
+  const improvising = improvLevel !== "off";
+  const tuneFirst = notes.length > 0;
+  /** What the band plays: the tune, and then (where it is improvised over) the tune once more. */
+  const played = useMemo(() => (improvising && tuneFirst ? thenAgain(arrangement, encore) : arrangement), [improvising, tuneFirst, arrangement, encore]);
+  /** How far on the second chorus is from the first, in beats; and the beat the improvising begins on. */
+  const second = improvising && tuneFirst ? arrangement.totalBeats - arrangement.pickupBeats : 0;
+  const improvFrom = !improvising ? Infinity : (tuneFirst ? arrangement.totalBeats : arrangement.pickupBeats) * spb;
   const range = useMemo(() => laneRange(notes), [notes]);
   /** The melody as it is written, where each beam runs, and the shortest note value in it (in beats). */
   const written = useMemo(() => {
@@ -289,8 +335,31 @@ export function GameStage({ chart, title, arrangement, tempo, setTempo, musicKey
     });
     return { line, tips: beamTips(line), finest: Math.max(0.15, finest), atBars };
   }, [chart, arrangement, notes, tempo]);
-  const chords = useMemo(() => chordSlots(chart).map((s) => ({ time: s.startBeat * spb, symbol: prettySymbol(s.symbol) })), [chart, spb]);
-  const bars = useMemo(() => arrangement.timing.map((b) => ({ time: b.startBeat * spb, number: b.number })), [arrangement, spb]);
+  const chords = useMemo(() => {
+    const slots = chordSlots(chart);
+    const once = slots.map((s) => ({ time: s.startBeat * spb, symbol: prettySymbol(s.symbol) }));
+    // (Round again, from the top of the form: the pickup's chord is not played a second time.)
+    const again = second ? slots.filter((s) => s.startBeat >= arrangement.pickupBeats - 1e-6).map((s) => ({ time: (s.startBeat + second) * spb, symbol: prettySymbol(s.symbol) })) : [];
+    return [...once, ...again];
+  }, [chart, spb, second, arrangement.pickupBeats]);
+  const bars = useMemo(() => played.timing.map((b) => ({ time: b.startBeat * spb, number: b.number })), [played, spb]);
+  /** The chorus that is improvised over, chord by chord: what each lane of the staff plays over each, and which lanes are lit. */
+  const regions = useMemo((): Region[] => {
+    if (improvLevel === "off") return [];
+    return chordSlots(chart)
+      .filter((slot) => slot.startBeat >= arrangement.pickupBeats - 1e-6)
+      .map((slot) => {
+        const chord = parseChord(slot.symbol);
+        const guide = chord ? noteGuide(chord, improvLevel, choiceFor(slot.barIndex, slot.slotIndex, slot.symbol), musicKey) : null;
+        return {
+          from: (slot.startBeat + second) * spb,
+          to: (slot.startBeat + slot.beats + second) * spb,
+          symbol: chord ? prettySymbol(slot.symbol) : "",
+          lanes: chord && guide ? chordLanes(chord, guide, musicKey, range.low, range.high) : null,
+        };
+      });
+  }, [improvLevel, chart, arrangement.pickupBeats, second, spb, choiceFor, musicKey, range]);
+  const plainLanes = useMemo(() => keyLanes(musicKey, range.low, range.high), [musicKey, range]);
   const keySigns = useMemo(() => keySignatureSteps(musicKey), [musicKey]);
   /** Each note of the melody as it is called out when played: its name as written, what it is against its chord, and that chord. */
   const calls = useMemo(() => {
@@ -333,13 +402,15 @@ export function GameStage({ chart, title, arrangement, tempo, setTempo, musicKey
       const hits: PartHit[] = [];
       let lowest = Infinity;
       let highest = -Infinity;
-      for (const e of arrangement.events) {
+      for (const e of played.events) {
         if (e.track !== track) continue;
-        const bar = barAt(e.time);
-        const beatInBar = Math.max(0, e.time - timing[bar]!.startBeat);
+        // (A beat of the second chorus is the same beat of the form.)
+        const beat = second && e.time >= arrangement.totalBeats - 1e-6 ? e.time - second : e.time;
+        const bar = barAt(beat);
+        const beatInBar = Math.max(0, beat - timing[bar]!.startBeat);
         // The piano says which chord it is playing (a push plays the one to come); the bass is heard against the chord of its moment.
         const guide = track === "piano" && e.chord ? guideOf(e.chord) : null;
-        const slot = slotAtBeat(slots, e.time + 1e-6);
+        const slot = slotAtBeat(slots, beat + 1e-6);
         const chord = track === "piano" && e.chord ? e.chord : slot && parseChord(slot.symbol) ? slot.symbol : "";
         const named = [...e.midi]
           .sort((a, b) => a - b)
@@ -370,8 +441,8 @@ export function GameStage({ chart, title, arrangement, tempo, setTempo, musicKey
       return { hits, low, octaves: Math.ceil((highest - low) / 12) };
     };
     return { keys: line("piano"), bass: line("bass") };
-  }, [chart, arrangement, spb, contextFor, musicKey]);
-  const endTime = arrangement.totalBeats * spb;
+  }, [chart, arrangement, played, second, spb, contextFor, musicKey]);
+  const endTime = played.totalBeats * spb;
   /** Where the count-in begins and ends, in seconds of the chart (it ends where the first full bar starts). */
   const countFrom = (arrangement.pickupBeats - arrangement.countInBeats) * spb;
   const countTo = arrangement.pickupBeats * spb;
@@ -382,7 +453,10 @@ export function GameStage({ chart, title, arrangement, tempo, setTempo, musicKey
   const run = useRef<GameRun | null>(null);
   const effects = useRef<Effect[]>([]);
   /** The note last played, to be called out, and when (by the page's clock, in milliseconds). */
-  const called = useRef<{ note: number; at: number } | null>(null);
+  const called = useRef<{ note?: number; said?: { name: string; degree: string; role: NoteRole; chord: string }; finger?: number; at: number } | null>(null);
+  /** The improvised chorus as it is being played, and the note sounding under each finger there. */
+  const improv = useRef<ImprovRun | null>(null);
+  const improvFingers = useRef(new Map<number, { midi: number; since: number }>());
   /** The lane under each finger that is down. */
   const fingers = useRef(new Map<number, number>());
   /** Long notes sounding under a finger, by note. */
@@ -392,8 +466,8 @@ export function GameStage({ chart, title, arrangement, tempo, setTempo, musicKey
   const size = useRef({ w: 0, h: 0 });
   /** Where the tune stands while it is not being played: its first note a little above the line. */
   const preview = (notes[0]?.time ?? 0) - 0.2 * BEATS[speed - 1]! * spb;
-  const live = useRef({ settings, notes, range, written, chords, bars, keySigns, calls, parts, spb, endTime, countFrom, countTo, phase, preview });
-  live.current = { settings, notes, range, written, chords, bars, keySigns, calls, parts, spb, endTime, countFrom, countTo, phase, preview };
+  const live = useRef({ settings, notes, range, written, chords, bars, keySigns, calls, parts, regions, plainLanes, improvFrom, improvLevel, spb, endTime, countFrom, countTo, phase, preview });
+  live.current = { settings, notes, range, written, chords, bars, keySigns, calls, parts, regions, plainLanes, improvFrom, improvLevel, spb, endTime, countFrom, countTo, phase, preview };
 
   // --- drawing -------------------------------------------------------------
 
@@ -526,7 +600,42 @@ export function GameStage({ chart, title, arrangement, tempo, setTempo, musicKey
     piece(0, g.end, g.x0, right);
     ctx.fillStyle = "rgba(233,236,242,0.035)";
     ctx.fill();
+    // The chorus that is improvised over: for as long as each chord lasts, the lanes that are its
+    // notes are lit along the road, in the colour of what each is against the chord.
+    /** The chord the improvising is over at this moment (the first, just before it begins). */
+    let regionNow: Region | null = null;
+    for (const region of L.regions) {
+      if (t >= region.from - 1e-3 && t < region.to) regionNow = region;
+      const from = Math.max(0, along(region.from));
+      const to = Math.min(g.end, along(region.to));
+      if (to <= from || !region.lanes) continue;
+      for (const lane of region.lanes) {
+        if (!lane.lit) continue;
+        ctx.globalAlpha = LANE_ALPHA[lane.role];
+        ctx.fillStyle = ROLE_KEY[lane.role];
+        piece(from, to, across(lane.step) - g.lane * 0.46, across(lane.step) + g.lane * 0.46);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    }
+    if (!regionNow && L.regions.length && t < L.regions[0]!.from && t > L.regions[0]!.from - 2 * L.spb) regionNow = L.regions[0]!;
     staff(0, g.end);
+    // Where the chord changes, a line across the road; and on a lane whose note is not the key signature's, its sign, as it would be written.
+    for (const region of L.regions) {
+      const x = along(region.from);
+      if (x <= 0 || x > g.far) continue;
+      const a = spot(x, g.x0);
+      const b = spot(x, right);
+      ctx.strokeStyle = "rgba(233,236,242,0.3)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+      for (const lane of region.lanes ?? []) {
+        if (lane.lit && lane.sign) sign(SIGN_CODE[lane.sign], x + S * 0.25 * narrow, across(lane.step), 0, ROLE_INK[lane.role], S * 0.82);
+      }
+    }
 
     // The measures: a bar line across the staff before the first note of each, and a thin and a thick one where the tune ends.
     ctx.strokeStyle = "rgba(233,236,242,0.9)";
@@ -782,9 +891,32 @@ export function GameStage({ chart, title, arrangement, tempo, setTempo, musicKey
       ctx.fillStyle = step % 2 === 0 ? (on ? "rgba(233,236,242,0.1)" : "rgba(233,236,242,0.045)") : on ? "rgba(233,236,242,0.05)" : "rgba(233,236,242,0.02)";
       piece(keysFrom, keysTo, across(step) - g.lane / 2 + 1.5, across(step) + g.lane / 2 - 1.5);
       ctx.fill();
+      // Improvising: the keys of the lit lanes are lit too, for the chord of the moment.
+      const lane = regionNow?.lanes?.[step - L.range.low];
+      if (lane?.lit) {
+        ctx.globalAlpha = LANE_ALPHA[lane.role] + 0.12;
+        ctx.fillStyle = ROLE_KEY[lane.role];
+        ctx.fill();
+        ctx.globalAlpha = 1;
+      }
     }
     staff(-g.near, 0);
-    {
+    if (regionNow?.lanes) {
+      // And each says what it plays: what the note is against the chord, and under it the note itself.
+      const at = spot(awayAt(g.lineY + 44), g.vx);
+      const big = Math.max(8, Math.min(15, g.lane * at.s * 0.56));
+      ctx.textAlign = "center";
+      for (const lane of regionNow.lanes) {
+        if (!lane.lit) continue;
+        const x = spot(awayAt(g.lineY + 44), across(lane.step)).x;
+        ctx.font = `800 ${big}px system-ui, sans-serif`;
+        ctx.fillStyle = ROLE_INK[lane.role];
+        ctx.fillText(lane.degree, x, g.lineY + 48);
+        ctx.font = `600 ${Math.max(7, big * 0.68)}px system-ui, sans-serif`;
+        ctx.fillStyle = "rgba(233,236,242,0.78)";
+        ctx.fillText(flatSharp(lane.name.replace(/-?\d+$/, "")), x, g.lineY + 48 + big * 0.95);
+      }
+    } else {
       // (The clef first, as on the page, then the key's signs one after another, each on its own
       // line or space; all as large as the pad has room for, up to the size of the staff.)
       const count = L.keySigns.length;
@@ -837,14 +969,14 @@ export function GameStage({ chart, title, arrangement, tempo, setTempo, musicKey
       const age = (nowMs - e.at) / 650;
       const x = across(e.step);
       ctx.globalAlpha = 1 - age;
-      ctx.strokeStyle = COLOURS[e.judgement];
+      ctx.strokeStyle = e.colour ?? COLOURS[e.judgement];
       ctx.lineWidth = 4 * (1 - age) + 1;
       if (e.judgement !== "miss") {
         ctx.beginPath();
         ctx.ellipse(x, g.lineY, S * 0.55 * (1.1 + age * 1.5), HEAD * S * narrow * 0.55 * (1.1 + age * 1.5), 0, 0, Math.PI * 2);
         ctx.stroke();
       }
-      ctx.fillStyle = COLOURS[e.judgement];
+      ctx.fillStyle = e.colour ?? COLOURS[e.judgement];
       ctx.font = "700 16px system-ui, sans-serif";
       ctx.textAlign = "center";
       ctx.fillText(e.word, Math.max(36, Math.min(w - 36, x)), g.lineY - HEAD * S * narrow * 0.8 - 12 - e.row * 19 - age * 20);
@@ -856,14 +988,17 @@ export function GameStage({ chart, title, arrangement, tempo, setTempo, musicKey
       ctx.fillStyle = "#e9ecf2";
       ctx.font = "700 20px system-ui, sans-serif";
       ctx.textAlign = "right";
-      ctx.fillText(game.score.toLocaleString("en-US"), w - 12, 26);
+      const solo = improv.current;
+      const inSolo = !!solo && t >= L.improvFrom - 0.2;
+      ctx.fillText((game.score + (solo?.score ?? 0)).toLocaleString("en-US"), w - 12, 26);
       // (The road runs to its point at the top in the middle: the run is counted in the corner, clear of it.)
-      if (game.combo >= 2) {
+      const combo = inSolo ? solo.run : game.combo;
+      if (combo >= 2) {
         ctx.textAlign = "left";
         ctx.fillStyle = "#f2c14e";
         ctx.font = "800 22px system-ui, sans-serif";
-        ctx.fillText(`${game.combo}`, 12, 26);
-        const wide = ctx.measureText(`${game.combo}`).width;
+        ctx.fillText(`${combo}`, 12, 26);
+        const wide = ctx.measureText(`${combo}`).width;
         ctx.fillStyle = "rgba(141,147,163,0.95)";
         ctx.font = "600 10px system-ui, sans-serif";
         ctx.fillText("COMBO", 12 + wide + 6, 26);
@@ -881,6 +1016,19 @@ export function GameStage({ chart, title, arrangement, tempo, setTempo, musicKey
         ctx.fillStyle = "rgba(233,236,242,0.88)";
         ctx.font = `800 ${px}px system-ui, sans-serif`;
         ctx.fillText(String(left), w / 2, g.lineY * 0.42 + px * 0.35);
+      }
+      // The turn into the improvising: said across the road as it comes, and for a moment after.
+      const turn = (t - L.improvFrom) / L.spb;
+      if (solo && turn > -3 && turn < 3 && t > L.countTo) {
+        ctx.globalAlpha = Math.max(0, Math.min(1, turn < 0 ? (turn + 3) / 0.75 : (3 - turn) / 1.5));
+        ctx.textAlign = "center";
+        ctx.fillStyle = "#f2c14e";
+        ctx.font = `800 ${Math.round(Math.min(34, w * 0.085))}px system-ui, sans-serif`;
+        ctx.fillText("Improvise", w / 2, g.lineY * 0.5);
+        ctx.fillStyle = "rgba(233,236,242,0.85)";
+        ctx.font = `600 ${Math.round(Math.min(15, w * 0.04))}px system-ui, sans-serif`;
+        ctx.fillText(`${GUIDE_LEVELS.find((l) => l.id === L.improvLevel)?.label.replace("+ ", "") ?? ""}: play in the lit lanes`, w / 2, g.lineY * 0.5 + 24);
+        ctx.globalAlpha = 1;
       }
     }
 
@@ -1028,10 +1176,10 @@ export function GameStage({ chart, title, arrangement, tempo, setTempo, musicKey
 
       // The note just played, called out: its name, and what it is against the chord of its moment.
       const call = called.current;
-      const said = call ? L.calls[call.note] : undefined;
+      const said = call ? (call.said ?? (call.note === undefined ? undefined : L.calls[call.note])) : undefined;
       if (call && said) {
         const age = (performance.now() - call.at) / 1000;
-        const held = game?.state[call.note] === "holding";
+        const held = call.note !== undefined ? game?.state[call.note] === "holding" : call.finger !== undefined && improvFingers.current.has(call.finger);
         const alpha = held || age < 1.1 ? 1 : Math.max(0, 1 - (age - 1.1) / 0.6);
         if (alpha > 0) {
           card(w - left - wide, top, 58 * k, alpha, swellAt(age, 0.1), age < 0.22, () => {
@@ -1082,9 +1230,36 @@ export function GameStage({ chart, title, arrangement, tempo, setTempo, musicKey
 
   // --- what happens -------------------------------------------------------
 
-  const say = (step: number, judgement: Judgement, word: string) => {
+  const say = (step: number, judgement: Judgement, word: string, colour?: string) => {
     const last = effects.current[effects.current.length - 1];
-    effects.current.push({ step, judgement, word, at: performance.now(), row: last ? (last.row + 1) % 3 : 0 });
+    effects.current.push({ step, judgement, word, colour, at: performance.now(), row: last ? (last.row + 1) % 3 : 0 });
+  };
+  /** Improvising: a finger comes down in a lane (or slides into it). The lane's note sounds for as long as it stays, and is counted. */
+  const improvise = (finger: number, lane: number, t: number) => {
+    const L = live.current;
+    let region = L.regions.find((r) => t >= r.from - 1e-3 && t < r.to);
+    // (A little early for the first chord, or after the last: that chord all the same.)
+    if (!region && L.regions.length) region = t < L.regions[0]!.from ? L.regions[0]! : L.regions[L.regions.length - 1]!;
+    const tone = (region?.lanes ?? L.plainLanes)[lane - L.range.low];
+    if (!tone) return;
+    for (const r of ringing.current) engine.leadOff(r.midi);
+    ringing.current = [];
+    engine.leadOn(tone.midi);
+    improvFingers.current.set(finger, { midi: tone.midi, since: engine.clock() });
+    // Over a bar with no chord there is nothing to be in or out of: the note sounds, and is not counted.
+    if (!region?.lanes) return;
+    const judged = improv.current?.play(tone);
+    say(tone.step, judged?.inside ? "great" : "miss", tone.degree, judged?.inside ? ROLE_INK[tone.role] : undefined);
+    called.current = { said: { name: flatSharp(tone.name), degree: tone.degree, role: tone.role, chord: region.symbol }, finger, at: performance.now() };
+  };
+  const improvOff = (finger: number) => {
+    const note = improvFingers.current.get(finger);
+    improvFingers.current.delete(finger);
+    if (!note) return;
+    // A tap is over before a horn has spoken: its note is let ring a moment (and gives way to the next, as a tapped note of the tune does).
+    const short = 0.16 - (engine.clock() - note.since);
+    if (short > 0) ringing.current.push({ midi: note.midi, until: engine.clock() + short });
+    else engine.leadOff(note.midi);
   };
   const take = useCallback((events: GameEvent[]) => {
     const game = run.current;
@@ -1114,8 +1289,10 @@ export function GameStage({ chart, title, arrangement, tempo, setTempo, musicKey
   const silence = useCallback(() => {
     for (const midi of sounding.current.values()) engine.leadOff(midi);
     for (const r of ringing.current) engine.leadOff(r.midi);
+    for (const note of improvFingers.current.values()) engine.leadOff(note.midi);
     ringing.current = [];
     sounding.current.clear();
+    improvFingers.current.clear();
     fingers.current.clear();
   }, []);
 
@@ -1127,6 +1304,8 @@ export function GameStage({ chart, title, arrangement, tempo, setTempo, musicKey
     take(game.advance(Infinity));
     const r = game.result();
     setResult(r);
+    setImprovResult(improv.current ? improv.current.result() : null);
+    improv.current = null;
     const had = best[bestKey];
     const better = !had || r.score > had.score;
     setNewBest(better && r.score > 0);
@@ -1165,6 +1344,7 @@ export function GameStage({ chart, title, arrangement, tempo, setTempo, musicKey
       engine.stop();
       for (const midi of sounding.current.values()) engine.leadOff(midi);
       for (const r of ringing.current) engine.leadOff(r.midi);
+      for (const note of improvFingers.current.values()) engine.leadOff(note.midi);
     },
     [],
   );
@@ -1172,8 +1352,11 @@ export function GameStage({ chart, title, arrangement, tempo, setTempo, musicKey
   const start = async () => {
     await engine.init();
     engine.setTempo(tempo);
-    engine.load(arrangement, false);
+    engine.load(played, false);
     run.current = new GameRun(notes, { lenient: settings.level === "easy" });
+    // (To be ranked, the improvising wants a note for every bar of the form.)
+    improv.current = improvising ? new ImprovRun(arrangement.timing.filter((bar) => bar.number > 0).length) : null;
+    setImprovResult(null);
     effects.current = [];
     called.current = null;
     silence();
@@ -1186,6 +1369,7 @@ export function GameStage({ chart, title, arrangement, tempo, setTempo, musicKey
     engine.stop();
     silence();
     run.current = null;
+    improv.current = null;
     setPhase("ready");
   };
   // Put out of sight mid-tune (a call, another app): the band has stopped, so the game does too.
@@ -1219,7 +1403,11 @@ export function GameStage({ chart, title, arrangement, tempo, setTempo, musicKey
     const lane = laneAt(e);
     fingers.current.set(e.pointerId, lane);
     const t = tuneTime(e);
-    if (Number.isFinite(t)) take(run.current.touch(e.pointerId, lane, t));
+    if (!Number.isFinite(t)) return;
+    const events = run.current.touch(e.pointerId, lane, t);
+    take(events);
+    // Past the tune (or with none to play), a touch that is no note of the melody is a note of one's own.
+    if (improv.current && t >= improvFrom - 0.2 && !events.some((event) => event.kind === "hit")) improvise(e.pointerId, lane, t);
   };
   const moved = (e: React.PointerEvent) => {
     if (phase !== "playing" || !run.current || !fingers.current.has(e.pointerId)) return;
@@ -1227,11 +1415,19 @@ export function GameStage({ chart, title, arrangement, tempo, setTempo, musicKey
     if (fingers.current.get(e.pointerId) === lane) return;
     fingers.current.set(e.pointerId, lane);
     const t = tuneTime(e);
-    if (Number.isFinite(t)) take(run.current.move(e.pointerId, lane, t));
+    if (!Number.isFinite(t)) return;
+    // Improvising, a finger that slides to another lane plays that lane's note: a line played without lifting.
+    if (improvFingers.current.has(e.pointerId)) {
+      improvOff(e.pointerId);
+      improvise(e.pointerId, lane, t);
+      return;
+    }
+    take(run.current.move(e.pointerId, lane, t));
   };
   const up = (e: React.PointerEvent) => {
     if (!fingers.current.has(e.pointerId)) return;
     fingers.current.delete(e.pointerId);
+    if (improvFingers.current.has(e.pointerId)) return improvOff(e.pointerId);
     if (phase !== "playing" || !run.current) return;
     const t = tuneTime(e);
     if (Number.isFinite(t)) take(run.current.release(e.pointerId, t));
@@ -1291,6 +1487,9 @@ export function GameStage({ chart, title, arrangement, tempo, setTempo, musicKey
       parts,
       calls,
       called: () => called.current,
+      regions,
+      improvFrom,
+      improv: () => improv.current && { ...improv.current.result(), run: improv.current.run },
       clicks: () => tap.current.clicks,
       latency: () => engine.outputLatency(),
       engine,
@@ -1298,10 +1497,27 @@ export function GameStage({ chart, title, arrangement, tempo, setTempo, musicKey
     return () => {
       delete w.__jcpGame;
     };
-  }, [notes, range, speed, settings.offset, spb, draw, parts, calls]);
+  }, [notes, range, speed, settings.offset, spb, draw, parts, calls, regions, improvFrom]);
 
   const had = best[bestKey];
-  const empty = notes.length === 0;
+  // Nothing to play: no melody, and no improvising either.
+  const empty = notes.length === 0 && !improvising;
+  const improvRow = (
+    <div className="game-row">
+      <span className="game-label">Improv</span>
+      <select value={improvLevel} onChange={(e) => setSettings({ ...settings, improv: e.target.value as GuideLevel | "off" })} aria-label="The chorus to improvise over: which notes are lit">
+        <option value="off">Off</option>
+        {GUIDE_LEVELS.map((l) => (
+          <option key={l.id} value={l.id}>{l.label}</option>
+        ))}
+      </select>
+      <span className="hint">
+        {improvising
+          ? `${tuneFirst ? "After the tune, the band goes round again for you" : "This tune has no melody written: the band plays for you"} to improvise. ${GUIDE_LEVELS.find((l) => l.id === improvLevel)?.description}.`
+          : "The tune alone, once through."}
+      </span>
+    </div>
+  );
   const nudge = (by: number) => setSettings({ ...settings, offset: Math.max(-150, Math.min(300, settings.offset + by)) });
   const faster = (by: number) => setSettings({ ...settings, spacing: Math.max(1, Math.min(BEATS.length, speed + by)) });
 
@@ -1328,7 +1544,8 @@ export function GameStage({ chart, title, arrangement, tempo, setTempo, musicKey
         <div className="game-panel" role="dialog" aria-label="Game">
           {empty ? (
             <>
-              <p className="hint">This tune has no melody to play yet. Add one (Edit, or read a lead sheet that has it), then come back.</p>
+              <p className="hint">This tune has no melody to play yet. Add one (Edit, or read a lead sheet that has it), or choose what to improvise with below.</p>
+              {improvRow}
               <button className="btn wide" onClick={onExit}>Back</button>
             </>
           ) : (
@@ -1338,16 +1555,18 @@ export function GameStage({ chart, title, arrangement, tempo, setTempo, musicKey
                 of the staff on the left. Each line and space is a lane. Touch a note's lane as its head reaches the gold line. Keep
                 a finger on the long (green) notes until their band has gone by; slide to the next note if you like. Your touches
                 play the tune. Beside the road, on the left, is what the piano and the bass are playing against each chord; on the
-                right, each note you play is called out with what it is against its chord.
+                right, each note you play is called out with what it is against its chord. Improvising, the lanes of each chord's
+                notes are lit: a touch in a lane plays its note for as long as you hold it.
               </p>
-              <div className="game-row">
+              {improvRow}
+              {tuneFirst && <div className="game-row">
                 <span className="game-label">Level</span>
                 <div className="segmented small" role="group" aria-label="Level">
                   <button className={settings.level === "easy" ? "on" : ""} onClick={() => setSettings({ ...settings, level: "easy" })}>Easy</button>
                   <button className={settings.level === "normal" ? "on" : ""} onClick={() => setSettings({ ...settings, level: "normal" })}>Normal</button>
                 </div>
                 <span className="hint">{settings.level === "easy" ? "The lane next door counts too." : "Only the note's own lane counts."}</span>
-              </div>
+              </div>}
               <div className="game-row">
                 <span className="game-label">Tempo</span>
                 <button className="icon-btn small" onClick={() => setTempo(Math.max(40, tempo - 5))} aria-label="Slower">−</button>
@@ -1386,25 +1605,61 @@ export function GameStage({ chart, title, arrangement, tempo, setTempo, musicKey
 
       {phase === "results" && result && (
         <div className="game-panel game-results" role="dialog" aria-label="Result">
-          <div className="game-rank-row">
-            <span className={`game-rank rank-${result.rank}`}>{result.rank}</span>
-            <div>
-              <div className="game-score">{result.score.toLocaleString("en-US")}</div>
-              <div className="hint">
-                {Math.round(result.accuracy * 1000) / 10}% · longest run {result.maxCombo}
-                {result.fullCombo ? " · full combo" : ""}
-                {newBest ? " · new best" : ""}
+          {result.notes > 0 && (
+            <>
+              <div className="game-rank-row game-tune">
+                <span className={`game-rank rank-${result.rank}`}>{result.rank}</span>
+                <div>
+                  <div className="game-score">{result.score.toLocaleString("en-US")}</div>
+                  <div className="hint">
+                    {improvResult ? "The tune: " : ""}
+                    {Math.round(result.accuracy * 1000) / 10}% · longest run {result.maxCombo}
+                    {result.fullCombo ? " · full combo" : ""}
+                    {newBest ? " · new best" : ""}
+                  </div>
+                </div>
               </div>
-            </div>
-          </div>
-          <div className="game-counts">
-            {(["perfect", "great", "good", "miss"] as const).map((j) => (
-              <span key={j} style={{ color: COLOURS[j] }}>
-                {WORDS[j]} <b>{result.counts[j]}</b>
-              </span>
-            ))}
-            {result.dropped > 0 && <span style={{ color: COLOURS.miss }}>Let go <b>{result.dropped}</b></span>}
-          </div>
+              <div className="game-counts">
+                {(["perfect", "great", "good", "miss"] as const).map((j) => (
+                  <span key={j} style={{ color: COLOURS[j] }}>
+                    {WORDS[j]} <b>{result.counts[j]}</b>
+                  </span>
+                ))}
+                {result.dropped > 0 && <span style={{ color: COLOURS.miss }}>Let go <b>{result.dropped}</b></span>}
+              </div>
+            </>
+          )}
+          {improvResult && (
+            <>
+              <div className="game-rank-row game-improv">
+                <span className={`game-rank rank-${improvResult.rank ?? "none"}`}>{improvResult.rank ?? "–"}</span>
+                <div>
+                  <div className="game-score">{improvResult.score.toLocaleString("en-US")}</div>
+                  <div className="hint">
+                    Improvising ({GUIDE_LEVELS.find((l) => l.id === improvLevel)?.label.replace("+ ", "with ").toLowerCase()}):{" "}
+                    {improvResult.accuracy === null
+                      ? "nothing played"
+                      : `${Math.round(improvResult.accuracy * 1000) / 10}% in the lit lanes · ${improvResult.notes} notes · longest run ${improvResult.longest}`}
+                    {improvResult.accuracy !== null && !improvResult.rank ? ` · play ${improvResult.enough} notes or more to be ranked` : ""}
+                  </div>
+                </div>
+              </div>
+              {improvResult.notes > 0 && (
+                <div className="game-counts">
+                  {(["root", "chord", "tension", "scale", "avoid", "outside"] as const)
+                    .filter((role) => improvResult.byRole[role] > 0)
+                    .map((role) => (
+                      <span key={role} style={{ color: ROLE_INK[role] }}>
+                        {ROLE_WORDS[role][0]!.toUpperCase() + ROLE_WORDS[role].slice(1)}s <b>{improvResult.byRole[role]}</b>
+                      </span>
+                    ))}
+                  {improvResult.inside < improvResult.notes && (
+                    <span style={{ color: COLOURS.miss }}>Out of the lanes <b>{improvResult.notes - improvResult.inside}</b></span>
+                  )}
+                </div>
+              )}
+            </>
+          )}
           <div className="game-row">
             <button className="btn primary game-start" onClick={start}>Play again</button>
             <button className="btn" onClick={() => setPhase("ready")}>Settings</button>

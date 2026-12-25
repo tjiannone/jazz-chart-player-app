@@ -21,7 +21,7 @@ A phone-first practice app for jazz lead sheets. Paste a photo of a lead sheet, 
 - **Keeps your tunes and settings**, in the browser and, when run as a claude.ai artifact, with your account.
 - **Teaches sight-reading.** Read mode puts one line of the tune (four bars) and a keyboard of only the keys the tune needs on a phone held sideways. Read the notes and play them: at your own pace, where the right key moves on to the next note, or in time with the band.
 - **Makes YouTube Shorts.** A stage laid out clear of YouTube's overlays, and a Save video button that records exactly one chorus so the Short loops in time.
-- **Is a game, too.** Game mode turns the melody of any tune into a rhythm game played on the staff itself: the staff is a road in perspective, the melody comes along it toward you in real notation, and your touches play the tune over the band.
+- **Is a game, too.** Game mode turns the melody of any tune into a rhythm game played on the staff itself: the staff is a road in perspective, the melody comes along it toward you in real notation, and your touches play the tune over the band. Then the band goes round again for you to improvise, with the lines and spaces of each chord's notes lit as lanes, and grades how much of your playing is in them.
 
 ## In more detail
 
@@ -148,7 +148,18 @@ Beside the road, where the screen is empty, the harmony is spelled out as it goe
 - **Note speed** (1 to 9) sets how far apart the notes are along the road. They are spaced by the beat, as on a page: so notes are as far apart in a fast tune as in a slow one, a faster tempo brings them on faster, and two eighth notes in a row never touch. Being in perspective, the music is close together in the distance and spreads out as it nears the line: as it comes, the note a beat away is two-thirds of its size and a third of the way up the road. **Tempo** is the tune's.
 - **Timing.** A phone hears a touch a little late, and wireless headphones play the band later still. The **Tap test** plays ten clicks to tap along to and sets the timing from how late the taps arrive; it can also be set by hand. The notes are drawn by the same clock, so a note is on the line at the moment a touch on it is perfect.
 
-The tune is played once, after a count-in, with a pickup where it has one. The rules (what a touch hits, holds, slides, scoring) and the melody as written (values, ties, rests, stems, beams, triplets) are plain code in `packages/core/src/game.ts`, with unit tests; the playing field is a canvas (`components/GameStage.tsx`) drawn every frame from the audio clock, with the signs of the notation font the sheet uses.
+**Improvising.** After the tune, the band goes round once more with no melody on the staff, for you to play your own. (**Improv**, in the game's settings before the start: *Off* plays the tune alone, and a tune with no melody written is improvised over from the top.)
+
+<p><img src="docs/improv.png" width="250" alt="The improvised chorus: the lines and spaces that are each chord's notes lit along the road in gold (roots) and teal (chord tones), chord after chord into the distance; under the gold line each lit lane says what it is against the chord and which note it plays; a finger on a root, called out on the right"></p>
+
+- **The lanes.** For as long as each chord lasts, the lines and spaces that are its notes are lit along the road, in the colours of what they are against the chord. Which notes is the choice made before the start, the same as on the keyboard: **Chord tones** (root, 3rd, 5th, 7th), **+ Extensions** (the 9ths, 11ths and 13ths that fit as well), **Full scale** (the whole scale that fits the chord, or the one you chose for it), **All notes** (every lane). The chords to come are in sight down the road, each change marked by a line across it.
+- **What a lane plays.** A touch in a lane plays that lane's note for as long as the finger stays; a finger that slides to another lane plays a line. A lane is a line or space of the staff, so it stands for a letter, and it plays the chord's own note of that letter: over G7 in the key of F the B line plays B natural, the chord's 3rd, and a natural sign lies on the road where the chord begins. The chord and its scale are spelled as they are written (the 3rd of C♯7 is E♯, on the E line).
+- **Under the line,** the keys of the lit lanes are lit too, and each says what it is against the chord of the moment and which note it plays ("b7" over "A♭").
+- **The grade** is for how much of the playing is in the lit lanes: the share of the notes played that were in one, with a rank (S to D, as for the tune) once there is at least a note for every bar of the form, the longest run, and how many roots, chord tones, extensions and the rest were played. Each note in a lane scores, more the longer the run it is part of; one out of the lanes ends the run. A note is judged where it begins; over a bar with no chord nothing is lit and nothing is counted.
+
+The cards for the band's parts and the call-out of each note played carry on through the improvising.
+
+The tune is played once, after a count-in, with a pickup where it has one; the improvised chorus follows it in time, the band arranged afresh so that it does not play the same chorus twice. The rules (what a touch hits, holds, slides, scoring) and the melody as written (values, ties, rests, stems, beams, triplets) are plain code in `packages/core/src/game.ts`, and what each lane plays over a chord and how the improvising is counted in `packages/core/src/improvGame.ts`, both with unit tests; the playing field is a canvas (`components/GameStage.tsx`) drawn every frame from the audio clock, with the signs of the notation font the sheet uses.
 
 ## Layout
 
@@ -171,6 +182,8 @@ packages/core   Pure TypeScript music engine (no DOM, fully unit-tested)
   edit.ts         Corrections to one melody note (step, semitone, length, rest, add, delete)
   game.ts         The melody as a game on the staff: notes and lanes, what a touch hits, judging, scoring;
                   and the melody as it is written, sign by sign, for the game to draw
+  improvGame.ts   Improvising in the game: what each line and space of the staff plays over a chord
+                  (the chord and its scale spelled a letter to a note), which are lit, and the grade
   sightRead.ts    Sight-reading practice: the keys a tune needs, and what a key pressed is worth
                   (at your own pace, and in time with the band)
 apps/web        React + Vite PWA, Tone.js audio

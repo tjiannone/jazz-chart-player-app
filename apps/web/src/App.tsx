@@ -179,6 +179,17 @@ export default function App() {
       }),
     [chart, feel, swing, countIn, shorts, game, reading, drums, drumFills, bassStyle, comping, harmony, musicKey, vibe],
   );
+  /** In the game the band goes round a second time, to be improvised over: the tune arranged again, so that the band does not play the very same chorus twice. */
+  const encore = useMemo(
+    () =>
+      game
+        ? arrange(chart, {
+            feel, swing: swing ?? undefined, countInBars: 0, seed: 2, drums, fills: drumFills, bass: bassStyle, comping, harmony, key: musicKey,
+            voicing: vibe === "chiptune" ? "lean" : "full",
+          })
+        : null,
+    [game, chart, feel, swing, drums, drumFills, bassStyle, comping, harmony, musicKey, vibe],
+  );
 
   const [melodyNow, setMelodyNow] = useState<MelodyNow | null>(null);
   useEffect(() => engine.onPosition(setBeat), []);
@@ -689,6 +700,8 @@ export default function App() {
         setTempo={setTempo}
         musicKey={musicKey}
         contextFor={contextFor}
+        encore={encore ?? arrangement}
+        choiceFor={choiceFor}
         onExit={() => {
           stop();
           setGame(false);
