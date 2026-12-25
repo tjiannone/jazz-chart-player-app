@@ -688,6 +688,7 @@ export default function App() {
         tempo={tempo}
         setTempo={setTempo}
         musicKey={musicKey}
+        contextFor={contextFor}
         onExit={() => {
           stop();
           setGame(false);

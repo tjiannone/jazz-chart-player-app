@@ -6,7 +6,7 @@ A phone-first practice app for jazz lead sheets. Paste a photo of a lead sheet, 
   <img src="docs/practice.png" width="250" alt="Practice: the chord chart with the playing bar lit, and a keyboard coloured for the current chord">
   <img src="docs/spectate.png" width="250" alt="Spectate: the lead sheet in notation with the sounding note lit, degrees under the notes, and the keyboard below">
   <img src="docs/shorts.png" width="250" alt="A frame of a video made for YouTube Shorts: title, the whole sheet, and the keyboard">
-  <img src="docs/game.png" width="250" alt="Game: the staff as a road in perspective, running from a gold line near the bottom to a point at the top; the melody in real notation (beamed eighths, a half note, a numbered bar line) coming along it, small in the distance and full size at the line; a long note being held; the combo and score in the corners">
+  <img src="docs/game.png" width="250" alt="Game: the staff as a road in perspective, running from a gold line near the bottom to a point at the top; the melody in real notation coming along it, small in the distance and full size at the line; a long note being held; beside the road, cards saying what the piano and the bass are playing against the chord, and the note just played called out with its degree; the combo and score in the corners">
 </p>
 
 <sub>Practice · Spectate · a frame of a Shorts video · Game. (Read, the sight-reading mode, is pictured under [Read](#read).)</sub>
@@ -135,6 +135,11 @@ The melody is drawn as it is written, lying on the road, at the size of the staf
 - **Chord symbols** come along the left of the road (above the staff, as on the page), upright, each on a tick where it begins; the one sounding stays by the line.
 
 Each sign stands where it is played, so the off-beat eighths of a swing tune are nearer the beat that follows them than the one before. Where notes are close together along the road (a low note speed, a phone on its side), the signs are drawn narrower, so that they never run into each other. A touch is taken for the lane it is seen in: the lanes are wider on the pad than on the line, and narrower beyond it.
+
+Beside the road, where the screen is empty, the harmony is spelled out as it goes by:
+
+- **On the left, a card for each part of the band that is playing.** **Keys**: the chord the piano has struck, by name, its notes from the lowest up as what they are against that chord (3, b7, 9...), and lit on a little keyboard. **Bass**: the note the bass is playing, what it is against the chord, and its key. The notes are in the colours the app uses everywhere (root, chord tone, extension, scale tone, passing tone); a card swells as each chord or note arrives, the colour fades from a key when its note ends, and a part switched off in the mix has no card. A chord struck just before a change (a push) is named as the chord it plays, the one to come.
+- **On the right, each note you play is called out** as it sounds: its name as written, what it is against the chord of that moment (in that kind of note's colour), and in words ("chord tone of B♭7"). It stays while a long note is held, and fades a second after a short one.
 
 - **Long notes** (green, with a band along their lane) are held: keep the finger there until the band has gone by. Letting go just before the end is fine; letting go early counts as dropped.
 - **Sliding** works: a finger already down that moves into the next note's lane as it arrives plays it, so a legato line can be played without lifting.

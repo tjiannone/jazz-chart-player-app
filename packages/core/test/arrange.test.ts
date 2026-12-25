@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { arrange, BASS_STYLES, COMP_STYLES, EXAMPLE_CHARTS, FEELS, parseChartText, parseChord, voiceChord, voicingPitchClasses, BASS_HIGH, BASS_LOW, type DrumEvent, type NoteEvent } from "../src";
+import { arrange, BASS_STYLES, COMP_STYLES, EXAMPLE_CHARTS, FEELS, parseChartText, parseChord, voiceChord, voicingPitchClasses, BASS_HIGH, BASS_LOW, type DrumEvent, type NoteEvent, chordSlots } from "../src";
 
 const blues = parseChartText(EXAMPLE_CHARTS[0]!.text).chart;
 
@@ -42,6 +42,36 @@ describe("arrange", () => {
 
   it("builds a count-in", () => {
     expect(arrange(blues, { feel: "swing", countInBars: 2 }).countIn).toHaveLength(6);
+  });
+});
+
+describe("which chord the piano is playing", () => {
+  const { chart } = parseChartText("title: t\nkey: C\ntime: 4/4\n\n| Dm7 | G7 | Cmaj7 | A7 |\n| Dm7 G7 | Em7 A7 | Dm7 G7 | Cmaj7 |\n");
+  const slots = chordSlots(chart);
+  /** The chord of the chart at a beat. */
+  const chordAt = (beat: number) => slots.find((s) => beat >= s.startBeat - 1e-6 && beat < s.startBeat + s.beats - 1e-6)!.symbol;
+
+  it("is said by every chord it strikes: the chord of the moment, or for a push the chord to come", () => {
+    let pushes = 0;
+    for (const feel of ["swing", "bebop", "hard-bop", "bossa", "even8", "ballad"] as const) {
+      for (const harmony of ["standard", "rootless", "rootless-ab", "quartal"] as const) {
+        for (const seed of [1, 2, 3]) {
+          const piano = arrange(chart, { feel, countInBars: 0, seed, harmony, key: parseKey("C") }).events.filter((e) => e.track === "piano");
+          expect(piano.length).toBeGreaterThan(4);
+          for (const e of piano) {
+            if (e.track !== "piano") continue;
+            expect(e.chord, `${feel} ${harmony}`).toBeDefined();
+            const now = chordAt(Math.floor(e.time + 1e-6));
+            if (e.chord === now) continue;
+            // Not the chord sounding: then it is struck off the beat, and plays the chord that begins on the next beat.
+            pushes++;
+            expect(e.time % 1, `${feel} ${harmony} at ${e.time}`).toBeGreaterThan(0.3);
+            expect(e.chord, `${feel} ${harmony} at ${e.time}`).toBe(chordAt((Math.floor(e.time + 1e-6) + 1) % 32));
+          }
+        }
+      }
+    }
+    expect(pushes).toBeGreaterThan(10);
   });
 });
 

@@ -649,6 +649,7 @@ function pianoComp(ctx: Ctx, feel: FeelId, guided: GuideVoicing | "rootless-ab" 
         duration: dur,
         midi: voicing,
         velocity: clamp(base + (ctx.rng() - 0.5) * (feel === "four" ? 0.06 : 0.15) + (isPush ? 0.08 : 0), 0.2, 1),
+        chord: info.chord.symbol,
       });
     }
   });
@@ -716,6 +717,7 @@ function quartalComp(ctx: Ctx, key: ParsedKey | null | undefined): NoteEvent[] {
         duration: span - 0.05,
         midi: ctx.lean ? [low, low + fifth] : [low, low + fifth, low + 12],
         velocity: clamp(0.88 + (ctx.rng() - 0.5) * 0.1, 0.2, 1),
+        chord: info.chord.symbol,
       });
     }
 
@@ -766,6 +768,7 @@ function quartalComp(ctx: Ctx, key: ParsedKey | null | undefined): NoteEvent[] {
         duration: dur,
         midi: voicing,
         velocity: clamp(0.8 + (ctx.rng() - 0.5) * 0.16 + (pos === 0 ? 0.06 : 0), 0.2, 1),
+        chord: info.chord.symbol,
       });
     }
   });

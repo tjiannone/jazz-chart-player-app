@@ -1,11 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CanvasContext, Glyph } from "vexflow";
 import {
+  barTimeline,
   chordSlots,
   gameNotes,
   GameRun,
   keySignatureSteps,
   laneRange,
+  midiToName,
+  noteGuide,
+  parseChord,
+  slotAtBeat,
   writtenLine,
   type Arrangement,
   type Chart,
@@ -13,12 +18,15 @@ import {
   type GameNote,
   type GameResult,
   type Judgement,
+  type NoteRole,
   type ParsedKey,
   type WrittenLine,
 } from "@jcp/core";
 import { engine } from "../audio/engine";
 import { usePersistentState } from "../lib/usePersistentState";
 import { prettySymbol } from "./ChartView";
+import { ROLE_WORDS } from "./ImprovPanel";
+import type { NoteContext } from "./Sheet";
 
 /**
  * Game: the tune's melody as a game, played by touch on the staff itself. The field is the
@@ -31,6 +39,12 @@ import { prettySymbol } from "./ChartView";
  * note's lane as its head reaches the line and it sounds over the band; keep a finger on a
  * long note until its band has gone by. The rules, and the melody as written, are in
  * packages/core/src/game.ts; this draws them and feeds them touches.
+ *
+ * Beside the road, where the screen is empty, the harmony is spelled out as it goes by. On the
+ * left, a small card for each part of the band that is playing: the chord the piano strikes and
+ * the note the bass plays, lit on a little keyboard and named by what each note is against the
+ * chord (3, b7, 9...). On the right, each note the player plays is called out as it sounds: its
+ * name, and what it is against the chord of that moment.
  */
 
 interface Props {
@@ -41,8 +55,43 @@ interface Props {
   tempo: number;
   setTempo: (bpm: number) => void;
   musicKey: ParsedKey | null;
+  /**
+   * What a pitch is against the chord sounding at a beat of a bar: its degree, and the kind of note
+   * it is there. For a note of the bass (`bass`), over a bar with no chord, against the chord the
+   * bass line itself spells out.
+   */
+  contextFor: (barIndex: number, beatInBar: number, midi: number, bass?: boolean) => NoteContext | null;
   onExit: () => void;
 }
+
+/** A note as a pop-up names it: what it is called, and what it is against the chord. */
+interface Named {
+  midi: number;
+  name: string;
+  degree: string;
+  role: NoteRole;
+}
+/** A chord struck by the piano, or a note of the bass: when it sounds (in seconds of the chart), over which chord, and its notes, lowest first. */
+interface PartHit {
+  time: number;
+  end: number;
+  chord: string;
+  notes: Named[];
+}
+/** A part of the band as its card shows it: everything it plays, and the little keyboard that holds it all (from a white key, so many octaves). */
+interface PartLine {
+  hits: PartHit[];
+  low: number;
+  octaves: number;
+}
+
+/** The colours of the kinds of note, as written on the dark and as lit on a little keyboard. */
+const ROLE_INK: Record<NoteRole, string> = { root: "#f2c14e", chord: "#6fd3c7", tension: "#b48cff", scale: "#a9bbd6", avoid: "#ec9090", outside: "#b3b8c4" };
+const ROLE_KEY: Record<NoteRole, string> = { root: "#e9ae1f", chord: "#1fb5a3", tension: "#9a6cf0", scale: "#5f86c9", avoid: "#dc6a6a", outside: "#8a90a0" };
+const BLACK_KEYS = new Set([1, 3, 6, 8, 10]);
+const flatSharp = (name: string) => name.replace(/b(?=\d|$)/, "♭").replace(/#/, "♯");
+/** How long the colour of a key takes to go once its note has ended, falling by e each time (in seconds): as on the big keyboards. */
+const KEY_FADE = 0.42;
 
 interface GameSettings {
   level: "easy" | "normal";
@@ -202,7 +251,7 @@ function glyph(ctx: CanvasRenderingContext2D, code: string, x: number, y: number
   }
 }
 
-export function GameStage({ chart, title, arrangement, tempo, setTempo, musicKey, onExit }: Props) {
+export function GameStage({ chart, title, arrangement, tempo, setTempo, musicKey, contextFor, onExit }: Props) {
   const [settings, setSettings] = usePersistentState<GameSettings>("game", { level: "easy", spacing: DEFAULT_SPEED, offset: 0 });
   const speed = speedOf(settings);
   const [best, setBest] = usePersistentState<Record<string, { score: number; accuracy: number; rank: string }>>("gameBest", {});
@@ -243,6 +292,85 @@ export function GameStage({ chart, title, arrangement, tempo, setTempo, musicKey
   const chords = useMemo(() => chordSlots(chart).map((s) => ({ time: s.startBeat * spb, symbol: prettySymbol(s.symbol) })), [chart, spb]);
   const bars = useMemo(() => arrangement.timing.map((b) => ({ time: b.startBeat * spb, number: b.number })), [arrangement, spb]);
   const keySigns = useMemo(() => keySignatureSteps(musicKey), [musicKey]);
+  /** Each note of the melody as it is called out when played: its name as written, what it is against its chord, and that chord. */
+  const calls = useMemo(() => {
+    const { bars, timing } = barTimeline(chart);
+    const slots = chordSlots(chart);
+    return notes.map((n) => {
+      const [b, i] = n.ids[0]!.split("-").map(Number) as [number, number];
+      const melody = bars[b]?.melody ?? [];
+      const at = melody.slice(0, i).reduce((sum, m) => sum + m.beats, 0);
+      const context = contextFor(b, at, n.midi);
+      const slot = slotAtBeat(slots, (timing[b]?.startBeat ?? 0) + at);
+      return {
+        name: flatSharp(melody[i]?.pitch ?? midiToName(n.midi)),
+        degree: context?.degree ?? "",
+        role: context?.role ?? ("outside" as NoteRole),
+        chord: slot && parseChord(slot.symbol) ? prettySymbol(slot.symbol) : "",
+      };
+    });
+  }, [chart, notes, contextFor]);
+  /** What the piano and the bass play, for their cards: every chord and note, with what each note is against the chord. */
+  const parts = useMemo(() => {
+    const timing = arrangement.timing;
+    const slots = chordSlots(chart);
+    const guides = new Map<string, ReturnType<typeof noteGuide> | null>();
+    const guideOf = (symbol: string) => {
+      if (!guides.has(symbol)) {
+        const chord = parseChord(symbol);
+        guides.set(symbol, chord ? noteGuide(chord, "scale", undefined, musicKey) : null);
+      }
+      return guides.get(symbol)!;
+    };
+    const barAt = (beat: number) => {
+      let found = 0;
+      timing.forEach((bar, i) => {
+        if (bar.startBeat <= beat + 1e-6) found = i;
+      });
+      return found;
+    };
+    const line = (track: "piano" | "bass"): PartLine => {
+      const hits: PartHit[] = [];
+      let lowest = Infinity;
+      let highest = -Infinity;
+      for (const e of arrangement.events) {
+        if (e.track !== track) continue;
+        const bar = barAt(e.time);
+        const beatInBar = Math.max(0, e.time - timing[bar]!.startBeat);
+        // The piano says which chord it is playing (a push plays the one to come); the bass is heard against the chord of its moment.
+        const guide = track === "piano" && e.chord ? guideOf(e.chord) : null;
+        const slot = slotAtBeat(slots, e.time + 1e-6);
+        const chord = track === "piano" && e.chord ? e.chord : slot && parseChord(slot.symbol) ? slot.symbol : "";
+        const named = [...e.midi]
+          .sort((a, b) => a - b)
+          .map((midi): Named => {
+            const context = guide ? guide.notes[midi % 12]! : contextFor(bar, beatInBar, midi, track === "bass");
+            return { midi, name: flatSharp(midiToName(midi)), degree: context?.degree ?? "", role: context?.role ?? "outside" };
+          });
+        for (const n of named) {
+          lowest = Math.min(lowest, n.midi);
+          highest = Math.max(highest, n.midi);
+        }
+        hits.push({ time: e.time * spb, end: (e.time + e.duration) * spb, chord: chord ? prettySymbol(chord) : "", notes: named });
+      }
+      hits.sort((a, b) => a.time - b.time);
+      // What is struck at the same moment is one chord (the two hands of a quartal voicing).
+      for (let i = hits.length - 1; i > 0; i--) {
+        const [a, b] = [hits[i - 1]!, hits[i]!];
+        if (b.time - a.time > 1e-4) continue;
+        a.notes = [...a.notes, ...b.notes.filter((n) => !a.notes.some((m) => m.midi === n.midi))].sort((x, y) => x.midi - y.midi);
+        a.end = Math.max(a.end, b.end);
+        hits.splice(i, 1);
+      }
+      // Two octaves from the white key at or under its lowest note, where that holds all of it (the keys are small enough as it is); else from a C, as many as it takes.
+      if (lowest === Infinity) return { hits, low: 48, octaves: 2 };
+      const white = BLACK_KEYS.has(lowest % 12) ? lowest - 1 : lowest;
+      if (highest - white <= 24) return { hits, low: white, octaves: 2 };
+      const low = Math.floor(lowest / 12) * 12;
+      return { hits, low, octaves: Math.ceil((highest - low) / 12) };
+    };
+    return { keys: line("piano"), bass: line("bass") };
+  }, [chart, arrangement, spb, contextFor, musicKey]);
   const endTime = arrangement.totalBeats * spb;
   /** Where the count-in begins and ends, in seconds of the chart (it ends where the first full bar starts). */
   const countFrom = (arrangement.pickupBeats - arrangement.countInBeats) * spb;
@@ -253,6 +381,8 @@ export function GameStage({ chart, title, arrangement, tempo, setTempo, musicKey
   const fieldRef = useRef<HTMLDivElement>(null);
   const run = useRef<GameRun | null>(null);
   const effects = useRef<Effect[]>([]);
+  /** The note last played, to be called out, and when (by the page's clock, in milliseconds). */
+  const called = useRef<{ note: number; at: number } | null>(null);
   /** The lane under each finger that is down. */
   const fingers = useRef(new Map<number, number>());
   /** Long notes sounding under a finger, by note. */
@@ -262,12 +392,13 @@ export function GameStage({ chart, title, arrangement, tempo, setTempo, musicKey
   const size = useRef({ w: 0, h: 0 });
   /** Where the tune stands while it is not being played: its first note a little above the line. */
   const preview = (notes[0]?.time ?? 0) - 0.2 * BEATS[speed - 1]! * spb;
-  const live = useRef({ settings, notes, range, written, chords, bars, keySigns, spb, endTime, countFrom, countTo, phase, preview });
-  live.current = { settings, notes, range, written, chords, bars, keySigns, spb, endTime, countFrom, countTo, phase, preview };
+  const live = useRef({ settings, notes, range, written, chords, bars, keySigns, calls, parts, spb, endTime, countFrom, countTo, phase, preview });
+  live.current = { settings, notes, range, written, chords, bars, keySigns, calls, parts, spb, endTime, countFrom, countTo, phase, preview };
 
   // --- drawing -------------------------------------------------------------
 
-  const draw = useCallback((t: number) => {
+  /** `pops`: whether the pop-ups beside the road are drawn (they are while the game is being played). */
+  const draw = useCallback((t: number, pops?: boolean) => {
     const canvas = canvasRef.current;
     const { w, h } = size.current;
     if (!canvas || w === 0) return;
@@ -752,6 +883,177 @@ export function GameStage({ chart, title, arrangement, tempo, setTempo, musicKey
         ctx.fillText(String(left), w / 2, g.lineY * 0.42 + px * 0.35);
       }
     }
+
+    // Beside the road, where the screen is empty: what the band is playing against the chord (on the
+    // left, a card for each part), and the note the player has just played (on the right).
+    if (pops ?? playing) {
+      /** The road's left edge at a row of the screen. */
+      const edgeAt = (y: number) => g.vx + (g.x0 - g.vx) * ((y - g.vy) / g.eye);
+      const top = 38;
+      // The cards are as wide as the room beside the road at their foot (clear of the chord symbols
+      // that come along its edge), and everything on them is sized with them.
+      let k = 1;
+      let wide = 104;
+      for (let pass = 0; pass < 3; pass++) {
+        wide = Math.max(78, Math.min(150, edgeAt(top + 116 * k) - 36));
+        k = Math.max(0.78, Math.min(1.3, wide / 104));
+      }
+      const left = Math.max(6, edgeAt(top + 116 * k) - 30 - wide);
+      const card = (x: number, y: number, tall: number, alpha: number, swell: number, lit: boolean, paint: (alpha: number) => void) => {
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(x + wide / 2, y + tall / 2);
+        ctx.scale(swell, swell);
+        ctx.translate(-wide / 2, -tall / 2);
+        box(0, 0, wide, tall, 9 * k);
+        ctx.fillStyle = "rgba(24,27,35,0.86)";
+        ctx.fill();
+        ctx.strokeStyle = lit ? "rgba(233,236,242,0.34)" : "rgba(233,236,242,0.12)";
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        paint(alpha);
+        ctx.restore();
+      };
+      const heading = (text: string) => {
+        ctx.font = `700 ${Math.round(9 * k)}px system-ui, sans-serif`;
+        ctx.textAlign = "left";
+        ctx.fillStyle = "rgba(141,147,163,0.95)";
+        ctx.fillText(text, 8 * k, 15 * k);
+      };
+      /** A little keyboard, from a white key, with the keys of some notes lit in the colour of what they are against the chord (`glow`: how strongly). */
+      const keyboard = (x: number, y: number, across: number, tall: number, low: number, octaves: number, notes: Named[], glow: number, alpha: number) => {
+        const whites: number[] = [];
+        for (let m = low; m <= low + octaves * 12; m++) if (!BLACK_KEYS.has(m % 12)) whites.push(m);
+        const each = across / whites.length;
+        const colour = (m: number) => notes.find((n) => n.midi === m)?.role;
+        // (A lit key is a few pixels wide here: it is lit with a glow about it, and stands a little proud of the rest, to be found at a glance.)
+        const light = (role: NoteRole, at: number, across: number, down: number) => {
+          ctx.globalAlpha = alpha * glow;
+          ctx.shadowColor = ROLE_INK[role];
+          ctx.shadowBlur = 7 * k;
+          ctx.fillStyle = ROLE_KEY[role];
+          ctx.fillRect(at, y - 1.5 * k, across, down + 1.5 * k);
+          ctx.shadowBlur = 0;
+          ctx.globalAlpha = alpha;
+        };
+        whites.forEach((m, i) => {
+          ctx.fillStyle = "#c9ced9";
+          ctx.fillRect(x + i * each + 0.5, y, each - 1, tall);
+        });
+        whites.forEach((m, i) => {
+          const role = colour(m);
+          if (role && glow > 0) light(role, x + i * each + 0.5, each - 1, tall + 1.5 * k);
+        });
+        for (let m = low; m <= low + octaves * 12; m++) {
+          if (!BLACK_KEYS.has(m % 12)) continue;
+          const at = x + whites.findIndex((white) => white > m) * each - each * 0.31;
+          ctx.fillStyle = "#12141a";
+          ctx.fillRect(at, y, each * 0.62, tall * 0.6);
+          const role = colour(m);
+          if (role && glow > 0) light(role, at, each * 0.62, tall * 0.62);
+        }
+      };
+      /** What a part is playing at this moment: its last chord or note to have begun, and how it stands (how long ago it began; how much of its colour is left). */
+      const sounding = (part: PartLine) => {
+        let lo = 0;
+        let hi = part.hits.length - 1;
+        let found = -1;
+        while (lo <= hi) {
+          const mid = (lo + hi) >> 1;
+          if (part.hits[mid]!.time <= t) {
+            found = mid;
+            lo = mid + 1;
+          } else hi = mid - 1;
+        }
+        if (found < 0) return null;
+        const hit = part.hits[found]!;
+        const quiet = t - hit.end;
+        // Lit while it sounds; then the colour goes as a struck note rings on, and the card with it after a while.
+        return { hit, age: t - hit.time, glow: quiet <= 0 ? 1 : Math.exp(-quiet / KEY_FADE), alpha: quiet <= 1.5 ? 1 : Math.max(0, 1 - (quiet - 1.5) / 1.5) };
+      };
+      /** How much larger than itself something is just after it appears: a quick swell that settles. */
+      const swellAt = (age: number, by: number) => 1 + by * Math.max(0, 1 - age / 0.16);
+
+      // The piano: the chord it has struck, its notes from the lowest up as what they are against that chord.
+      const keys = engine.mute.piano ? null : sounding(L.parts.keys);
+      if (keys && keys.alpha > 0) {
+        card(left, top, 64 * k, keys.alpha, swellAt(keys.age, 0.05), keys.age < 0.22, (alpha) => {
+          heading("KEYS");
+          ctx.textAlign = "right";
+          ctx.fillStyle = "#f2c14e";
+          type(keys.hit.chord, 13 * k, 700, wide - 50 * k);
+          ctx.fillText(keys.hit.chord, wide - 8 * k, 16 * k);
+          // (Evenly across the card; smaller where a big chord would not fit.)
+          const degrees = keys.hit.notes.map((n) => n.degree);
+          let px = 13.5 * k;
+          ctx.font = `700 ${px}px system-ui, sans-serif`;
+          const room = wide - 14 * k;
+          const widths = () => degrees.map((d) => ctx.measureText(d).width);
+          let need = widths().reduce((a, b) => a + b, 0) + (degrees.length - 1) * 5 * k;
+          if (need > room) {
+            px = Math.max(8, (px * room) / need);
+            ctx.font = `700 ${px}px system-ui, sans-serif`;
+            need = widths().reduce((a, b) => a + b, 0) + (degrees.length - 1) * 5 * k;
+          }
+          const gap = degrees.length > 1 ? Math.min(14 * k, 5 * k + Math.max(0, room - need) / (degrees.length - 1)) : 0;
+          let x = (wide - (widths().reduce((a, b) => a + b, 0) + gap * (degrees.length - 1))) / 2;
+          ctx.textAlign = "left";
+          keys.hit.notes.forEach((n) => {
+            ctx.fillStyle = ROLE_INK[n.role];
+            ctx.fillText(n.degree, x, 35 * k);
+            x += ctx.measureText(n.degree).width + gap;
+          });
+          keyboard(7 * k, 43 * k, wide - 14 * k, 14 * k, L.parts.keys.low, L.parts.keys.octaves, keys.hit.notes, keys.glow, alpha);
+        });
+      }
+      // The bass: its note, and what that is against the chord.
+      const bass = engine.mute.bass ? null : sounding(L.parts.bass);
+      if (bass && bass.alpha > 0 && bass.hit.notes[0]) {
+        const note = bass.hit.notes[0];
+        card(left, top + 70 * k, 46 * k, bass.alpha, 1, bass.age < 0.14, (alpha) => {
+          heading("BASS");
+          // (The degree swells as each note comes: the card itself keeps still under a walking line.)
+          const px = 14.5 * k * swellAt(bass.age, 0.22);
+          ctx.textAlign = "right";
+          ctx.font = `800 ${px}px system-ui, sans-serif`;
+          ctx.fillStyle = ROLE_INK[note.role];
+          ctx.fillText(note.degree, wide - 8 * k, 16.5 * k);
+          const taken = ctx.measureText(note.degree).width;
+          ctx.font = `600 ${10.5 * k}px system-ui, sans-serif`;
+          ctx.fillStyle = "rgba(233,236,242,0.8)";
+          ctx.fillText(note.name, wide - 8 * k - taken - 6 * k, 16 * k);
+          keyboard(7 * k, 25 * k, wide - 14 * k, 13 * k, L.parts.bass.low, L.parts.bass.octaves, bass.hit.notes, bass.glow, alpha);
+        });
+      }
+
+      // The note just played, called out: its name, and what it is against the chord of its moment.
+      const call = called.current;
+      const said = call ? L.calls[call.note] : undefined;
+      if (call && said) {
+        const age = (performance.now() - call.at) / 1000;
+        const held = game?.state[call.note] === "holding";
+        const alpha = held || age < 1.1 ? 1 : Math.max(0, 1 - (age - 1.1) / 0.6);
+        if (alpha > 0) {
+          card(w - left - wide, top, 58 * k, alpha, swellAt(age, 0.1), age < 0.22, () => {
+            ctx.textAlign = "left";
+            ctx.fillStyle = "#f4f6fa";
+            ctx.font = `800 ${21 * k}px system-ui, sans-serif`;
+            ctx.fillText(said.name, 9 * k, 27 * k);
+            ctx.textAlign = "right";
+            ctx.fillStyle = ROLE_INK[said.role];
+            ctx.font = `800 ${21 * k}px system-ui, sans-serif`;
+            ctx.fillText(said.degree, wide - 9 * k, 27 * k);
+            if (said.degree) {
+              const about = said.chord ? `${ROLE_WORDS[said.role]} of ${said.chord}` : ROLE_WORDS[said.role];
+              ctx.textAlign = "left";
+              ctx.fillStyle = "rgba(170,176,190,0.95)";
+              type(about, 10.5 * k, 500, wide - 18 * k);
+              ctx.fillText(about, 9 * k, 46 * k);
+            }
+          });
+        }
+      }
+    }
   }, []);
 
   // The picture's size follows the box it is in.
@@ -797,6 +1099,7 @@ export function GameStage({ chart, title, arrangement, tempo, setTempo, musicKey
         if (n.hold) sounding.current.set(n.index, n.midi);
         else ringing.current.push({ midi: n.midi, until: engine.clock() + Math.max(0.09, n.duration) });
         say(n.step, e.judgement!, WORDS[e.judgement!]);
+        called.current = { note: n.index, at: performance.now() };
       } else if (e.kind === "miss") {
         say(n.step, "miss", "Miss");
       } else {
@@ -872,6 +1175,7 @@ export function GameStage({ chart, title, arrangement, tempo, setTempo, musicKey
     engine.load(arrangement, false);
     run.current = new GameRun(notes, { lenient: settings.level === "easy" });
     effects.current = [];
+    called.current = null;
     silence();
     setResult(null);
     engine.play();
@@ -979,7 +1283,14 @@ export function GameStage({ chart, title, arrangement, tempo, setTempo, musicKey
       },
       run: () => run.current && { state: [...run.current.state], score: run.current.score, combo: run.current.combo },
       clock: () => engine.clock(),
-      still: (time: number) => draw(time),
+      /** A still frame of the field at a moment of the tune; with the pop-ups, and a note called out, if asked for. */
+      still: (time: number, pops = false, call?: number) => {
+        called.current = call === undefined ? null : { note: call, at: performance.now() - 300 };
+        draw(time, pops);
+      },
+      parts,
+      calls,
+      called: () => called.current,
       clicks: () => tap.current.clicks,
       latency: () => engine.outputLatency(),
       engine,
@@ -987,7 +1298,7 @@ export function GameStage({ chart, title, arrangement, tempo, setTempo, musicKey
     return () => {
       delete w.__jcpGame;
     };
-  }, [notes, range, speed, settings.offset, spb, draw]);
+  }, [notes, range, speed, settings.offset, spb, draw, parts, calls]);
 
   const had = best[bestKey];
   const empty = notes.length === 0;
@@ -1026,7 +1337,8 @@ export function GameStage({ chart, title, arrangement, tempo, setTempo, musicKey
                 The page of music lies on its side as a road running away from you: it reads from the near end to the far, the top
                 of the staff on the left. Each line and space is a lane. Touch a note's lane as its head reaches the gold line. Keep
                 a finger on the long (green) notes until their band has gone by; slide to the next note if you like. Your touches
-                play the tune.
+                play the tune. Beside the road, on the left, is what the piano and the bass are playing against each chord; on the
+                right, each note you play is called out with what it is against its chord.
               </p>
               <div className="game-row">
                 <span className="game-label">Level</span>

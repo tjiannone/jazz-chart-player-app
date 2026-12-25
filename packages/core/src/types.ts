@@ -100,6 +100,11 @@ export interface NoteEvent {
   velocity: number;
   /** A written bass note: the ids of the notes on the page that it plays (see bassNoteId). */
   ids?: string[];
+  /**
+   * A piano chord: the symbol of the chord it is a voicing of. That is the chord of its moment,
+   * except for a push, which is struck just before a change and plays the chord to come.
+   */
+  chord?: string;
 }
 
 export interface DrumEvent {
