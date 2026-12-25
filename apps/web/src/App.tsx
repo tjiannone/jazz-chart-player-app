@@ -86,8 +86,6 @@ export default function App() {
   const [game, setGame] = useState(false);
   // Read: sight-reading practice with the phone on its side. Four bars at a time, and the keys the tune needs.
   const [reading, setReading] = useState(false);
-  /** There the melody is yours to play: the band leaves it out unless it is asked for. */
-  const [readMelody, setReadMelody] = usePersistentState("readMelody", false);
   /** The tune has just played through on the stage: its last chord stays up until the next start. */
   const [played, setPlayed] = useState(false);
   /** Shorts video: the chorus goes round (pickup included) instead of playing once. */
@@ -251,8 +249,8 @@ export default function App() {
   );
   useEffect(() => engine.setTempo(tempo), [tempo]);
   useEffect(() => {
-    (["bass", "piano", "drums", "melody"] as Track[]).forEach((t) => (engine.mute[t] = !!mute[t] || (t === "melody" && (game || (reading && !readMelody)))));
-  }, [mute, game, reading, readMelody]);
+    (["bass", "piano", "drums", "melody"] as Track[]).forEach((t) => (engine.mute[t] = !!mute[t] || (t === "melody" && game)));
+  }, [mute, game]);
   // Closed, or (on a phone or tablet) put out of sight: stop and go silent at once, so nothing is
   // left sounding as the page goes. On a computer a tab in the background plays on: the band may be
   // wanted while you read the chart somewhere else.
@@ -675,8 +673,8 @@ export default function App() {
         playingBar={playingBar}
         nowIds={melodyNow?.ids ?? null}
         nowMidi={melodyNow?.midi ?? null}
-        melodyOn={readMelody}
-        setMelodyOn={setReadMelody}
+        melodyOn={!mute.melody}
+        setMelodyOn={(on) => setMute({ ...mute, melody: !on })}
         contextFor={contextFor}
         functions={functions}
         faces={faces}

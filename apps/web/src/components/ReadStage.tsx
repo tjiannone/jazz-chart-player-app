@@ -44,7 +44,10 @@ interface Props {
   playingBar: number;
   nowIds: string[] | null;
   nowMidi: number | null;
-  /** Whether the band plays the melody too (it is yours to play: off unless asked for). */
+  /**
+   * Whether the band plays the melody: the setting it has everywhere in the app, switched here as
+   * there. (The band sounds here as it is set to sound: its mix, its sounds, the parts switched off.)
+   */
   melodyOn: boolean;
   setMelodyOn: (on: boolean) => void;
   contextFor: (barIndex: number, beatInBar: number, midi: number) => NoteContext | null;
@@ -342,7 +345,7 @@ export function ReadStage(p: Props) {
         >
           Show key
         </button>
-        <button className={`chip small ${p.melodyOn ? "on" : ""}`} aria-pressed={p.melodyOn} title="The band plays the melody too" onClick={() => p.setMelodyOn(!p.melodyOn)}>
+        <button className={`chip small ${p.melodyOn ? "on" : ""}`} aria-pressed={p.melodyOn} title="The band plays the melody (the same switch as in the settings): turn it off to have the tune to yourself" onClick={() => p.setMelodyOn(!p.melodyOn)}>
           Melody
         </button>
         <span className="read-tempo" role="group" aria-label="Tempo">
