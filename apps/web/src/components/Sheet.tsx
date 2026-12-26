@@ -145,6 +145,8 @@ const BAR_NUMBER_BASELINE = STAVE_Y + 21;
 const CHORD_FONT_PX = 15;
 const DEGREE_FONT_PX = 12.5;
 const DEGREE_FONT = "Helvetica, Arial, sans-serif";
+/** How tall a line of four bars is on a stage, in the units it is drawn in (before it is scaled): with the degrees under the notes, and without. */
+export const STAGE_LINE = { plain: 120, degrees: 140 };
 /** What a bar line and the padding inside it take, whatever the bar holds. */
 const BAR_OVERHEAD = 26;
 /**
@@ -408,7 +410,7 @@ export const Sheet = memo(function Sheet({ chart, contextFor, showDegrees, layou
     const beatsPerBar = chart.timeSignature.beats;
     // Four bars to a line are packed a little tighter, like a printed sheet.
     const tight = layout === "page" || (stage && perRow === 4);
-    const baseHeight = tight ? (showDegrees ? 140 : 120) : showDegrees ? 150 : 132;
+    const baseHeight = tight ? (showDegrees ? STAGE_LINE.degrees : STAGE_LINE.plain) : showDegrees ? 150 : 132;
     // A tune with a written bass line has a second, small staff under every line.
     const hasBass = bars.some((b) => b.bass?.length);
     const rowHeight = baseHeight + (hasBass ? BASS_BAND + (showDegrees ? BASS_DEGREES : 0) : 0);

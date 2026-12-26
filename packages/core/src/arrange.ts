@@ -6,7 +6,7 @@ import type { ParsedKey } from "./key";
 import { mod12, nearestWithPc } from "./notes";
 import { bassNoteId, melodyNoteId, parsePitch } from "./melody";
 import type { Bar, BarTiming, Chart, DrumEvent, DrumVoice, MelodyEvent, NoteEvent, ParsedChord, PerformanceEvent } from "./types";
-import { fullVoicings, GUIDE_ZONE, guideVoicings, type GuideVoicing, type VoicingZone } from "./guideVoicing";
+import { fullVoicings, GUIDE_ZONE, guideVoicings, stackVoicings, type GuideVoicing, type VoicingZone } from "./guideVoicing";
 import { BASS_HIGH, BASS_LOW } from "./voicing";
 
 export type FeelId = "swing" | "bebop" | "hard-bop" | "charleston" | "four" | "modal" | "two-feel" | "ballad" | "bossa" | "even8";
@@ -117,8 +117,11 @@ export const COMP_STYLES: { id: CompStyle; label: string }[] = [
   { id: "even8", label: "Even 8ths" },
 ];
 
-/** How the piano comps. "quartal": stacked fourths over open fifths, in the manner of McCoy Tyner. */
-export type HarmonyMode = "standard" | "quartal" | GuideVoicing;
+/**
+ * How the piano comps. "quartal": stacked fourths over open fifths, in the manner of McCoy Tyner.
+ * "rootless-ab": the seventh chord on the chord's 3rd, in its A or B position (see `stackTones`).
+ */
+export type HarmonyMode = "standard" | "quartal" | GuideVoicing | "rootless-ab";
 
 /** The piano styles, in the order they are offered. */
 export const HARMONY_MODES: { id: HarmonyMode; label: string; hint: string }[] = [
@@ -127,6 +130,7 @@ export const HARMONY_MODES: { id: HarmonyMode; label: string; hint: string }[] =
   { id: "shell", label: "Shell (3rd & 7th)", hint: "Only the two notes that say what the chord is" },
   { id: "shell-ext", label: "Shell + extensions", hint: "3rd and 7th with a colour tone on top" },
   { id: "rootless", label: "Rootless", hint: "3rd, 7th and the extensions that fit; no root, no fifth" },
+  { id: "rootless-ab", label: "Rootless A/B (3 5 7 9)", hint: "The 7th chord on the chord's 3rd: from its root (3 5 7 9) or in second inversion (7 9 3 5), whichever leads best. Never the root" },
 ];
 
 /** Square waves and the like are set a little higher. */
@@ -177,6 +181,24 @@ export interface Arrangement {
   beatsPerBar: number;
   /** Beats of pickup at the start of `events` (0 if none). The loop restarts after it. */
   pickupBeats: number;
+  /** Where the off-beat eighth falls within its beat, as the band plays it: 0.5 straight, 0.667 triplet swing. */
+  swing: number;
+}
+
+/**
+ * A tune played twice through: `first` as it is, and then `again` from the top of its form. The
+ * pickup is played once, so `again` comes in after its own; and its melody is left out: the
+ * second chorus is there to be played over. The bars of the second chorus are numbered as they
+ * were the first time.
+ */
+export function thenAgain(first: Arrangement, again: Arrangement): Arrangement {
+  const from = again.pickupBeats - 1e-6;
+  const shift = first.totalBeats - again.pickupBeats;
+  const events = [...first.events];
+  for (const e of again.events) if (e.track !== "melody" && e.time >= from) events.push({ ...e, time: e.time + shift });
+  events.sort((a, b) => a.time - b.time);
+  const timing = [...first.timing, ...again.timing.filter((bar) => bar.startBeat >= from).map((bar) => ({ ...bar, startBeat: bar.startBeat + shift }))];
+  return { ...first, events, timing, totalBeats: first.totalBeats + again.totalBeats - again.pickupBeats };
 }
 
 /**
@@ -279,7 +301,7 @@ export function arrange(chart: Chart, options: ArrangeOptions): Arrangement {
     }
   }
 
-  return { events, countIn, countInBeats: countInBars * beatsPerBar, timing, totalBeats, beatsPerBar, pickupBeats };
+  return { events, countIn, countInBeats: countInBars * beatsPerBar, timing, totalBeats, beatsPerBar, pickupBeats, swing };
 }
 
 // ---------------------------------------------------------------------------
@@ -561,12 +583,14 @@ function chordRun(ctx: Ctx): { chords: ParsedChord[]; at: number[] } {
   return { chords, at };
 }
 
-function pianoComp(ctx: Ctx, feel: FeelId, guided: GuideVoicing | null): NoteEvent[] {
+function pianoComp(ctx: Ctx, feel: FeelId, guided: GuideVoicing | "rootless-ab" | null): NoteEvent[] {
   const out: NoteEvent[] = [];
   // The whole chorus is voiced at once, so that every change is led smoothly, the last
   // chord back into the first included.
   const run = chordRun(ctx);
-  const planned = guided
+  const planned = guided === "rootless-ab"
+    ? stackVoicings(run.chords, ctx.key, ctx.lean ? LEAN_ZONE : GUIDE_ZONE)
+    : guided
     ? guideVoicings(run.chords, guided, ctx.key, ctx.lean ? LEAN_ZONE : GUIDE_ZONE)
     : fullVoicings(
         run.chords,
@@ -641,6 +665,7 @@ function pianoComp(ctx: Ctx, feel: FeelId, guided: GuideVoicing | null): NoteEve
         duration: dur,
         midi: voicing,
         velocity: clamp(base + (ctx.rng() - 0.5) * (feel === "four" ? 0.06 : 0.15) + (isPush ? 0.08 : 0), 0.2, 1),
+        chord: info.chord.symbol,
       });
     }
   });
@@ -708,6 +733,7 @@ function quartalComp(ctx: Ctx, key: ParsedKey | null | undefined): NoteEvent[] {
         duration: span - 0.05,
         midi: ctx.lean ? [low, low + fifth] : [low, low + fifth, low + 12],
         velocity: clamp(0.88 + (ctx.rng() - 0.5) * 0.1, 0.2, 1),
+        chord: info.chord.symbol,
       });
     }
 
@@ -758,6 +784,7 @@ function quartalComp(ctx: Ctx, key: ParsedKey | null | undefined): NoteEvent[] {
         duration: dur,
         midi: voicing,
         velocity: clamp(0.8 + (ctx.rng() - 0.5) * 0.16 + (pos === 0 ? 0.06 : 0), 0.2, 1),
+        chord: info.chord.symbol,
       });
     }
   });

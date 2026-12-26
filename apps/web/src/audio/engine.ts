@@ -413,6 +413,33 @@ export class Engine {
     return () => this.positionListeners.delete(fn);
   }
 
+  /** The audio clock now, in seconds: what the game times touches and clicks by. */
+  clock(): number {
+    return Tone.immediate();
+  }
+
+  /**
+   * Where the music is at a moment of the audio clock, as it is heard there: in chart beats
+   * from the top of the chorus (a pickup included; negative during the count-in). NaN when stopped.
+   */
+  position(at: number = Tone.immediate()): number {
+    const transport = Tone.getTransport();
+    if (transport.state !== "started") return NaN;
+    // What leaves the page now is heard a little later: by then the transport has moved on.
+    return transport.getTicksAtTime(Math.max(0, at - this.outputLatency())) / transport.PPQ - this.chartOffset;
+  }
+
+  /** How long after the page hands sound over it is heard, in seconds, as far as the browser says. */
+  outputLatency(): number {
+    const context = Tone.getContext().rawContext as AudioContext;
+    return context.outputLatency || context.baseLatency || 0;
+  }
+
+  /** A stick click at a moment of the audio clock (for the game's tap test). */
+  click(at: number, accent = false): void {
+    this.rig?.kit.drum("stick", at, accent ? 0.9 : 0.7);
+  }
+
   /** Improv keyboard: start a note right away. Uses `immediate()` (no look-ahead),
    *  not `now()`, so the sound follows your finger with no added delay. */
   leadOn(midi: number, velocity = 0.8): void {

@@ -165,8 +165,8 @@ describe("the piano styles in an arrangement", () => {
   const piano = (harmony: (typeof HARMONY_MODES)[number]["id"]) =>
     arrange(blues, { feel: "swing", countInBars: 0, seed: 2, harmony, key: parseKey("F") }).events.flatMap((e) => (e.track === "piano" ? [e] : []));
 
-  it("offers five", () => {
-    expect(HARMONY_MODES.map((m) => m.id)).toEqual(["standard", "quartal", "shell", "shell-ext", "rootless"]);
+  it("offers six", () => {
+    expect(HARMONY_MODES.map((m) => m.id)).toEqual(["standard", "quartal", "shell", "shell-ext", "rootless", "rootless-ab"]);
   });
 
   it("comps the same rhythm in every guide-tone style, with two, three and four notes", () => {

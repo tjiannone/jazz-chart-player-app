@@ -309,6 +309,110 @@ export function guideVoicings(
   return guidePlacements(chords, mode, key, zone).map((v) => v.notes);
 }
 
+// --- Rootless A and B forms ---------------------------------------------------
+
+/**
+ * The rootless voicings of the left hand, as Bill Evans and Wynton Kelly played them and as they
+ * are taught: the seventh chord that stands on the written chord's 3rd. Over Cmaj7 that is E G B D
+ * (an E minor seventh: the chord's 3rd, 5th, 7th and 9th), and it is played in one of two positions:
+ *
+ *   A   3 5 7 9   from its own root           E G B D
+ *   B   7 9 3 5   in its second inversion     B D E G
+ *
+ * The written root is never played: it is the bass's. Which position each chord takes is what
+ * voice leading decides: over a ii-V-I they alternate (A B A, or B A B), every voice holding or
+ * moving a step.
+ *
+ * `stackTones` gives the four notes, as semitones above the root, in the order they are stacked:
+ *
+ *   3rd   the chord's own; a suspended chord's 4th (or 2nd) stands where it would be
+ *   5th   the chord's own, altered if it is (b5, #5); a colour the symbol names takes its place
+ *         (the 13th of a 13 chord, #11, b13; the 11th of a minor 11): the fifth is the note a
+ *         chord can best spare
+ *   7th   the chord's own; a 6th chord's 6th; a plain triad is filled out as rootless voicings
+ *         fill it (a major triad as a 6/9 chord)
+ *   9th   the one the symbol names (b9, #9), else the natural 9th. A plain dominant about to
+ *         resolve to a minor chord a fourth up takes b9, as in the other modes (`toMinor`).
+ *
+ * A note that would come twice is played once; a chord with no third has its fifth and ninth.
+ */
+export function stackTones(chord: ParsedChord, key?: ParsedKey | null, toMinor = false): number[] {
+  const has = (n: number) => chord.intervals.includes(n);
+  const tensions = chord.intervals.filter((n) => n > 12).map((n) => n - 12);
+  const named = (n: number) => tensions.includes(n);
+  const third = [4, 3].find(has) ?? [5, 2].find(has);
+  const ownFifth = [6, 8, 7].find(has);
+  const plainDominant = chord.family === "dominant" && ownFifth !== 6 && ownFifth !== 8 && tensions.length === 0;
+  const ninth = named(3) ? 3 : named(1) ? 1 : toMinor && plainDominant ? 1 : 2;
+  if (third === undefined) return [...new Set([ownFifth ?? 7, ninth])];
+
+  let seventh = [10, 11, 9].find(has);
+  if (seventh === undefined) {
+    // A triad. With a perfect fifth it is filled out as the rootless mode fills it; an augmented one takes the 7th of a dominant.
+    const fill = ownFifth === 7 ? voicingRecipe(chord, "rootless", key, toMinor).guide[1] : 10;
+    seventh = [9, 10, 11].includes(fill) ? fill : 10;
+  }
+  // The colour that takes the fifth's place: only where the fifth is not itself altered, and not the note the 7th already is.
+  const colour = ownFifth === 6 || ownFifth === 8 ? undefined : (third === 3 ? [5, 9, 8] : [9, 8, 6]).find((t) => named(t) && t !== seventh);
+  const fifth = colour ?? ownFifth ?? 7;
+  return [...new Set([third, fifth, seventh, ninth])];
+}
+
+/**
+ * The positions a chord can be played in, inside the zone: A (from the 3rd) and B (from the 7th),
+ * each with its lowest note wherever the zone has room for it. Lowest note first.
+ */
+export function stackPositions(root: number, tones: number[], zone: VoicingZone = GUIDE_ZONE): number[][] {
+  // B starts half-way round the stack: on the 7th, where there are four notes.
+  const half = Math.ceil(tones.length / 2);
+  const forms = tones.length > 1 ? [tones, [...tones.slice(half), ...tones.slice(0, half)]] : [tones];
+  const build = (limit: number): number[][] => {
+    const out: number[][] = [];
+    for (const form of forms) {
+      for (let bottom = zone.low; bottom <= zone.high; bottom++) {
+        if (mod12(bottom) !== mod12(root + form[0]!)) continue;
+        const notes = [bottom];
+        for (const iv of form.slice(1)) notes.push(pcAtOrAbove(mod12(root + iv), notes[notes.length - 1]! + 1));
+        if (notes[notes.length - 1]! <= limit) out.push(notes);
+      }
+    }
+    return out;
+  };
+  const inside = build(zone.top);
+  return inside.length ? inside : build(127);
+}
+
+/**
+ * Voice a whole progression in rootless A and B forms: for each chord the position (and octave)
+ * that makes the total movement of the voices the least possible round the chorus, the turn from
+ * the last chord back to the first included.
+ */
+export function stackVoicings(chords: ParsedChord[], key?: ParsedKey | null, zone: VoicingZone = GUIDE_ZONE): number[][] {
+  const options = chords.map((c, i) => {
+    const next = chords[(i + 1) % chords.length]!;
+    const toMinor = next.intervals.includes(3) && mod12(next.root - c.root) === 5;
+    return stackPositions(c.root, stackTones(c, key, toMinor), zone);
+  });
+  // The hand sits about a fifth above its lowest note: it is drawn to the middle of the zone, and away from seconds low down, which are thick.
+  const centre = (zone.low + zone.high) / 2 + 5;
+  const place = (v: number[]): number => {
+    const mean = v.reduce((a, b) => a + b, 0) / v.length;
+    let cost = 0.2 * Math.abs(mean - centre);
+    for (let i = 0; i + 1 < v.length; i++) if (v[i + 1]! - v[i]! <= 2 && v[i]! < 52) cost += 3;
+    return cost;
+  };
+  return leadSmoothly(options, voicesMove, place);
+}
+
+/** How far the voices move between two chords: each to the one in its own place, where there are as many; else the outer ones lead and the rest go to their nearest neighbour. */
+function voicesMove(from: number[], to: number[]): number {
+  if (from.length === to.length) return from.reduce((sum, n, i) => sum + voiceMove(n, to[i]!), 0);
+  let cost = voiceMove(from[0]!, to[0]!) + voiceMove(from[from.length - 1]!, to[to.length - 1]!);
+  for (const n of to.slice(1, -1)) cost += 0.75 * nearest(n, from);
+  for (const n of from.slice(1, -1)) cost += 0.25 * nearest(n, to);
+  return cost;
+}
+
 /**
  * Voice a whole progression with the full comping chords (the notes `voiceChord` uses),
  * led the same way: the least total movement round the chorus.
@@ -317,18 +421,10 @@ export function fullVoicings(chords: ParsedChord[], opts: VoicingOptions = {}): 
   const low = opts.low ?? 50;
   const high = opts.high ?? 76;
   const centre = (low + high) / 2 - 2;
-  const move = (from: number[], to: number[]): number => {
-    if (from.length === to.length) return from.reduce((sum, n, i) => sum + voiceMove(n, to[i]!), 0);
-    // A different number of notes: the outer voices lead, the rest go to their nearest neighbour.
-    let cost = voiceMove(from[0]!, to[0]!) + voiceMove(from[from.length - 1]!, to[to.length - 1]!);
-    for (const n of to.slice(1, -1)) cost += 0.75 * nearest(n, from);
-    for (const n of from.slice(1, -1)) cost += 0.25 * nearest(n, to);
-    return cost;
-  };
   const place = (v: number[]): number => {
     const mean = v.reduce((a, b) => a + b, 0) / v.length;
     // A 2nd at the bottom below about F3 sounds thick.
     return 0.2 * Math.abs(mean - centre) + (v.length > 1 && v[1]! - v[0]! <= 2 && v[0]! < 53 ? 3 : 0);
   };
-  return leadSmoothly(chords.map((c) => chordVoicings(c, opts)), move, place);
+  return leadSmoothly(chords.map((c) => chordVoicings(c, opts)), voicesMove, place);
 }

@@ -8,19 +8,22 @@ It is a web app that runs entirely on your device: no account, no server, no AI 
   <img src="docs/practice.png" width="250" alt="Practice: the chord chart with the playing bar lit, and a keyboard coloured for the current chord">
   <img src="docs/spectate.png" width="250" alt="Spectate: the lead sheet in notation with the sounding note lit, degrees under the notes, and the keyboard below">
   <img src="docs/shorts.png" width="250" alt="A frame of a video made for YouTube Shorts: title, the whole sheet, and the keyboard">
+  <img src="docs/game.png" width="250" alt="Game: the staff as a road in perspective, running from a gold line near the bottom to a point at the top; the melody in real notation coming along it, small in the distance and full size at the line; a long note being held; beside the road, cards saying what the piano and the bass are playing against the chord, and the note just played called out with its degree; the combo and score in the corners">
 </p>
 
-<sub>Practice · Spectate · a frame of a Shorts video</sub>
+<sub>Practice · Spectate · a frame of a Shorts video · Game. (Read, the sight-reading mode, is pictured under [Read](#read).)</sub>
 
 ## What it does
 
 - **Reads lead sheets.** Paste one or more screenshots and get an editable chart with chords and melody, read on the device itself. Or type the chords, or tap them in.
-- **Plays the changes.** Piano, bass and drums in ten feels (swing, bebop, hard bop, Charleston, four to the bar, modal, two feel, ballad, bossa, even 8ths), at any tempo. Each player's style can be set on its own, the piano has five voicing styles with voice leading, and the whole band can turn chiptune or lo-fi.
+- **Plays the changes.** Piano, bass and drums in ten feels (swing, bebop, hard bop, Charleston, four to the bar, modal, two feel, ballad, bossa, even 8ths), at any tempo. Each player's style can be set on its own, the piano has six voicing styles with voice leading, and the whole band can turn chiptune or lo-fi.
 - **Shows the harmony as you play.** A touch keyboard recolours with every chord: chord tones, extensions, the fitting scale, or a scale you choose. On the sheet, tonic and dominant chords are set in typefaces of their own.
 - **Follows the melody.** Spectate mode draws the tune as real notation and lights each note as it sounds, with its degree against the chord underneath. Tap a note to correct it.
 - **Plays the tune like a player.** Held notes get vibrato late in the note, and the chiptune band's lead is a saxophone built from plain waves and phrased like a bebop horn.
 - **Keeps your tunes and settings** on the device.
+- **Teaches sight-reading.** Read mode puts one line of the tune (four bars) and a keyboard of only the keys the tune needs on a phone held sideways. Read the notes and play them: at your own pace, where the right key moves on to the next note, or in time with the band.
 - **Makes YouTube Shorts.** A stage laid out clear of YouTube's overlays, and a Save video button that records exactly one chorus so the Short loops in time.
+- **Is a game, too.** Game mode turns the melody of any tune into a rhythm game played on the staff itself: the staff is a road in perspective, the melody comes along it toward you in real notation, and your touches play the tune over the band. Then the band goes round again for you to improvise, with the lines and spaces of each chord's notes lit as lanes, and grades how much of your playing is in them.
 
 ## In more detail
 
@@ -38,7 +41,7 @@ A rhythm section plays the changes: recorded upright piano and double bass with 
 
 **Drum fills into resolutions.** At the end of a chord acting as a dominant (a V going to its I, or a tritone substitute) the drums lean into the resolution, played out so that it carries over the band. A passing resolution gets a stroke or two on the snare or bass drum, most of the time and never two bars running. The cadences the form turns on (into a section, the top of the form, an eight-bar phrase, or the tonic of the key) get a short fill on the snare, landing on the bass drum and the ride, in the pattern's own language: swung strokes or triplets, sixteenths in the straight feels, a brush sweep in a ballad. A fill uses only the drums the pattern is played on (no toms, no crash), and only the strokes of a fill are made louder. It can be switched off.
 
-**Piano voicings.** Five comping styles: **standard** voicings; **quartal** (stacked fourths sliding through the chord's mode over heavy open fifths in the left hand); **shell** (the 3rd and the 7th only); **shell + extensions** (3rd and 7th with a colour tone: the tension the symbol names, or else whichever of the two that fit best leads most smoothly); and **rootless** (3rd, 7th and the extensions that fit the chord in the tune's key, in four voices, with no root and no fifth). Apart from quartal, which moves in parallel by design, every style is voiced for the whole chorus at once: the inversion of each chord is chosen so that the total movement of the voices is the least possible, counting the turn from the last chord back to the first, so a 7th falls by step to the next 3rd and a 3rd is held as the next 7th.
+**Piano voicings.** Six comping styles: **standard** voicings; **quartal** (stacked fourths sliding through the chord's mode over heavy open fifths in the left hand); **shell** (the 3rd and the 7th only); **shell + extensions** (3rd and 7th with a colour tone: the tension the symbol names, or else whichever of the two that fit best leads most smoothly); **rootless** (3rd, 7th and the extensions that fit the chord in the tune's key, in four voices, with no root and no fifth); and **rootless A/B**, the left-hand voicings of Bill Evans and Wynton Kelly: the seventh chord that stands on the written chord's 3rd (over Cmaj7 an E minor seventh, E G B D: the chord's 3rd, 5th, 7th and 9th), played from its own root (the A form, 3 5 7 9) or in its second inversion (the B form, 7 9 3 5: B D E G), whichever leads best from the chord before, so that a ii-V-I goes A B A or B A B with every voice holding or moving a step. The written root is never played; a colour the symbol names takes the fifth's place (the 13th of a 13 chord, #11, b13), and a plain dominant on its way to a minor chord takes b9. Apart from quartal, which moves in parallel by design, every style is voiced for the whole chorus at once: the inversion of each chord is chosen so that the total movement of the voices is the least possible, counting the turn from the last chord back to the first, so a 7th falls by step to the next 3rd and a 3rd is held as the next 7th.
 
 **Vibes.** A switch changes the whole band: **Default** (the jazz group above), **Chiptune** (square-wave chords, triangle bass, noise-channel drums, no reverb; the chords are struck whole as three-note voicings, the 3rd, the 7th and one colour, so the harmony stays clear in a sound that buzzy) or **Lo-fi** (warbling tape piano, soft bass, muffled drums and vinyl crackle, with a slider each for the tape warble and the vinyl noise). Each vibe brings matching melody and keyboard sounds and remembers the ones you pick.
 
@@ -55,7 +58,7 @@ Tap the scale name to pick your own scale for a chord, for every chord with that
 
 ### The sheet
 
-In **Spectate** mode the lead sheet is the main view, drawn as real notation with chord symbols above the staff. While the tune plays, the melody note lights up karaoke-style, earlier notes fade, and the page scrolls along. The chord-aware keyboard underneath marks the melody key (♪) and shows what the note is against the current chord, for example "E♭5 · b7 · chord tone". You can mute the melody to follow silently.
+In **Spectate** mode the lead sheet is the main view, drawn as real notation with chord symbols above the staff. While the tune plays, the melody note lights up karaoke-style, earlier notes fade, and the page scrolls along. The chord-aware keyboard underneath marks the melody key (♪) and shows what the note is against the current chord, for example "E♭5 · b7 · chord tone". A key whose note is sounding is filled whole with the sounding colour (let through a little, so the key's own colour still tells), and when the note ends the colour fades away over about a second instead of going out: a quick note leaves a trace on its key, and a fast line leaves a trail. And the key is seen to be played, as a real one is: every key has a front edge, and a key that is played goes down (it drops a little, its front edge all but goes under, and its neighbours throw their shadow on it), quickly as under a finger, and comes back up with a little spring; as it goes down a ring spreads from it and is gone, which draws the eye to it even among keys that are lit. A key under your own finger goes down in the same way. It is the same on every keyboard, and in the recorded video. (A key lit only to show which one to play next, in Read, stays up: it is not being played.) You can mute the melody to follow silently.
 
 - **Two views.** **Follow** (large notation that scrolls with the music) and **Full page** (the whole sheet scaled to fit the screen, like looking at the page itself). Each line carries the number of its first bar, small, over the clef.
 - **Degrees under the notes.** Colour-coded, and set like words under a tune: on one level line beneath each staff, below the lowest stem or beam, dropping to a second line where two would touch, so they never sit on the notes or on each other.
@@ -105,6 +108,62 @@ When the page is closed, or on a phone put out of sight, the music stops and the
 
 To record the screen yourself instead, tap Start: the controls disappear, the tune plays once with no count-in, and a tap on the sheet stops it. A guide can show where YouTube's cuts and overlays will fall.
 
+### Read
+
+**Read** is sight-reading practice, made for a phone on its side. The screen holds two things and a thin strip of controls: one line of the tune (four bars of the melody in notation, with its chords) as large as four bars across the screen can be, and under it a keyboard of only the keys the tune needs, from the white key at or under its lowest note to the white key at or over its highest (never fewer than an octave), so the keys are as wide as the screen allows. A written bass line is left off the page here, and so are the degrees under the notes.
+
+<p><img src="docs/read.png" width="560" alt="Read: a line of four bars across the top, the notes read so far in green and one in amber, the note waiting to be played in orange with its bar tinted; under it a two-octave keyboard, the key just pressed lit green"></p>
+
+Read the notes and play them on the keys. There are two ways through a tune:
+
+- **At your own pace.** The note that is waiting is lit on the page. Its key moves on to the next note; any other key leaves it waiting. A tied note is one note to play, and rests are passed over. The line turns as soon as its last note is played, and ‹ › go a line back or on, ⟲ to the top; a touch on a note on the page goes there.
+- **With the band.** **▶ Band** counts in and plays the tune round and round, sounding as it is set to everywhere else in the app: its mix, its sounds, the parts switched off. **Melody** is the same switch as in the settings: turn it off to have the tune to yourself. Your keys play in the keyboard sound you chose. A key counts for a note of its pitch that is due about then: from three tenths of a second early, to a third of a second late or, for a long note, most of its length. Notes that go by unplayed are marked, and the page is clean again each time the band comes back to the top. The line is turned ahead of the band, as a page-turner would: the page shows the line of the next note to come, so the first note of a line can be read before it is due.
+
+On the page, a note read right the first time turns green, one that took a wrong key first amber, and one the band went past unplayed red; the strip keeps count. On the keys, the key under the finger is lit green for the right note and red for a wrong one, and the colour fades when the finger leaves. **Show key** lights the key of the note to play, for when a note cannot be found.
+
+The stage is always on its side. Where the screen is upright (a phone with rotation locked, or inside an app that does not turn), the page draws itself turned, its top along the screen's right edge, for the phone to be turned to. What a key is worth is plain code in `packages/core/src/sightRead.ts`, with unit tests; the stage is `components/ReadStage.tsx`, which draws its line with the same sheet as Spectate.
+
+### Game
+
+**Game** turns the tune's melody into a rhythm game whose playing field is the treble staff. The field is the page of music given a quarter turn and laid down as a road in perspective, as in a lane game: the staff's five lines run from the bottom of the screen to a point at the top, its top line on the left, and the music reads from the near end to the far, so that it comes toward a gold line near the bottom, small in the distance and full size as it arrives. Every line and space of the staff is a lane. Touch a note's lane as its head reaches the gold line, and it sounds, in the melody's own voice, over the band, which leaves the melody out. So playing the game well is playing the tune, and a missed note is a gap in it.
+
+The melody is drawn as it is written, lying on the road, at the size of the staff where it is (on the line, a notehead fills the space between two lines):
+
+- **Note values:** solid and open heads, the whole note, stems (up below the middle line, down on it and above), a flag on a lone eighth or sixteenth, and beams where the app's own sheet has them: within the beat and never across a rest, a second beam for sixteenths, a "3" over a triplet.
+- **Dots, ties and rests:** a note too long for one sign is written as several tied together (only the first is played; the rest are held), and the rests are there, a whole rest in the middle of a bar with nothing to play.
+- **Signs and ledger lines:** a sharp, flat or natural in front of a note where the key and the bar so far do not already say it; ledger lines outside the staff.
+- **Measures:** a bar line across the staff before the first note of each, with its number by the top of the staff, and a double bar where the tune ends.
+- **Where the page begins,** below the gold line: the clef, its curl on the G line, and the key signature, each sign on its own line or space. That is also the pad the fingers rest on, with a key for each lane.
+- **Chord symbols** come along the left of the road (above the staff, as on the page), upright, each on a tick where it begins; the one sounding stays by the line.
+
+Each sign stands where it is played, so the off-beat eighths of a swing tune are nearer the beat that follows them than the one before. Where notes are close together along the road (a low note speed, a phone on its side), the signs are drawn narrower, so that they never run into each other. A touch is taken for the lane it is seen in: the lanes are wider on the pad than on the line, and narrower beyond it.
+
+Beside the road, where the screen is empty, the harmony is spelled out as it goes by:
+
+- **On the left, a card for each part of the band that is playing.** **Keys**: the chord the piano has struck, by name, its notes from the lowest up as what they are against that chord (3, b7, 9...), and lit on a little keyboard. **Bass**: the note the bass is playing, what it is against the chord, and its key. The notes are in the colours the app uses everywhere (root, chord tone, extension, scale tone, passing tone); a card swells as each chord or note arrives, the colour fades from a key when its note ends, and a part switched off in the mix has no card. A chord struck just before a change (a push) is named as the chord it plays, the one to come.
+- **On the right, each note you play is called out** as it sounds: its name as written, what it is against the chord of that moment (in that kind of note's colour), and in words ("chord tone of B♭7"). It stays while a long note is held, and fades a second after a short one.
+
+- **Long notes** (green, with a band along their lane) are held: keep the finger there until the band has gone by. Letting go just before the end is fine; letting go early counts as dropped.
+- **Sliding** works: a finger already down that moves into the next note's lane as it arrives plays it, so a legato line can be played without lifting.
+- **Judging** is by how close to the note's time the touch falls: Perfect within 50 ms, Great within 100, Good within 160; a note that goes by untouched is a Miss. Each hit scores more the longer the run of hits it is part of, and a long note held to its end adds to it. At the end: a rank (S to D), the accuracy, the longest run, and the best score for the tune, which is kept.
+- **Level.** *Easy* also takes a touch in the lane next to the note's own; *Normal* takes only its own.
+- **Note speed** (1 to 9) sets how far apart the notes are along the road. They are spaced by the beat, as on a page: so notes are as far apart in a fast tune as in a slow one, a faster tempo brings them on faster, and two eighth notes in a row never touch. Being in perspective, the music is close together in the distance and spreads out as it nears the line: as it comes, the note a beat away is two-thirds of its size and a third of the way up the road. **Tempo** is the tune's.
+- **Timing.** A phone hears a touch a little late, and wireless headphones play the band later still. The **Tap test** plays ten clicks to tap along to and sets the timing from how late the taps arrive; it can also be set by hand. The notes are drawn by the same clock, so a note is on the line at the moment a touch on it is perfect.
+
+**Improvising.** After the tune, the band goes round once more with no melody on the staff, for you to play your own. (**Improv**, in the game's settings before the start: *Off* plays the tune alone, and a tune with no melody written is improvised over from the top.)
+
+<p><img src="docs/improv.png" width="250" alt="The improvised chorus: the lines and spaces that are each chord's notes lit along the road in gold (roots) and teal (chord tones), chord after chord into the distance, the lanes between them dark and closed; under the gold line each lit lane says what it is against the chord and which note it plays; a finger on a root, called out on the right"></p>
+
+- **The lanes.** For as long as each chord lasts, the lines and spaces that are its notes are lit along the road, in the colours of what they are against the chord. Which notes is the choice made before the start: the keyboard's levels, **Chord tones** (root, 3rd, 5th, 7th), **+ Extensions** (the 9ths, 11ths and 13ths that fit as well), **Full scale** (the whole scale that fits the chord, or the one you chose for it) and **All notes** (every lane); or **Pentatonic**, the five notes of the key's pentatonic scale (major in a major key, minor in a minor one), the same five lit through every chord, each still coloured and named as what it is against the chord of the moment. (A tune with no key written is taken to be in the key of its last chord.) The chords to come are in sight down the road, each change marked by a line across it.
+- **Only the lit lanes can be played.** A touch in a lit lane plays that lane's note for as long as the finger stays. The other lanes are closed, as the other keys are on the keyboard when they are locked: nothing sounds there, and a touch there counts against the grade. A finger that slides plays a line: it plays each lit lane it comes to, and over a closed one the note it has carries on.
+- **What a lane plays.** A lane is a line or space of the staff, so it stands for a letter, and it plays the chord's own note of that letter: over G7 in the key of F the B line plays B natural, the chord's 3rd, and a natural sign lies on the road where the chord begins. The chord and its scale are spelled as they are written (the 3rd of C♯7 is E♯, on the E line).
+- **Under the line,** the keys of the lit lanes are lit too, and each says what it is against the chord of the moment and which note it plays ("b7" over "A♭").
+- **The grade** is for how much of the playing is in the lit lanes: the share of the touches that were in one, with a rank (S to D, as for the tune) once there is at least a note for every bar of the form, the longest run, and how many roots, chord tones, extensions and the rest were played. Each note scores, more the longer the run it is part of; a touch on a closed lane ends the run. A note is judged where it begins; over a bar with no chord (except on the pentatonic) nothing is lit, every lane plays, and nothing is counted.
+
+The cards for the band's parts and the call-out of each note played carry on through the improvising.
+
+The tune is played once, after a count-in, with a pickup where it has one; the improvised chorus follows it in time, the band arranged afresh so that it does not play the same chorus twice. The rules (what a touch hits, holds, slides, scoring) and the melody as written (values, ties, rests, stems, beams, triplets) are plain code in `packages/core/src/game.ts`, and what each lane plays over a chord and how the improvising is counted in `packages/core/src/improvGame.ts`, both with unit tests; the playing field is a canvas (`components/GameStage.tsx`) drawn every frame from the audio clock, with the signs of the notation font the sheet uses.
+
 ## Layout
 
 ```
@@ -112,7 +171,8 @@ packages/core   Pure TypeScript music engine (no DOM, fully unit-tested)
   chord.ts        Chord-symbol parser (Cm7, Bb7#11, F/A, Cø, C7alt, ...)
   chart.ts        Text chart format <-> Chart model, bar timeline
   voicing.ts      The notes of a full comping chord, and its inversions
-  guideVoicing.ts Shell, shell + extensions and rootless voicings; voice leading over a whole chorus
+  guideVoicing.ts Shell, shell + extensions and rootless voicings, and the rootless A and B forms;
+                  voice leading over a whole chorus
   arrange.ts      Feels -> bass / piano / drum events (walking bass, comping, patterns, fills)
   function.ts     What each chord is doing in the harmony: tonic, subdominant, dominant
   improv.ts       Scale library, chord->scale suggestions, note guides per level
@@ -123,6 +183,13 @@ packages/core   Pure TypeScript music engine (no DOM, fully unit-tested)
   leadSheet.ts    What a reading of a sheet comes to; tidying the ways chords are spelled
   systemRead.ts   From a page as read (positions, signs, lengths, chord symbols) to a chart
   edit.ts         Corrections to one melody note (step, semitone, length, rest, add, delete)
+  game.ts         The melody as a game on the staff: notes and lanes, what a touch hits, judging, scoring;
+                  and the melody as it is written, sign by sign, for the game to draw
+  improvGame.ts   Improvising in the game: what each line and space of the staff plays over a chord
+                  (the chord and its scale spelled a letter to a note, or the key's pentatonic),
+                  which are lit and can be played, and the grade
+  sightRead.ts    Sight-reading practice: the keys a tune needs, and what a key pressed is worth
+                  (at your own pace, and in time with the band)
 apps/web        React + Vite PWA, Tone.js audio
   audio/engine.ts   Schedules arrangements, loops choruses, hosts the lead synth
   audio/kits.ts     The backing band for each vibe (default, chiptune, lo-fi)
@@ -139,7 +206,9 @@ apps/web        React + Vite PWA, Tone.js audio
   lib/stageVideo.ts Draws the Shorts stage on a canvas and records it to a video file
   components/       ChartView, Sheet (VexFlow notation + karaoke highlight), NoteEditor,
                     ChartInput (type / screenshots / tap), Transport, TunesSheet,
-                    ImprovPanel + ImprovKeyboard, ScalePicker, ShortsStage + ShortsVideo
+                    ImprovPanel + ImprovKeyboard, ScalePicker, ShortsStage + ShortsVideo,
+                    GameStage (the game's staff, touches and score),
+                    ReadStage (sight-reading: a line of the tune and the keys it needs)
 tools/reader    The reader's test bench (bench.cjs) and the tool that teaches it its letters (glyphs.cjs)
 tools/winds     How the recorded clarinet and oboe were prepared
 ```

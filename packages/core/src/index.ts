@@ -16,3 +16,6 @@ export * from "./function";
 export * from "./vibrato";
 export * from "./hornPhrasing";
 export * from "./bassFigure";
+export * from "./game";
+export * from "./sightRead";
+export * from "./improvGame";
